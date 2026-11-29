@@ -1079,6 +1079,55 @@ def test_the_chat_shows_the_knowledge_pack_passage_and_never_asks_the_model(big_
         server.shutdown()
 
 
+def test_a_question_the_model_answers_is_offered_to_the_knowledge_pack_of_an_earlier_answer(big_library):
+    """RMM-PC, 2026-11-29: after a sourced answer about a walking route, «What
+    if I go by road bike instead?» matched nothing across the Knowledge Packs
+    and the model answered from memory, while the same words put to that
+    Knowledge Pack alone found the cycling route first."""
+    server = chat_server(lambda history: iter(["Invented."]))
+    try:
+        first = talk(server, "/chat\twhat is the capital, madrid?")
+        key = items(first)[0][1].split("/")[-1]
+        assert "An earlier answer in this conversation" not in said(first)
+        assert not any(i[1].startswith("/asked/") for i in items(first, "1"))
+        assert talk(server, f"/asked/{key}").startswith("3")              # a sourced answer offers nothing
+        second = talk(server, f"/chat/{key}\tand what about y instead?")
+        flat = said(second)
+        assert "No Knowledge Pack on this computer covers this." in flat and "Invented." in flat
+        offer = ('An earlier answer in this conversation came from the Knowledge Pack "Everyday Reference". '
+                 "The last item under this answer puts this question to that Knowledge Pack alone.")
+        assert flat.index("may be wrong") < flat.index(offer) < flat.index("Invented.")
+        assert items(second, "1")[-1][:2] == ['1Ask "Everyday Reference" this question', f"/asked/{key}"]
+        saved = server.menus.chat.sessions[key][-1]
+        assert saved["offer"] == {"collection": "everyday", "title": "Everyday Reference"}
+        again = talk(server, f"/asked/{key}")                               # the question is not typed again
+        assert "Closest passages" in said(again) and "and what about y instead?" in said(again)
+        assert "[1] Everyday Reference: " in again
+        assert ["7Search again", "/search/@everyday"] in [i[:2] for i in items(again)]
+        page = talk(server, f"/chat/{key}")                                 # the page keeps the offer of the last answer
+        assert offer in said(page) and f"/asked/{key}" in page
+        third = talk(server, f"/chat/{key}\tand y once more?")              # and offers the next one too, once
+        assert said(third).count("An earlier answer in this conversation") == 1
+        assert items(third, "1")[-1][1] == f"/asked/{key}"
+        assert "and y once more?" in said(talk(server, f"/asked/{key}"))
+        other = talk(server, "/chat\tand what about y instead?")            # no sourced answer, nothing to offer
+        assert "An earlier answer" not in said(other) and "/asked/" not in other
+        assert talk(server, "/asked/nothing").startswith("3")
+    finally:
+        server.shutdown()
+
+
+def test_no_offer_for_a_knowledge_pack_that_is_gone(big_library):
+    chat = gopher.Chat(lambda history: iter(["Invented."]), lookup=lambda q: False, pack_title=lambda name: None)
+    key, history = chat._session(None)
+    history += [{"role": "user", "content": "q"},
+                {"role": "assistant", "content": "a", "from": gopher.FROM_KNOWLEDGE, "topics": ["everyday/spain.txt"]}]
+    sent = []
+    chat.answer(key, "and y?", sent.append, 7070)
+    assert "An earlier answer" not in said("".join(sent)) and "/asked/" not in "".join(sent)
+    assert "offer" not in chat.sessions[key][-1] and chat.asked_again(key) is None
+
+
 @pytest.fixture
 def short_library(big_library):
     """big_library plus a topic written the way a Knowledge Pack with short
