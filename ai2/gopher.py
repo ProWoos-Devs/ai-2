@@ -65,6 +65,19 @@ CHAT_STATUS = "/chat-status"   # marks a line about this answer, not part of the
 # the right document stood at 0.40 to 0.68, and greetings, requests for a poem
 # and questions no Knowledge Pack covers at 0.44 or lower.
 CHAT_MATCH = 0.45
+# The Knowledge Pack of an earlier answer is offered for a question the model
+# answers only while the conversation is still on that subject: the earlier
+# question and this one, put together, must stand in that Knowledge Pack at
+# this share of what the earlier question stood at alone, or higher. Measured
+# on the 4 GB reference laptop on 2026-11-29 with seven Knowledge Packs: the
+# words of a follow-up alone say nothing (a follow-up stood at -0.13 to 0.68
+# in the Knowledge Pack of the earlier answer, a question on another subject
+# at -0.17 to 0.19), and how close the two questions are does not either
+# (0.41 to 0.64 against 0.40 to 0.57). By this share, 0.87 kept 18 of 20
+# follow-ups and 1 of 22 questions on another subject in the 42 questions it
+# was chosen on, and 24 of 25 and 4 of 27 in 52 other questions written
+# before it was tried on them. All 94 were written by the one who measured.
+OFFER_KEEPS = 0.87
 CHAT_PASSAGES = 2           # an answer in the chat is short; the search page shows more
 FROM_KNOWLEDGE = "knowledge"   # in a saved message's "from": Knowledge Pack passages, no model
 FROM_MEMORY = "memory"         # the model answered after the Knowledge Packs had nothing
@@ -220,16 +233,22 @@ class Chat:
     of the same conversation came from: «What if I go by road bike instead?»
     after a sourced answer about a walking route matched nothing across all
     the Knowledge Packs, and found the cycling route first when put to that
-    one alone (the 4 GB reference laptop, 2026-11-29)."""
+    one alone (the 4 GB reference laptop, 2026-11-29).
+    `follows(collection, earlier question, question)` says whether the
+    conversation is still on the subject of that earlier answer
+    (Menus.follows). After a change of subject nothing is offered: «How do
+    I bake sourdough bread?» after an answer from Everyday Reference was
+    offered to it and got the entries of Djibouti and Haiti (same day)."""
 
     def __init__(self, reply, store=None, budget: int = CHAT_BUDGET, lookup=None, installed=None,
-                 pack_title=None):
+                 pack_title=None, follows=None):
         self.reply = reply
         self.store = store
         self.budget = budget
         self.lookup = lookup
         self.installed = installed
         self.pack_title = pack_title
+        self.follows = follows
         self.sessions: collections.OrderedDict[str, list[dict]] = collections.OrderedDict()
         self.starts: dict[str, int] = {}   # where the model's part of each conversation begins
         self.lane = threading.Lock()
@@ -309,24 +328,33 @@ class Chat:
                 + wrapped(tr("It needs an internet connection.")) + info()
                 + wrapped(memory) + info())
 
-    def _offer(self, history: list[dict]) -> dict | None:
+    def _offer(self, history: list[dict], question: str) -> dict | None:
         """The Knowledge Pack the latest sourced answer of this conversation
         came from, as {"collection", "title"}, when it is still on the
-        computer. An offer and no more: a search of one Knowledge Pack always
-        returns its closest passage, also for a question on another subject."""
+        computer and `question` is still on the subject of the question that
+        answer was shown for (`follows`, see Menus.follows; with none given
+        the subject is not looked at). An offer and no more: a search of one
+        Knowledge Pack always returns its closest passage, and the check of
+        the subject lets some questions on another subject through."""
         if self.pack_title is None:
             return None
-        for m in reversed(history):
+        for at in range(len(history) - 1, 0, -1):
+            m = history[at]
             if m.get("from") != FROM_KNOWLEDGE:
                 continue
             name = str((m.get("topics") or [""])[0]).partition("/")[0]
-            if not doc.valid_collection(name):
+            earlier = history[at - 1]
+            if not doc.valid_collection(name) or earlier.get("role") != "user":
                 return None
             try:
                 title = self.pack_title(name)
+                if not title:
+                    return None
+                if self.follows is not None and not self.follows(name, str(earlier.get("content") or ""), question):
+                    return None
             except Exception:              # an answer must not fail over an offer
                 return None
-            return {"collection": name, "title": " ".join(str(title).split())} if title else None
+            return {"collection": name, "title": " ".join(str(title).split())}
         return None
 
     @staticmethod
@@ -533,7 +561,7 @@ class Chat:
             unsourced = found is False or suggest is not None     # asked, and the Knowledge Packs hold nothing on it
             if unsourced:
                 out(self._from_memory(suggest))
-            offer = self._offer(history)
+            offer = self._offer(history, question)
             if offer:
                 out(self._offer_lines(offer))
             history.append({"role": "user", "content": question})
@@ -895,6 +923,36 @@ class Menus:
                 return self.lib.title(known, manifest)
         return None
 
+    def follows(self, name: str, earlier: str, question: str) -> bool:
+        """Whether `question` is still on the subject `earlier` was answered
+        on from the Knowledge Pack `name`: the two put together stand in that
+        Knowledge Pack at OFFER_KEEPS of what `earlier` stands at alone, or
+        higher. Both are weighed against every Knowledge Pack of the same
+        search model, as the chat weighs a question. False when it cannot be
+        said (the Knowledge Pack is gone, or too few parts for a standing)."""
+        packs = self.lib.knowledge_packs()
+        if name not in dict(packs):
+            return False
+        stores = {known: doc.open_store(doc.read_index_path(known)) for known, _ in packs}
+        try:
+            model_id = doc.store_model(stores[name])
+            if not model_id:
+                return False
+            group = {known: conn for known, conn in stores.items() if doc.store_model(conn) == model_id}
+
+            def standing(text: str) -> float | None:
+                hits = doc.search_collections(group, self.embed_query(model_id, text), top=1_000_000)
+                return next((hit.get("standing") for hit in hits if hit["collection"] == name), None)
+
+            alone = standing(earlier)
+            if alone is None or alone <= 0.0:
+                return False
+            together = standing(earlier + " " + question)
+            return together is not None and together >= OFFER_KEEPS * alone
+        finally:
+            for conn in stores.values():
+                conn.close()
+
     def installed_ids(self) -> set[str]:
         """The ids of the Knowledge Packs on this computer, read afresh. The
         id in the manifest, not the name of the collection, since a Knowledge Pack
@@ -1227,7 +1285,7 @@ def serve(embed_query, host: str = "127.0.0.1", port: int = PORT, everything: bo
     menus = Menus(Library(everything), embed_query, advertise or host, port, None, resident)
     if chat_reply:
         menus.chat = Chat(chat_reply, chat_store, chat_budget, lookup=menus.chat_passages,
-                          installed=menus.installed_ids, pack_title=menus.pack_title)
+                          installed=menus.installed_ids, pack_title=menus.pack_title, follows=menus.follows)
     workers = max(1, int(workers))
     if workers == 1:
         server = Sequential((host, port), Handler)
