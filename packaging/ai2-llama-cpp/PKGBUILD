@@ -8,8 +8,8 @@
 # the way upstream's releases and Arch's ggml package are built: every
 # executable and library is compiled for plain x86-64, and the CPU backend
 # comes as one libggml-cpu-<variant>.so per instruction-set level (x64,
-# sse42, sandybridge, ivybridge, piledriver, haswell, ..., 14 at b10398 and
-# at b12359). At
+# sse42, sandybridge, ivybridge, piledriver, haswell, ..., 14 at b10398,
+# b12359 and b12774). At
 # start, ggml dlopens every variant, asks each for a score (0 when the CPU
 # lacks a feature it was compiled for; x64 always scores 1) and keeps the
 # best. So a cloned disk or a CPU swap needs no reinstall, and the ISO ships
@@ -19,7 +19,7 @@
 # AVX-class variants is clean for the pure-SSE2 machine, libggml-cpu-sse42.so
 # is clean for the no-AVX machine. What it cannot see: the AVX-class variants
 # are exempt by name, so for them the runtime score is the only guard, and
-# the score checks CPUID only, never OSXSAVE (b10398, and still at b12359;
+# the score checks CPUID only, never OSXSAVE (b10398, and still at b12774;
 # llama.cpp issue 28328, a KVM guest booted with clearcpuid=xsave picked
 # haswell and SIGILLed; bare metal is not exposed). The second gate,
 # isa-check.sh ctors, disassembles every constructor a variant runs at dlopen (the PR 11780 class: a static

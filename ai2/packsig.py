@@ -49,7 +49,9 @@ _HEADER_MAX = 4096
 # over the 0.003 used until then. With 0.0035, on b10398 (x64 and haswell)
 # and on b12359 alike, 131 to 133, 146 to 148 and 165 to 169 Knowledge Packs
 # were named in the three setups, at most 2 fewer than with 0.003, and none
-# of them stood under the line once installed.
+# of them stood under the line once installed. llama.cpp b12774 embeds the
+# questions byte for byte as b12359 does (538 of 538 for both search models,
+# x64, 2026-11-30), so these figures hold for it unchanged.
 ROUNDING_MARGIN = 0.0035
 # math.sumprod came with Python 3.12 and halves the time of the scan.
 _sumprod = getattr(math, "sumprod", None)

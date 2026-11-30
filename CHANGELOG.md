@@ -3,6 +3,8 @@
 All notable changes to AI-2: the `ai-2` tool (semantic versions, matching the `ai-2` pacman package) and the AI-2 ISO (date snapshots, `artix-ai2-runit-YYYYMMDD-x86_64.iso`, each tagged `iso-YYYYMMDD` in git at the commit it was built from). Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
+### Changed
+- **The AI engine moves to llama.cpp v1.1.0 (b12774, package `ai2-llama-cpp 12774-1`), still built with clang 23 and without OpenMP.** The search vectors are identical byte for byte to those of b12359, on 538 test questions with both search models on a development laptop and on 70 questions on a 2011 laptop with an AMD A4-3305M, so every chat decision and the 0.0035 margin stay as they were. On that laptop, with the packages swapped back and forth, the AI Score was 39 and 40 against 39 and 39, a search question took 0.82 to 0.84 s against 0.84 to 0.85 s, and a greedy chat answer of 64 tokens came out the same, word for word. The engine still runs on processors without SSSE3, SSE4 or AVX. The chat page llama-server serves (AI-2 Chat (Browser)) is llama.cpp's redesigned Llama Chat from the same release, checked against its published SHA-256; the system message AI-2 gives it still reaches the page's settings (`/props`).
 
 ## [0.32.1] - 2026-11-30
 ### Changed

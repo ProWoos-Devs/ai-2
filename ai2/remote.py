@@ -145,7 +145,7 @@ def probe(cfg: dict, timeout: float = PROBE_TIMEOUT_S) -> dict:
     which models does it list, and is it a llama-server (which has a chat
     page of its own the browser can open). Both requests carry the key.
     Up to b10398 llama-server answered /v1/models to anyone and gated only
-    /props behind the key; from b12359 its public list is /health,
+    /props behind the key; from b12359 (still at b12774) its public list is /health,
     /v1/health and the UI files (checked in the source), so a 401 on
     either request means the key is wrong or missing."""
     out = {"ok": False, "models": [], "web_ui": False, "error": None}

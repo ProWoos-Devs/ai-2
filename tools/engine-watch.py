@@ -41,7 +41,7 @@ ENGINES = {
         "flag_sources": ["ai2/runtime.py", "ai2/persona.py"],
         "checks": [
             "Search quality: replay the 270 questions on the x64 (plain SSE2) variant, the one RMM-PC runs, and compare the decisions with the pinned build.",
-            "Search cutoffs: `CHAT_MATCH` (0.45) in `ai2/gopher.py` and `ROUNDING_MARGIN` (0.003) in `ai2/packsig.py` still hold on the new vectors.",
+            "Search cutoffs: `CHAT_MATCH` (0.45) in `ai2/gopher.py` and `ROUNDING_MARGIN` (0.0035) in `ai2/packsig.py` still hold on the new vectors.",
             "Memory: `ram_peak_mb` in `ai2/data/models.yml` for the models measured on the new build.",
             "Speed: `ai-2 benchmark` (AI Score) on RMM-PC against the pinned build.",
         ],
