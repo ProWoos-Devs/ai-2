@@ -6,7 +6,7 @@ All notable changes to AI-2: the `ai-2` tool (semantic versions, matching the `a
 
 ## [0.32.1] - 2026-11-30
 ### Changed
-- **Food Without Power and Staying Warm Safely install as revision 2 by name.** Where two sources give different guidance, the topics now give both, each with its source. On formula cans that floodwater reached, CDC's formula page says to throw them away and USDA says an undamaged all-metal can may be washed, sanitized, dried and used. On camping equipment indoors, CDC says never and the CPSC Carbon Monoxide Fact Sheet says never unless it is made for an enclosed space. The heaters topic adds CPSC's rule against an unvented fuel-burning heater in a room where people sleep. A revision 1 already installed is replaced by `ai-2 knowledge install ID`.
+- **Food Without Power installs as revision 3 and Staying Warm Safely as revision 2 by name.** Where two sources give different guidance, the topics now give both, each with its source. On formula cans that floodwater reached, CDC's formula page says to throw them away and USDA says an undamaged all-metal can may be washed, sanitized, dried and used. On camping equipment indoors, CDC says never and the CPSC Carbon Monoxide Fact Sheet says never unless it is made for an enclosed space. The heaters topic adds CPSC's rule against an unvented fuel-burning heater in a room where people sleep. A revision 1 already installed is replaced by `ai-2 knowledge install ID`.
 
 ## [0.32.0] - 2026-11-30
 ### Added

@@ -442,7 +442,7 @@ packs:
     out, food that keeps, judging food with no thermometer, floods, fires, baby formula and cleaning a refrigerator, written
     for AI-2 from United States government food safety pages, not reviewed by a food safety specialist
   version: '2026-11-30'
-  revision: 2
+  revision: 3
   languages:
   - en
   license: MIT
@@ -451,9 +451,9 @@ packs:
     the CDC page Keep Food Safe After a Disaster or Emergency (2025) and the CDC page Prepare and Store Powdered Infant Formula
     in an Emergency (2026). None of them wrote or endorsed it. MIT licensed, like the rest of the project.
   embedder: nomic-embed-text-v1.5
-  url: https://raw.githubusercontent.com/ProWoos-Devs/ai2-knowledge/main/packs/food-without-power/food-without-power-r2.ai2pack
-  size_bytes: 379832
-  sha256: 25d574ac94a706caf0965a81446550ef11c09a8784565219ded97d7fc8fa4847
+  url: https://raw.githubusercontent.com/ProWoos-Devs/ai2-knowledge/main/packs/food-without-power/food-without-power-r3.ai2pack
+  size_bytes: 379804
+  sha256: 030567039de7d0a6af5a8448a64bfc64f0bfa55241a91e0aa3b2d5dfc9de9900
   documents: 16
   parts: 120
   built_with: ai-2 0.32.0
