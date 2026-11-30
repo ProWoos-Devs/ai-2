@@ -1079,6 +1079,156 @@ def test_the_chat_shows_the_knowledge_pack_passage_and_never_asks_the_model(big_
         server.shutdown()
 
 
+ROUTE_WORDS = ("vivar", "burgos", "cid", "route", "walk", "bike", "published", "sourdough", "bread", "zzz")
+
+
+def route_vec(text):
+    return [1.0 if word in text.lower() else 0.05 for word in ROUTE_WORDS]
+
+
+@pytest.fixture
+def route_library(tmp_path, monkeypatch):
+    """A Knowledge Pack of one route in two topics, on foot and by road
+    bike, with the two distances its publisher gives, beside enough other
+    parts for a standing."""
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    conn = doc.open_store(doc.index_path("vivar-burgos"))
+    doc.set_store_model(conn, "nomic-embed-text-v1.5", len(ROUTE_WORDS))
+    doc.add_document(conn, "walking-vivar-burgos.txt", "walking-vivar-burgos.txt",
+                     ["The published walk from Vivar del Cid to Burgos is 13.02 km long."],
+                     [route_vec("published route vivar cid burgos walk")], words=12)
+    doc.add_document(conn, "road-cycling-vivar-burgos.txt", "road-cycling-vivar-burgos.txt",
+                     ["The published road bike stage from Vivar del Cid to Burgos is 11.88 km long, "
+                      "1.14 km shorter than on foot."],
+                     [route_vec("published route vivar cid burgos bike")], words=20)
+    filler = [f"Something else entirely, number {i}." for i in range(doc.STANDING_MIN_PARTS)]
+    doc.add_document(conn, "other.txt", "other.txt", filler, [route_vec("zzz") for _ in filler], words=5)
+    conn.close()
+    manifest = {"id": "vivar-burgos", "title": "Vivar del Cid to Burgos", "version": "2026-11-28",
+                "license": "MIT", "attribution": "Written for the test.", "format": 1}
+    (tmp_path / "data/ai2/doc/vivar-burgos/manifest.yml").write_text(yaml.safe_dump(manifest), encoding="utf-8")
+
+
+def route_server(reply):
+    server = gopher.serve(lambda model_id, text: route_vec(text), host="127.0.0.1", port=0, chat_reply=reply)
+    server.menus.port = server.server_address[1]
+    import threading
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+WALK = "How far is the published walk from Vivar del Cid to Burgos?"
+BIKE = "What if I go by road bike instead?"
+OFFER = ('An earlier answer in this conversation came from the Knowledge Pack "Vivar del Cid to Burgos". '
+         "The last item under this answer puts this question to that Knowledge Pack alone.")
+
+
+def test_a_change_of_travel_mode_is_offered_to_the_route_and_finds_the_cycling_distance(route_library):
+    """RMM-PC, 2026-11-29: after a sourced answer about the walk, «What if I
+    go by road bike instead?» matched nothing across the Knowledge Packs and
+    the model answered from memory, while the same words put to that
+    Knowledge Pack alone found the cycling route first. The search model
+    here is a stand-in that knows ten words, so this pins the steps and not
+    what a real search model makes of the sentences."""
+    asked = []
+    server = route_server(lambda history: asked.append(history) or iter(["About 10 km, I think."]))
+    try:
+        first = talk(server, f"/chat\t{WALK}")
+        assert asked == [] and "[1] Vivar del Cid to Burgos: walking-vivar-burgos.txt" in first
+        assert "13.02 km" in said(first)
+        key = items(first)[0][1].split("/")[-1]
+        assert "An earlier answer in this conversation" not in said(first)
+        assert not any(i[1].startswith("/asked/") for i in items(first, "1"))
+        assert talk(server, f"/asked/{key}").startswith("3")              # a sourced answer offers nothing
+        second = talk(server, f"/chat/{key}\t{BIKE}")
+        flat = said(second)
+        assert len(asked) == 1 and "About 10 km, I think." in flat          # no passage: the model answered
+        assert "No Knowledge Pack on this computer covers this." in flat
+        assert flat.index("may be wrong") < flat.index(OFFER) < flat.index("About 10 km, I think.")
+        assert items(second, "1")[-1][:2] == ['1Ask "Vivar del Cid to Burgos" this question', f"/asked/{key}"]
+        saved = server.menus.chat.sessions[key][-1]
+        assert saved["offer"] == {"collection": "vivar-burgos", "title": "Vivar del Cid to Burgos"}
+        again = talk(server, f"/asked/{key}")                               # the question is not typed again
+        flat = said(again)
+        assert "Closest passages" in flat and BIKE in flat
+        assert "[1] Vivar del Cid to Burgos: road-cycling-vivar-burgos.txt" in again
+        assert "11.88 km" in flat and "1.14 km shorter than on foot" in flat
+        assert "13.02 km" not in flat[:flat.index("11.88 km")]             # the cycling route comes first
+        assert ["7Search again", "/search/@vivar-burgos"] in [i[:2] for i in items(again)]
+        assert len(asked) == 1                                              # the item never asks the model
+        page = talk(server, f"/chat/{key}")                                 # the page keeps the offer of the last answer
+        assert OFFER in said(page) and f"/asked/{key}" in page
+        third = talk(server, f"/chat/{key}\tAnd by bike, how far?")         # and offers the next one too, once
+        assert said(third).count("An earlier answer in this conversation") == 1
+        assert items(third, "1")[-1][1] == f"/asked/{key}"
+        assert "And by bike, how far?" in said(talk(server, f"/asked/{key}"))
+        other = talk(server, f"/chat\t{BIKE}")                              # no sourced answer, nothing to offer
+        assert "An earlier answer" not in said(other) and "/asked/" not in other
+        assert talk(server, "/asked/nothing").startswith("3")
+    finally:
+        server.shutdown()
+
+
+def test_no_offer_after_the_subject_changed(route_library):
+    """RMM-PC, 2026-11-29: «How do I bake sourdough bread?» after an answer
+    from Everyday Reference was offered to it, and the item returned the
+    entries of Djibouti and Haiti."""
+    server = route_server(lambda history: iter(["Invented."]))
+    try:
+        bread = "How do I bake sourdough bread?"
+        assert server.menus.follows("vivar-burgos", WALK, BIKE)
+        assert not server.menus.follows("vivar-burgos", WALK, bread)
+        assert not server.menus.follows("gone", WALK, BIKE)
+        first = talk(server, f"/chat\t{WALK}")
+        key = items(first)[0][1].split("/")[-1]
+        second = talk(server, f"/chat/{key}\t{bread}")
+        flat = said(second)
+        assert "No Knowledge Pack on this computer covers this." in flat and "Invented." in flat
+        assert "An earlier answer in this conversation" not in flat and "/asked/" not in second
+        assert "offer" not in server.menus.chat.sessions[key][-1]
+        assert talk(server, f"/asked/{key}").startswith("3")
+        assert "/asked/" not in talk(server, f"/chat/{key}")
+        third = talk(server, f"/chat/{key}\t{BIKE}")                        # back on the subject, offered again
+        assert OFFER in said(third) and items(third, "1")[-1][1] == f"/asked/{key}"
+    finally:
+        server.shutdown()
+
+
+def test_the_subject_is_not_judged_without_a_standing(library):
+    """With too few parts there is no standing (doc.stand), so nothing says
+    the conversation is still on the subject."""
+    server = chat_server(lambda history: iter(["Invented."]))
+    try:
+        assert not server.menus.follows("everyday", "what is the capital, madrid?", "and what about it instead?")
+    finally:
+        server.shutdown()
+
+
+def test_a_fault_in_the_check_of_the_subject_costs_the_offer_and_not_the_answer(big_library):
+    def broken(name, earlier, question):
+        raise OSError("the search model went away")
+    chat = gopher.Chat(lambda history: iter(["Invented."]), lookup=lambda q: False,
+                       pack_title=lambda name: "Everyday Reference", follows=broken)
+    key, history = chat._session(None)
+    history += [{"role": "user", "content": "q"},
+                {"role": "assistant", "content": "a", "from": gopher.FROM_KNOWLEDGE, "topics": ["everyday/spain.txt"]}]
+    sent = []
+    chat.answer(key, "and it?", sent.append, 7070)
+    assert "Invented." in said("".join(sent)) and "/asked/" not in "".join(sent)
+    assert "offer" not in chat.sessions[key][-1]
+
+
+def test_no_offer_for_a_knowledge_pack_that_is_gone(big_library):
+    chat = gopher.Chat(lambda history: iter(["Invented."]), lookup=lambda q: False, pack_title=lambda name: None)
+    key, history = chat._session(None)
+    history += [{"role": "user", "content": "q"},
+                {"role": "assistant", "content": "a", "from": gopher.FROM_KNOWLEDGE, "topics": ["everyday/spain.txt"]}]
+    sent = []
+    chat.answer(key, "and y?", sent.append, 7070)
+    assert "An earlier answer" not in said("".join(sent)) and "/asked/" not in "".join(sent)
+    assert "offer" not in chat.sessions[key][-1] and chat.asked_again(key) is None
+
+
 @pytest.fixture
 def short_library(big_library):
     """big_library plus a topic written the way a Knowledge Pack with short
