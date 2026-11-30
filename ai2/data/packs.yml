@@ -411,3 +411,27 @@ packs:
   - '18.05'
   - '12.12'
   audience: general
+- id: camino-del-cid-vivar-burgos
+  title: 'Camino del Cid: Vivar del Cid to Burgos'
+  description: Stage one of El Destierro on the Camino del Cid, from Vivar del Cid to Burgos in Spain, on foot and by road
+    bike, with the distance, climb, estimated time, surfaces and starting point of each, and where each meets the N-623 road,
+    written for AI-2 from what the Consorcio Camino del Cid publishes, not checked on the ground
+  version: '2026-11-30'
+  revision: 2
+  languages:
+  - en
+  license: MIT
+  attribution: Written for AI-2, in its own words, from what the Consorcio Camino del Cid publishes at www.caminodelcid.org.
+    The two stage guides are credited to UTM Desarrollos. Neither wrote or endorsed it. MIT licensed, like the rest of the
+    project.
+  embedder: nomic-embed-text-v1.5
+  url: https://raw.githubusercontent.com/ProWoos-Devs/ai2-knowledge/main/packs/camino-del-cid-vivar-burgos/camino-del-cid-vivar-burgos-r2.ai2pack
+  size_bytes: 83689
+  sha256: 78d52f2272792ada2c3ff74add2453c7b5449f60d69745fcb664744038d67251
+  documents: 4
+  parts: 26
+  built_with: ai-2 0.31.0
+  contact: ProWoos-Devs
+  categories:
+  - '14.05'
+  audience: general
