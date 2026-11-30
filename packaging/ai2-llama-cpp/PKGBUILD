@@ -63,7 +63,8 @@ options=('!lto' '!debug')
 # so the count was wrong, "latest" was fetched and its files did not fit, and
 # the build stopped. So the page is the file upstream attaches to the same
 # release, pinned here by its SHA-256 and unpacked where cmake looks first
-# (tools/ui/dist), and the download is switched off. A new _tag needs this
+# (ui/apps/chat/dist since b12774, tools/ui/dist before; see
+# scripts/ui-assets.cmake, priority 1), and the download is switched off. A new _tag needs this
 # checksum renewed; makepkg refuses the old one, which is the point.
 source=("llama.cpp::git+https://github.com/ggml-org/llama.cpp.git#tag=$_tag"
         "llama-$_tag-ui.tar.gz::https://github.com/ggml-org/llama.cpp/releases/download/$_tag/llama-$_tag-ui.tar.gz"
@@ -76,10 +77,10 @@ noextract=("llama-$_tag-ui.tar.gz")
 _rtdir=/usr/lib/ai2/runtimes/llama.cpp
 
 prepare() {
-  rm -rf llama.cpp/tools/ui/dist
-  mkdir llama.cpp/tools/ui/dist
-  bsdtar -xf "llama-$_tag-ui.tar.gz" -C llama.cpp/tools/ui/dist --strip-components 1
-  test -f llama.cpp/tools/ui/dist/index.html
+  rm -rf llama.cpp/ui/apps/chat/dist
+  mkdir llama.cpp/ui/apps/chat/dist
+  bsdtar -xf "llama-$_tag-ui.tar.gz" -C llama.cpp/ui/apps/chat/dist --strip-components 1
+  test -f llama.cpp/ui/apps/chat/dist/index.html
 }
 
 build() {
