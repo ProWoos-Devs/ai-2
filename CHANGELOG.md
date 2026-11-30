@@ -4,6 +4,10 @@ All notable changes to AI-2: the `ai-2` tool (semantic versions, matching the `a
 
 ## [Unreleased]
 
+## [0.32.1] - 2026-11-30
+### Changed
+- **Food Without Power and Staying Warm Safely install as revision 2 by name.** Where two sources give different guidance, the topics now give both, each with its source. On formula cans that floodwater reached, CDC's formula page says to throw them away and USDA says an undamaged all-metal can may be washed, sanitized, dried and used. On camping equipment indoors, CDC says never and the CPSC Carbon Monoxide Fact Sheet says never unless it is made for an enclosed space. The heaters topic adds CPSC's rule against an unvented fuel-burning heater in a room where people sleep. A revision 1 already installed is replaced by `ai-2 knowledge install ID`.
+
 ## [0.32.0] - 2026-11-30
 ### Added
 - **Three more Knowledge Packs in the catalog,** installed by name with `ai-2 knowledge install ID`, all in English and MIT licensed. Food Without Power (`food-without-power`) and Staying Warm Safely (`staying-warm-safely`) are for a household whose refrigerator, freezer or heating has stopped, written from United States government pages and not reviewed by a food safety, fire safety or health specialist. Camino del Cid: Vivar del Cid to Burgos (`camino-del-cid-vivar-burgos`, revision 2) is the first stage of El Destierro on foot and by road bike, written from what the Consorcio Camino del Cid publishes and not checked on the ground. The catalog now has 19 Knowledge Packs.
