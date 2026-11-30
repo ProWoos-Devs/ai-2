@@ -1123,6 +1123,31 @@ OFFER = ('An earlier answer in this conversation came from the Knowledge Pack "V
          "The last item under this answer puts this question to that Knowledge Pack alone.")
 
 
+def test_the_offer_item_looks_up_the_earlier_question_with_the_new_one(route_library):
+    """A follow-up such as "And its population?" names nothing, so the item
+    searches the question the Knowledge Pack answered together with it, and
+    the page still shows the new question alone as asked."""
+    seen = []
+    server = gopher.serve(lambda model_id, text: (seen.append(text), route_vec(text))[1],
+                          host="127.0.0.1", port=0, chat_reply=lambda *a, **k: iter(["About 10 km, I think."]))
+    try:
+        page = server.collection_menus.search("vivar-burgos", BIKE, local=True, after=WALK)
+        assert seen[-1] == WALK + " " + BIKE
+        assert BIKE in said(page) and WALK not in said(page)
+        server.collection_menus.search("vivar-burgos", BIKE, local=True)
+        assert seen[-1] == BIKE                                              # no earlier question, as before
+    finally:
+        server.server_close()
+
+
+def test_an_offer_saved_before_the_earlier_question_was_kept_still_works():
+    chat = gopher.Chat.__new__(gopher.Chat)
+    old = {"role": "assistant", "content": "x", "offer": {"collection": "vivar-burgos", "title": "Vivar"}}
+    assert gopher.Chat._offered(old) == {"collection": "vivar-burgos", "title": "Vivar", "earlier": ""}
+    chat._known = lambda key: [{"role": "user", "content": BIKE}, old]
+    assert chat.asked_again("k") == ("vivar-burgos", BIKE, "")
+
+
 def test_a_change_of_travel_mode_is_offered_to_the_route_and_finds_the_cycling_distance(route_library):
     """RMM-PC, 2026-11-29: after a sourced answer about the walk, «What if I
     go by road bike instead?» matched nothing across the Knowledge Packs and
@@ -1147,13 +1172,12 @@ def test_a_change_of_travel_mode_is_offered_to_the_route_and_finds_the_cycling_d
         assert flat.index("may be wrong") < flat.index(OFFER) < flat.index("About 10 km, I think.")
         assert items(second, "1")[-1][:2] == ['1Ask "Vivar del Cid to Burgos" this question', f"/asked/{key}"]
         saved = server.menus.chat.sessions[key][-1]
-        assert saved["offer"] == {"collection": "vivar-burgos", "title": "Vivar del Cid to Burgos"}
+        assert saved["offer"] == {"collection": "vivar-burgos", "title": "Vivar del Cid to Burgos", "earlier": WALK}
         again = talk(server, f"/asked/{key}")                               # the question is not typed again
         flat = said(again)
         assert "Closest passages" in flat and BIKE in flat
-        assert "[1] Vivar del Cid to Burgos: road-cycling-vivar-burgos.txt" in again
-        assert "11.88 km" in flat and "1.14 km shorter than on foot" in flat
-        assert "13.02 km" not in flat[:flat.index("11.88 km")]             # the cycling route comes first
+        assert "road-cycling-vivar-burgos.txt" in again                    # both questions were looked up together,
+        assert "11.88 km" in flat and "1.14 km shorter than on foot" in flat   # and this stand-in model ties the two routes
         assert ["7Search again", "/search/@vivar-burgos"] in [i[:2] for i in items(again)]
         assert len(asked) == 1                                              # the item never asks the model
         page = talk(server, f"/chat/{key}")                                 # the page keeps the offer of the last answer

@@ -354,19 +354,23 @@ class Chat:
                     return None
             except Exception:              # an answer must not fail over an offer
                 return None
-            return {"collection": name, "title": " ".join(str(title).split())}
+            return {"collection": name, "title": " ".join(str(title).split()),
+                    "earlier": " ".join(str(earlier.get("content") or "").split())}
         return None
 
     @staticmethod
     def _offered(m: dict) -> dict | None:
-        """The offer a saved message carries, checked, since it names a selector."""
+        """The offer a saved message carries, checked, since it names a selector.
+        "earlier" is the question the sourced answer was shown for; a
+        conversation saved before it was kept has none, and reads as ""."""
         offer = m.get("offer")
         if not isinstance(offer, dict):
             return None
         name, title = offer.get("collection"), offer.get("title")
         if not isinstance(name, str) or not doc.valid_collection(name) or not isinstance(title, str) or not title:
             return None
-        return {"collection": name, "title": title}
+        earlier = offer.get("earlier")
+        return {"collection": name, "title": title, "earlier": earlier if isinstance(earlier, str) else ""}
 
     @staticmethod
     def _offer_lines(offer: dict) -> str:
@@ -375,14 +379,17 @@ class Chat:
                "The last item under this answer puts this question to that Knowledge Pack alone.").format(
                    title=offer["title"]), width=WRAP)) + info()
 
-    def asked_again(self, key: str) -> tuple[str, str] | None:
-        """(collection, question) for the item that puts the last question of
-        a conversation to the Knowledge Pack its last answer offered."""
+    def asked_again(self, key: str) -> tuple[str, str, str] | None:
+        """(collection, question, earlier question) for the item that puts the
+        last question of a conversation to the Knowledge Pack its last answer
+        offered. The earlier question is the one that Knowledge Pack answered:
+        a follow-up such as "And its population?" does not say what it is
+        about, so the two are searched for together."""
         history = self._known(key) or []
         if len(history) < 2 or history[-1].get("role") != "assistant" or history[-2].get("role") != "user":
             return None
         offer = self._offered(history[-1])
-        return (offer["collection"], history[-2]["content"]) if offer else None
+        return (offer["collection"], history[-2]["content"], offer["earlier"]) if offer else None
 
     def _have(self) -> set:
         """The ids of the Knowledge Packs on the computer now. Not knowing is
@@ -1068,7 +1075,10 @@ class Menus:
             for conn in stores.values():
                 conn.close()
 
-    def search(self, name: str, query: str, local: bool = False) -> str:
+    def search(self, name: str, query: str, local: bool = False, after: str = "") -> str:
+        """The closest passages of one collection to `query`. With `after`,
+        an earlier question of the same conversation, the two are looked up
+        together and `query` alone is what the page shows as asked."""
         conn = self.lib.store(name)
         if conn is None:
             return error(f"No knowledge called {name!r} here")
@@ -1080,7 +1090,7 @@ class Menus:
             if not model_id:
                 return error(tr("No passages were returned."))
             try:
-                vector = self.embed_query(model_id, query)
+                vector = self.embed_query(model_id, (after.strip() + " " + query).strip())
             except Exception as exc:                       # the embedding server, not the client
                 return error(tr("Cannot answer right now ({reason})").format(reason=exc))
             hits = doc.search(conn, vector, top=MAX_HITS)
@@ -1175,7 +1185,8 @@ class Handler(socketserver.StreamRequestHandler):
                         body = error(tr("Collections are available only to the local account."))
                     elif selector.startswith(ASKED_SELECTOR + "/"):
                         again = self.server.menus.chat.asked_again(selector[len(ASKED_SELECTOR) + 1:])
-                        body = (self.server.collection_menus.search(again[0], again[1], local=True) if again
+                        body = (self.server.collection_menus.search(again[0], again[1], local=True, after=again[2])
+                                if again
                                 else error(tr("There is no question to ask again here.")))
                     else:
                         body = self.server.collection_menus.respond(request, local=True)
