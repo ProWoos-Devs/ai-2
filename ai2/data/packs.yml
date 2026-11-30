@@ -442,7 +442,7 @@ packs:
     out, food that keeps, judging food with no thermometer, floods, fires, baby formula and cleaning a refrigerator, written
     for AI-2 from United States government food safety pages, not reviewed by a food safety specialist
   version: '2026-11-30'
-  revision: 1
+  revision: 2
   languages:
   - en
   license: MIT
@@ -451,12 +451,12 @@ packs:
     the CDC page Keep Food Safe After a Disaster or Emergency (2025) and the CDC page Prepare and Store Powdered Infant Formula
     in an Emergency (2026). None of them wrote or endorsed it. MIT licensed, like the rest of the project.
   embedder: nomic-embed-text-v1.5
-  url: https://raw.githubusercontent.com/ProWoos-Devs/ai2-knowledge/main/packs/food-without-power/food-without-power-r1.ai2pack
-  size_bytes: 376606
-  sha256: 8af723ec623606b074c14ae0898925e314b46ba9656bc557295d55ab0650050e
+  url: https://raw.githubusercontent.com/ProWoos-Devs/ai2-knowledge/main/packs/food-without-power/food-without-power-r2.ai2pack
+  size_bytes: 379832
+  sha256: 25d574ac94a706caf0965a81446550ef11c09a8784565219ded97d7fc8fa4847
   documents: 16
-  parts: 119
-  built_with: ai-2 0.31.0
+  parts: 120
+  built_with: ai-2 0.32.0
   contact: ProWoos-Devs
   categories:
   - '18.02'
@@ -469,7 +469,7 @@ packs:
     heat in to dressing for the cold, babies and older people, hypothermia and frostbite, written for AI-2 from United States
     government pages, not reviewed by a fire safety or health specialist
   version: '2026-11-30'
-  revision: 1
+  revision: 2
   languages:
   - en
   license: MIT
@@ -479,12 +479,12 @@ packs:
     page, Carbon Monoxide Fact Sheet and winter weather safety tips (2026). None of them wrote or endorsed it. MIT licensed,
     like the rest of the project.
   embedder: nomic-embed-text-v1.5
-  url: https://raw.githubusercontent.com/ProWoos-Devs/ai2-knowledge/main/packs/staying-warm-safely/staying-warm-safely-r1.ai2pack
-  size_bytes: 311342
-  sha256: 51737506fda4c03b4765dab57d50820edc1c741a5467935689014729e58e9878
+  url: https://raw.githubusercontent.com/ProWoos-Devs/ai2-knowledge/main/packs/staying-warm-safely/staying-warm-safely-r2.ai2pack
+  size_bytes: 314866
+  sha256: 49a23d14b9e4a076df39be5f9593aeafbdde2ac0168f2e0db38dd5cb5504fa09
   documents: 13
-  parts: 98
-  built_with: ai-2 0.31.0
+  parts: 99
+  built_with: ai-2 0.32.0
   contact: ProWoos-Devs
   categories:
   - '18.04'
