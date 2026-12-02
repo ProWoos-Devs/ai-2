@@ -536,7 +536,8 @@ def valhalla_route(region: dict, a: Place, b: Place, mode: str, language: str) -
             # Seen with Treviño, Burgos: an enclave whose every road leaves the region's map.
             hint = " " + tr("The map holds only {region}; a way that has to leave it cannot be found.").format(
                 region=region["manifest"].get("name", region["id"]))
-        raise MapError(no_route(mode).format(origin=a.label(), destination=b.label(), why=text) + hint) from None
+        why = text.strip().rstrip(".") + "."     # Valhalla's own sentence has no full stop
+        raise MapError(no_route(mode).format(origin=a.label(), destination=b.label(), why=why) + hint) from None
     return json.loads(answer) if isinstance(answer, str) else answer
 
 
