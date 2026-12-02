@@ -142,7 +142,11 @@ def _region_files(tmp, region_id="castilla-y-leon", extra=None, bad_member=None)
             info = tarfile.TarInfo(extra)
             info.size = 1
             tar.addfile(info, io.BytesIO(b"x"))
-    from compression import zstd
+    try:
+        from compression import zstd
+    except ImportError:                    # before Python 3.14: the zstd program
+        import subprocess
+        return subprocess.run(["zstd", "-cq"], input=raw.getvalue(), capture_output=True, check=True).stdout
     return zstd.compress(raw.getvalue())
 
 
@@ -201,6 +205,21 @@ def test_pull_refuses_a_region_that_does_not_check_out_and_keeps_the_old_one(tmp
     (have,) = maps.installed()
     assert have["archive_sha256"] == hashlib.sha256(good).hexdigest(), "the old copy stays"
     assert sorted(os.listdir(tmp_path / "maps")) == ["castilla-y-leon"], "nothing half-made is left"
+
+
+def test_pull_unpacks_with_the_zstd_program_before_python_3_14(tmp_path, served, monkeypatch):
+    url, root = served
+    data = _region_files(tmp_path)
+    (root / "map-test.tar.zst").write_bytes(data)
+    monkeypatch.setenv("AI2_MAP_DIR", str(tmp_path / "maps"))
+    monkeypatch.setitem(__import__("sys").modules, "compression", None)   # as on Python 3.12
+    path = maps.pull(_entry(url, data))
+    assert sorted(os.listdir(path)) == sorted([*maps.MEMBERS, "no-tiles", "installed.json"])
+    (root / "map-bad.tar.zst").write_bytes(b"not zstd at all")
+    with pytest.raises(maps.MapError):
+        maps.pull(_entry(url, b"not zstd at all", "map-bad.tar.zst"))
+    (have,) = maps.installed()
+    assert have["archive_sha256"] == hashlib.sha256(data).hexdigest(), "the old copy stays"
 
 
 def test_pull_refuses_plain_http_to_another_machine(tmp_path, monkeypatch):

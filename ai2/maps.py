@@ -22,6 +22,7 @@ Nothing here touches the network except `pull`.
 
 from __future__ import annotations
 
+import contextlib
 import datetime
 import hashlib
 import importlib.resources
@@ -30,6 +31,7 @@ import os
 import re
 import shutil
 import sqlite3
+import subprocess
 import sys
 import tarfile
 import unicodedata
@@ -160,21 +162,53 @@ def pull_preflight(entry: dict, dest: str) -> str | None:
     return None
 
 
+@contextlib.contextmanager
+def _zstd_stream(path: str):
+    """The decompressed bytes of a .zst file, as a stream. Python's own zstd
+    module is new in 3.14; before that the `zstd` program does it, which
+    every Arch and Artix system has because pacman needs it."""
+    try:
+        from compression import zstd
+    except ImportError:
+        zstd = None
+    if zstd is not None:
+        with zstd.open(path, "rb") as z:
+            yield z
+        return
+    if not shutil.which("zstd"):
+        raise MapError("unpacking a map region needs Python 3.14 or the zstd program (pacman -S zstd)")
+    proc = subprocess.Popen(["zstd", "-dcq", "--", path], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        yield proc.stdout
+        proc.stdout.read()                 # tar stops at its end marker; let zstd finish
+    except BaseException:
+        proc.kill()
+        proc.wait()
+        raise
+    finally:
+        proc.stdout.close()
+    if proc.wait() != 0:
+        raise MapError(f"{os.path.basename(path)} could not be decompressed: "
+                       f"{proc.stderr.read().decode(errors='replace').strip()}")
+
+
 def unpack(archive: str, entry: dict, dest: str) -> str:
     """Unpack a downloaded region into dest/<id>, checking every file against
     its manifest. The old copy, if any, is replaced only once the new one has
     passed, so a failure leaves the region as it was."""
-    from compression import zstd
     work = os.path.join(dest, entry["id"] + ".new")
     shutil.rmtree(work, ignore_errors=True)
     os.makedirs(work)
     try:
-        with zstd.open(archive, "rb") as z, tarfile.open(fileobj=z, mode="r|") as tar:
-            for member in tar:
-                if member.name not in MEMBERS or not member.isfile():
-                    raise MapError(f"{entry['file']} holds {member.name!r}, which a map region "
-                                   "never has; nothing was installed")
-                tar.extract(member, work, filter="data")
+        try:
+            with _zstd_stream(archive) as z, tarfile.open(fileobj=z, mode="r|") as tar:
+                for member in tar:
+                    if member.name not in MEMBERS or not member.isfile():
+                        raise MapError(f"{entry['file']} holds {member.name!r}, which a map region "
+                                       "never has; nothing was installed")
+                    tar.extract(member, work, filter="data")
+        except tarfile.TarError as exc:
+            raise MapError(f"{entry['file']} could not be unpacked ({exc}); nothing was installed") from None
         missing = [m for m in MEMBERS if not os.path.isfile(os.path.join(work, m))]
         if missing:
             raise MapError(f"{entry['file']} lacks {', '.join(missing)}; nothing was installed")
