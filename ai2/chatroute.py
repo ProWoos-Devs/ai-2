@@ -1,0 +1,271 @@
+"""Routes in the chat: a question such as "how far is it from Vivar del Cid
+to Burgos on foot?" is answered by `ai-2 route`, not by the AI model, and a
+follow-up such as "what if I cycle?" keeps the two places of the route just
+shown.
+
+A question counts as a route question only when it names two places of the
+installed map regions in a "from ... to ..." shape and has a word about
+going somewhere (route, far, walk, ruta, cómo llego, Weg, trasa...). Both
+checks are needed: "from 9 to 5" names no places, and a hamlet called like
+a common word should not turn a question about something else into a route.
+A follow-up is looked at only while the last answer of the conversation is
+a route, so a question on another subject releases it.
+
+The route itself is worked out by `ai-2 route --json` in a process of its
+own: the routing engine's memory goes back to the system when it ends, and
+a crash in the engine cannot take the chat server down with it."""
+
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+
+from . import maps
+
+ROUTE_TIMEOUT = 180   # seconds; Ponferrada to Soria by car took 0.33 s on the laptop
+FOLLOW_UP_WORDS = 12  # a follow-up is a short question; a long one is about something else
+MAX_NAME_WORDS = 8
+
+# Words are compared folded (maps.fold): no accents, lower case.
+FROM_WORDS = {"from", "de", "desde", "von", "ab", "z", "ze", "od"}
+TO_WORDS = {"to", "a", "hasta", "hacia", "nach", "bis", "zu", "zum", "zur", "do"}
+MODE_WORDS = {
+    "foot": {"walk", "walking", "walks", "foot", "hike", "hiking", "andando", "caminando", "andar",
+             "caminar", "pie", "fuss", "gehen", "laufen", "wandern", "pieszo", "piechota", "spacerem"},
+    "bike": {"bike", "biking", "bicycle", "cycle", "cycling", "bici", "bicicleta", "fahrrad", "rad",
+             "radfahren", "rower", "rowerem"},
+    "car": {"car", "drive", "driving", "coche", "carro", "auto", "conduciendo", "conducir",
+            "samochod", "samochodem", "autem"},
+}
+BACK_WORDS = {"back", "return", "vuelta", "volver", "regreso", "zuruck", "ruckweg", "powrot", "wrocic"}
+CUE_WORDS = {
+    # en
+    "route", "way", "directions", "get", "go", "going", "far", "distance", "km", "kilometres",
+    "kilometers", "miles", "long", "travel", "trip", "journey", "path",
+    # es
+    "ruta", "camino", "llego", "llegar", "ir", "voy", "vamos", "distancia", "cuanto", "cuantos",
+    "lejos", "kilometros", "trayecto", "viaje", "recorrido",
+    # de
+    "weg", "komme", "kommen", "fahren", "fahrt", "weit", "entfernung", "strecke", "reise",
+    "kilometer",
+    # pl
+    "trasa", "trase", "droga", "droge", "dojsc", "dojechac", "dojade", "isc", "jechac", "daleko",
+    "odleglosc", "podroz", "kilometrow",
+}
+ALL_MODE_WORDS = set().union(*MODE_WORDS.values())
+VOCABULARY = FROM_WORDS | TO_WORDS | ALL_MODE_WORDS | BACK_WORDS | CUE_WORDS
+EDGE = "?¿!¡.;:\"'«»“”()"
+
+
+def _tokens(question: str) -> list[str]:
+    """The words as typed, with the punctuation around them gone; a comma
+    inside a name ("Treviño, Burgos") is kept by the join of the words."""
+    out = []
+    for raw in question.split():
+        word = raw.strip(EDGE)
+        if word.strip(","):
+            out.append(word)
+    return out
+
+
+def _folded(tokens: list[str]) -> list[str]:
+    return [maps.fold(t) for t in tokens]
+
+
+def mode_of(question: str) -> str | None:
+    words = set(" ".join(_folded(_tokens(question))).split())
+    found = [mode for mode, names in MODE_WORDS.items() if words & names]
+    return found[0] if len(found) == 1 else None
+
+
+def _name(tokens: list[str]) -> str:
+    return " ".join(tokens).strip(" ,")
+
+
+class _Names:
+    """Which names are in the place lists of the installed regions, looked
+    up once per question: a question gives many candidate names."""
+
+    def __init__(self, regions: list[dict]):
+        self.regions = regions
+        self.known: dict[str, bool] = {}
+
+    @staticmethod
+    def key(text: str) -> str:
+        return maps.fold(text.partition(",")[0])
+
+    def check(self, texts: list[str]) -> None:
+        keys = {self.key(t) for t in texts} - set(self.known)
+        keys = {k for k in keys if k}
+        for k in keys:
+            self.known[k] = False
+        if not keys:
+            return
+        for region in self.regions:
+            path = os.path.join(region["path"], "places.sqlite")
+            try:
+                db = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+            except sqlite3.Error:
+                continue
+            try:
+                ordered = sorted(keys)
+                marks = ",".join("?" * len(ordered))
+                for (k,) in db.execute(f"SELECT DISTINCT key FROM names WHERE key IN ({marks})", ordered):
+                    self.known[k] = True
+            except sqlite3.Error:
+                pass
+            finally:
+                db.close()
+
+    def place(self, text: str) -> bool:
+        words = maps.fold(text).split()
+        if not words or set(words) <= VOCABULARY or len(maps.fold(text)) < 2:
+            return False
+        return self.known.get(self.key(text), False)
+
+
+def _spans(tokens, folded, start: int, words: set, limit: int = MAX_NAME_WORDS):
+    """Candidate names starting at `start`: the longest first, up to `limit`
+    words, never running into one of `words`."""
+    end = start
+    while end < len(tokens) and end - start < limit and folded[end] not in words:
+        end += 1
+    return [_name(tokens[start:stop]) for stop in range(end, start, -1)]
+
+
+def parse(question: str, regions: list[dict]) -> tuple[str, str, str | None] | None:
+    """(origin, destination, mode or None) when `question` asks for a route
+    between two places of the installed regions, else None."""
+    tokens = _tokens(question)
+    folded = _folded(tokens)
+    flat = set(" ".join(folded).split())
+    if not (flat & (CUE_WORDS | ALL_MODE_WORDS)):
+        return None
+    pairs = []
+    for i, f in enumerate(folded):
+        if f not in FROM_WORDS:
+            continue
+        for j in range(i + 2, min(len(tokens), i + 2 + MAX_NAME_WORDS)):
+            if folded[j] in TO_WORDS:
+                pairs.append((_name(tokens[i + 1:j]), _spans(tokens, folded, j + 1, set())))
+    if not pairs:
+        return None
+    names = _Names(regions)
+    names.check([o for o, _ in pairs] + [d for _, ds in pairs for d in ds])
+    for origin, destinations in pairs:
+        if not names.place(origin):
+            continue
+        for destination in destinations:
+            if names.place(destination):
+                return origin, destination, mode_of(question)
+    return None
+
+
+def follow_up(question: str, last: dict, regions: list[dict]) -> tuple[str, str, str] | None:
+    """The route asked for by a short follow-up to the route `last` ({"origin",
+    "destination", "mode"} as typed): another way of going, the way back, or
+    a new start or end ("from León instead", "and to Soria?"). None when the
+    question changes none of these, which ends the route's turn."""
+    tokens = _tokens(question)
+    if not tokens or len(tokens) > FOLLOW_UP_WORDS:
+        return None
+    folded = _folded(tokens)
+    flat = set(" ".join(folded).split())
+    origin, destination, mode = last["origin"], last["destination"], last["mode"]
+    changed = False
+    new_mode = mode_of(question)
+    if new_mode and new_mode != mode:
+        mode, changed = new_mode, True
+    if flat & BACK_WORDS:
+        origin, destination, changed = destination, origin, True
+    names = _Names(regions)
+    found = {}
+    for i, f in enumerate(folded):
+        if f in FROM_WORDS | TO_WORDS:
+            spans = _spans(tokens, folded, i + 1, FROM_WORDS | TO_WORDS)
+            names.check(spans)
+            for span in spans:
+                if names.place(span):
+                    found.setdefault("origin" if f in FROM_WORDS else "destination", span)
+                    break
+    if "origin" in found:
+        origin, changed = found["origin"], True
+    if "destination" in found:
+        destination, changed = found["destination"], True
+    return (origin, destination, mode) if changed else None
+
+
+def run(origin: str, destination: str, mode: str) -> dict:
+    """`ai-2 route --json` in its own process: the route as data, or
+    {"error": the sentence it gave}."""
+    import ai2
+    here = os.path.dirname(os.path.dirname(os.path.abspath(ai2.__file__)))
+    env = dict(os.environ)
+    env["PYTHONPATH"] = here + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    cmd = [sys.executable, "-m", "ai2.cli", "route", "--json", f"--{mode}", "--", origin, destination]
+    try:
+        done = subprocess.run(cmd, capture_output=True, text=True, timeout=ROUTE_TIMEOUT, env=env,
+                              stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        return {"error": f"the route took longer than {ROUTE_TIMEOUT // 60} minutes and was stopped"}
+    if done.returncode == 0:
+        try:
+            return json.loads(done.stdout)
+        except ValueError:
+            pass
+    message = done.stderr.strip().removeprefix("error: ").strip()
+    return {"error": message or f"the route could not be worked out (exit {done.returncode})"}
+
+
+HEADER = ("From the map on this computer, worked out by the route engine. "
+          "The AI model wrote none of this.")
+
+
+def text_of(route: dict) -> str:
+    out = [HEADER, "", maps.render(route)]
+    if route.get("gpx"):
+        out.append(f"Saved as GPX (for a GPS or a map app): {route['gpx']}")
+    return "\n".join(out)
+
+
+def answer(question: str, history: list[dict], regions: list[dict] | None = None, runner=run) -> dict | None:
+    """For Chat: {"text", "route"} when `question` is a route question or a
+    follow-up to the route that is the last answer of `history`, else None.
+    "route" is what a follow-up needs ({"origin", "destination", "mode"} as
+    typed), or None when no route came of it."""
+    regions = maps.installed() if regions is None else regions
+    if not regions:
+        return None
+    asked = parse(question, regions)
+    if asked:
+        origin, destination, mode = asked
+        if mode is None:
+            last = _last_route(history)
+            mode = last["mode"] if last else "foot"
+    else:
+        last = _last_route(history)
+        asked = follow_up(question, last, regions) if last else None
+        if not asked:
+            return None
+        origin, destination, mode = asked
+    got = runner(origin, destination, mode)
+    if "error" in got:
+        error = got["error"][:1].upper() + got["error"][1:]
+        if "\n" not in error and not error.endswith((".", "?", "!")):
+            error += "."
+        return {"text": f"{HEADER}\n\n{error}", "route": None}
+    return {"text": text_of(got), "route": {"origin": origin, "destination": destination, "mode": mode}}
+
+
+def _last_route(history: list[dict]) -> dict | None:
+    """The route of the last answer, when the last answer is a route."""
+    if not history or history[-1].get("role") != "assistant":
+        return None
+    r = history[-1].get("route")
+    if isinstance(r, dict) and all(isinstance(r.get(k), str) for k in ("origin", "destination", "mode")) \
+            and r["mode"] in maps.MODES:
+        return r
+    return None

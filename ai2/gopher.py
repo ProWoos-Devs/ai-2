@@ -81,6 +81,7 @@ OFFER_KEEPS = 0.87
 CHAT_PASSAGES = 2           # an answer in the chat is short; the search page shows more
 FROM_KNOWLEDGE = "knowledge"   # in a saved message's "from": Knowledge Pack passages, no model
 FROM_MEMORY = "memory"         # the model answered after the Knowledge Packs had nothing
+FROM_ROUTE = "route"           # the route engine answered (chatroute), no model
 LOOPBACK = ("127.0.0.1", "::1", "::ffff:127.0.0.1")
 LOCAL_NAMES = ("127.0.0.1", "::1", "localhost")
 CRLF = "\r\n"
@@ -238,10 +239,13 @@ class Chat:
     conversation is still on the subject of that earlier answer
     (Menus.follows). After a change of subject nothing is offered: «How do
     I bake sourdough bread?» after an answer from Everyday Reference was
-    offered to it and got the entries of Djibouti and Haiti (same day)."""
+    offered to it and got the entries of Djibouti and Haiti (same day).
+    `route(question, history)` answers a question about the way between two
+    places from the installed map regions before anything else is asked
+    (chatroute.answer): {"text", "route"}, or None when it is not one."""
 
     def __init__(self, reply, store=None, budget: int = CHAT_BUDGET, lookup=None, installed=None,
-                 pack_title=None, follows=None):
+                 pack_title=None, follows=None, route=None):
         self.reply = reply
         self.store = store
         self.budget = budget
@@ -249,6 +253,7 @@ class Chat:
         self.installed = installed
         self.pack_title = pack_title
         self.follows = follows
+        self.route = route
         self.sessions: collections.OrderedDict[str, list[dict]] = collections.OrderedDict()
         self.starts: dict[str, int] = {}   # where the model's part of each conversation begins
         self.lane = threading.Lock()
@@ -408,12 +413,20 @@ class Chat:
         minutes to read again with every later question."""
         out: list[dict] = []
         for m in history:
-            if m.get("from") == FROM_KNOWLEDGE:
+            if m.get("from") in (FROM_KNOWLEDGE, FROM_ROUTE):
                 if out and out[-1]["role"] == "user":
                     out.pop()
                 continue
             out.append({"role": m["role"], "content": m["content"]})
         return out
+
+    def _routed(self, question: str, history: list[dict]):
+        if self.route is None:
+            return None
+        try:
+            return self.route(question, history)
+        except Exception:                  # nor may a route
+            return None
 
     def _look_up(self, question: str):
         if self.lookup is None:
@@ -550,6 +563,18 @@ class Chat:
             # before the model is asked: it says nothing until it has read everything
             out(line("i", tr("Processing ..."), CHAT_STATUS))
             out(line("i", "", CHAT_STATUS))
+            routed = self._routed(question, history)
+            if routed:
+                wrap = LineWrap()
+                out("".join(info(text) for text in wrap.feed(routed["text"] + "\n") + wrap.tail()))
+                history.append({"role": "user", "content": question})
+                history.append({"role": "assistant", "content": routed["text"], "from": FROM_ROUTE,
+                                "route": routed.get("route")})
+                if self.store:
+                    self.store.save(key, history)
+                out(info())
+                out(self._items(key, port) + "." + CRLF)
+                return
             found = self._look_up(question)
             if found and isinstance(found, tuple):
                 shown, text, topics = found
@@ -1295,8 +1320,10 @@ def serve(embed_query, host: str = "127.0.0.1", port: int = PORT, everything: bo
     on the chat item, see Chat; `resident()` names the embedding model loaded now."""
     menus = Menus(Library(everything), embed_query, advertise or host, port, None, resident)
     if chat_reply:
+        from . import chatroute
         menus.chat = Chat(chat_reply, chat_store, chat_budget, lookup=menus.chat_passages,
-                          installed=menus.installed_ids, pack_title=menus.pack_title, follows=menus.follows)
+                          installed=menus.installed_ids, pack_title=menus.pack_title, follows=menus.follows,
+                          route=chatroute.answer)
     workers = max(1, int(workers))
     if workers == 1:
         server = Sequential((host, port), Handler)

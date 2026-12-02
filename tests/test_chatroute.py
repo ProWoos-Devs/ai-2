@@ -1,0 +1,105 @@
+"""Routes in the chat: which questions go to `ai-2 route`, what a follow-up
+keeps, and that the chat shows the route without asking the model."""
+import os
+
+import pytest
+
+from ai2 import chatroute, gopher, maps
+from test_maps import REAL, region  # noqa: F401  (the fixture)
+
+
+def calls():
+    seen = []
+
+    def runner(origin, destination, mode):
+        seen.append((origin, destination, mode))
+        return {"from": origin, "to": destination, "mode": mode, "km": 10.1, "seconds": 7380,
+                "notes": [], "turns": [{"instruction": "Walk south.", "km": 10.1}],
+                "region": "Castilla y León", "map_date": "2026-12-01", "credit": "Map data (c) OSM.",
+                "gpx": "/tmp/x.gpx"}
+    return seen, runner
+
+
+@pytest.mark.parametrize("question, want", [
+    ("How far is it from Vivar del Cid to Burgos on foot?", ("Vivar del Cid", "Burgos", "foot")),
+    ("¿Cómo llego de Vivar del Cid a Burgos en bici?", ("Vivar del Cid", "Burgos", "bike")),
+    ("Wie weit ist es von Bivar nach León mit dem Auto?", ("Bivar", "León", "car")),
+    ("Jak dojść z Burgos do Vivar del Cid?", ("Burgos", "Vivar del Cid", None)),
+    ("route from Treviño, Burgos to León", ("Treviño, Burgos", "León", None)),
+])
+def test_route_questions_in_four_languages_are_found(region, question, want):  # noqa: F811
+    assert chatroute.parse(question, region) == want
+
+
+@pytest.mark.parametrize("question", [
+    "From 9 to 5, what is a good schedule?",               # no places
+    "Vivar del Cid to Burgos",                             # no word about going there
+    "Tell me the history from Burgos to León",             # no word about going there
+    "How far is it from Madrid to Paris?",                 # places not in the lists
+    "Encomienda era esclavitud?",
+])
+def test_other_questions_are_left_to_the_knowledge_packs_and_the_model(region, question):  # noqa: F811
+    assert chatroute.parse(question, region) is None
+
+
+def test_a_follow_up_keeps_the_places_and_another_subject_lets_go(region):  # noqa: F811
+    seen, runner = calls()
+    history = []
+
+    def ask(question):
+        got = chatroute.answer(question, history, region, runner)
+        history.append({"role": "user", "content": question})
+        history.append({"role": "assistant", "content": got["text"] if got else "model",
+                        **({"from": "route", "route": got["route"]} if got else {})})
+        return got
+
+    assert ask("How far is it from Vivar del Cid to Burgos?")
+    assert ask("What if I go by bike instead?")
+    assert ask("and back by car?")
+    assert ask("And from León?")
+    assert ask("How do I bake sourdough bread?") is None
+    assert ask("What if I cycle?") is None, "after another subject the route is let go"
+    assert seen == [("Vivar del Cid", "Burgos", "foot"), ("Vivar del Cid", "Burgos", "bike"),
+                    ("Burgos", "Vivar del Cid", "car"), ("León", "Vivar del Cid", "car")]
+
+
+def test_no_region_installed_means_no_route_answer():
+    assert chatroute.answer("How far from Vivar del Cid to Burgos?", [], [], lambda *a: 1 / 0) is None
+
+
+def test_an_error_from_the_route_is_the_answer_and_keeps_no_route(region):  # noqa: F811
+    got = chatroute.answer("How far from Vivar del Cid to Burgos?", [], region,
+                           lambda *a: {"error": "the routing engine is not installed: ai-2 install ai2-valhalla"})
+    assert got["route"] is None and "The routing engine is not installed: ai-2 install ai2-valhalla." in got["text"]
+
+
+def test_the_chat_shows_the_route_saves_it_and_never_asks_the_model(region, tmp_path):  # noqa: F811
+    seen, runner = calls()
+    asked_model = []
+    chat = gopher.Chat(lambda h: asked_model.append(h) or iter(["Invented."]),
+                       lookup=lambda q: 1 / 0,
+                       route=lambda q, h: chatroute.answer(q, h, region, runner))
+    out = []
+    chat.answer(None, "How far is it from Vivar del Cid to Burgos?", out.append, 7071)
+    page = "".join(out)
+    key = next(iter(chat.sessions))
+    shown = chat.sessions[key][-1]
+    assert "Walk south." in page and "Walk south." in shown["content"] and not asked_model
+    assert shown["from"] == "route" and "The AI model wrote none of this." in shown["content"]
+    out.clear()
+    chat.answer(key, "What if I cycle?", out.append, 7071)
+    assert seen[-1] == ("Vivar del Cid", "Burgos", "bike") and not asked_model
+    chat.answer(key, "Thanks! Who was El Cid?", [].append, 7071)
+    assert asked_model
+    assert [m["role"] for m in asked_model[0]] == ["user"], "the model does not reread the routes"
+
+
+@pytest.mark.skipif(not (REAL and os.path.isdir(os.path.join(REAL or "", "castilla-y-leon"))
+                         and maps.valhalla_available()),
+                    reason="needs AI2_TEST_MAP_DIR with castilla-y-leon installed and the ai2-valhalla engine")
+def test_real_route_through_ai2_route_json(monkeypatch, tmp_path):
+    monkeypatch.setenv("AI2_MAP_DIR", REAL)
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    got = chatroute.answer("¿Cuánto hay de Vivar del Cid a Burgos andando?", [])
+    assert got["route"] == {"origin": "Vivar del Cid", "destination": "Burgos", "mode": "foot"}
+    assert "10.1 km" in got["text"] and "data of 2026-12-01" in got["text"]

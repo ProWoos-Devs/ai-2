@@ -70,6 +70,8 @@ A knowledge pack is how the slow part moves to a fast computer (the [[Knowledge 
 | `ai-2 maps remove REGION` | Delete an installed region. |
 | `ai-2 route "FROM" "TO"` | A route between two places with no internet: the distance, the time and every turn with its road or path name, in the language of the desktop. On foot by default, `--bike` or `--car` otherwise. A place is a name from the region's place list ("Vivar del Cid") or `lat,lon`. When a name fits more than one place it asks which one; "Treviño, Burgos" names it directly. A town ten times larger than any other town of that name is taken without asking, and the answer says how to ask for another. The route is saved as a GPX file for a GPS or a map app (`--gpx FILE` to choose where, `--no-gpx` not to save), and `--json` prints it as data. Both ends must lie in one installed region; otherwise it names the region to download. Routes come from OpenStreetMap data (ODbL) through the Valhalla routing engine with its own default settings, so they show where the roads and paths lead, not whether a road is busy or safe. Every answer gives the date of the map data. |
 
+AI-2 Chat answers routes too, from the same regions and with the same engine, never from the AI model: ask "How far is it from Vivar del Cid to Burgos on foot?" or "¿Cómo llego de Vivar del Cid a Burgos en bici?" (English, Spanish, German or Polish, with "from ... to ..." and a word about going, such as route, far, walk or ruta). Right after a route, a short follow-up keeps the two places: "What if I cycle?", "And back by car?", "And from León?". A question on another subject lets the route go.
+
 ## Speech to text
 
 | Command | What it does |
