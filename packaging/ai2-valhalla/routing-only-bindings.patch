@@ -1,0 +1,39 @@
+diff --git a/src/bindings/python/CMakeLists.txt b/src/bindings/python/CMakeLists.txt
+index 6f01d10..3c8f7fe 100644
+--- a/src/bindings/python/CMakeLists.txt
++++ b/src/bindings/python/CMakeLists.txt
+@@ -29,7 +29,7 @@ nanobind_add_module(_valhalla
+   ${CMAKE_CURRENT_SOURCE_DIR}/src/baldr/utils/graph_tile.cc
+   ${CMAKE_CURRENT_SOURCE_DIR}/src/baldr/utils/predicted_speeds.cc
+   ${CMAKE_CURRENT_SOURCE_DIR}/src/midgard/utils/polyline.cc
+-  ${CMAKE_CURRENT_SOURCE_DIR}/src/mjolnir/util.cc)
++)
+ 
+ # force abi3.so extension
+ nanobind_extension_abi3(_valhalla)
+@@ -106,7 +106,6 @@ set(py_srcs
+   valhalla/baldr/utils/tar_index.py
+   valhalla/midgard/__init__.py
+   valhalla/midgard/utils/__init__.py
+-  valhalla/mjolnir/__init__.py
+   valhalla/utils/__init__.py)
+ 
+ # scikit-build-core does a different build than CMake
+diff --git a/src/bindings/python/src/_valhalla.cc b/src/bindings/python/src/_valhalla.cc
+index a303a9e..b6a38c4 100644
+--- a/src/bindings/python/src/_valhalla.cc
++++ b/src/bindings/python/src/_valhalla.cc
+@@ -2,7 +2,6 @@
+ #include "baldr/utils/module.h"
+ #include "config.h"
+ #include "midgard/utils/module.h"
+-#include "mjolnir/module.h"
+ #include "module.h"
+ 
+ #include <nanobind/nanobind.h>
+@@ -20,5 +19,4 @@ NB_MODULE(_valhalla, m) {
+   pyvalhalla::baldr::utils::init_graphtile(m);
+   pyvalhalla::baldr::utils::init_predicted_speeds(m);
+   pyvalhalla::midgard::utils::init_polyline(m);
+-  pyvalhalla::mjolnir::init_util(m);
+ }
