@@ -38,11 +38,13 @@ import unicodedata
 
 import yaml
 
+from .i18n import tr
+
 VALHALLA_PY = "/usr/lib/ai2/valhalla/python"
 VALHALLA_PACKAGE = "ai2-valhalla"
 MEMBERS = ("manifest.json", "NOTICE.txt", "region.poly", "places.sqlite", "tiles.tar")
 MODES = {"foot": "pedestrian", "bike": "bicycle", "car": "auto"}
-MODE_WORDS = {"foot": "On foot", "bike": "By bicycle", "car": "By car"}
+MODE_WORDS = {"foot": "On foot", "bike": "By bicycle", "car": "By car"}   # in English: GPX names, --json
 # Valhalla's own narrative languages for AI-2's four (its locales/ folder).
 NARRATIVE = {"en": "en-US", "es": "es-ES", "de": "de-DE", "pl": "pl-PL"}
 DISK_MARGIN = 200 * 1024 * 1024
@@ -156,9 +158,10 @@ def pull_preflight(entry: dict, dest: str) -> str | None:
     have = os.path.getsize(part) if os.path.isfile(part) else 0
     need = entry["size_bytes"] - have + entry["unpacked_bytes"] + DISK_MARGIN
     if free < need:
-        return (f"not enough disk space in {dest}: {free // 2**20} MB free, about "
-                f"{need // 2**20} MB needed while the map is unpacked "
-                f"({entry['unpacked_bytes'] // 2**20} MB once installed)")
+        return tr("Not enough disk space in {folder}: {free} MB free, about {need} MB needed while the "
+                  "map is unpacked ({installed} MB once installed).").format(
+                      folder=dest, free=free // 2**20, need=need // 2**20,
+                      installed=entry["unpacked_bytes"] // 2**20)
     return None
 
 
@@ -176,7 +179,7 @@ def _zstd_stream(path: str):
             yield z
         return
     if not shutil.which("zstd"):
-        raise MapError("unpacking a map region needs Python 3.14 or the zstd program (pacman -S zstd)")
+        raise MapError(tr("Unpacking a map region needs Python 3.14 or the zstd program (pacman -S zstd)."))
     proc = subprocess.Popen(["zstd", "-dcq", "--", path], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     try:
         yield proc.stdout
@@ -188,8 +191,8 @@ def _zstd_stream(path: str):
     finally:
         proc.stdout.close()
     if proc.wait() != 0:
-        raise MapError(f"{os.path.basename(path)} could not be decompressed: "
-                       f"{proc.stderr.read().decode(errors='replace').strip()}")
+        raise MapError(tr("{file} could not be decompressed: {why}").format(
+            file=os.path.basename(path), why=proc.stderr.read().decode(errors="replace").strip()))
 
 
 def unpack(archive: str, entry: dict, dest: str) -> str:
@@ -204,22 +207,24 @@ def unpack(archive: str, entry: dict, dest: str) -> str:
             with _zstd_stream(archive) as z, tarfile.open(fileobj=z, mode="r|") as tar:
                 for member in tar:
                     if member.name not in MEMBERS or not member.isfile():
-                        raise MapError(f"{entry['file']} holds {member.name!r}, which a map region "
-                                       "never has; nothing was installed")
+                        raise MapError(tr('{file} holds "{member}", which a map region never has. '
+                                          "Nothing was installed.").format(file=entry["file"], member=member.name))
                     tar.extract(member, work, filter="data")
         except tarfile.TarError as exc:
-            raise MapError(f"{entry['file']} could not be unpacked ({exc}); nothing was installed") from None
+            raise MapError(tr("{file} could not be unpacked ({why}). Nothing was installed.").format(
+                file=entry["file"], why=exc)) from None
         missing = [m for m in MEMBERS if not os.path.isfile(os.path.join(work, m))]
         if missing:
-            raise MapError(f"{entry['file']} lacks {', '.join(missing)}; nothing was installed")
+            raise MapError(tr("{file} lacks {missing}. Nothing was installed.").format(
+                file=entry["file"], missing=", ".join(missing)))
         manifest = json.load(open(os.path.join(work, "manifest.json"), encoding="utf-8"))
         if manifest.get("region") != entry["id"]:
-            raise MapError(f"{entry['file']} is the map of {manifest.get('region')!r}, "
-                           f"not {entry['id']!r}; nothing was installed")
+            raise MapError(tr('{file} is the map of "{other}", not "{region}". Nothing was installed.').format(
+                file=entry["file"], other=manifest.get("region"), region=entry["id"]))
         for name, info in manifest["files"].items():
             if _sha256(os.path.join(work, name)) != info["sha256"]:
-                raise MapError(f"{name} inside {entry['file']} does not match its manifest; "
-                               "nothing was installed")
+                raise MapError(tr("{member} inside {file} does not match its manifest. Nothing was "
+                                  "installed.").format(member=name, file=entry["file"]))
         os.makedirs(os.path.join(work, "no-tiles"))   # Valhalla's config wants a tile folder
         with open(os.path.join(work, "installed.json"), "w", encoding="utf-8") as f:
             json.dump({"archive": entry["file"], "archive_sha256": entry["sha256"],
@@ -243,7 +248,7 @@ def pull(entry: dict, progress=None, dest: str | None = None) -> str:
     from .runtime import download_url
     from .safefetch import is_safe_url
     if not is_safe_url(entry["url"]):
-        raise MapError(f"refusing to download {entry['file']}: a map download must be https")
+        raise MapError(tr("Refusing to download {file}: a map download must use https.").format(file=entry["file"]))
     dest = dest or map_dir()
     problem = pull_preflight(entry, dest)
     if problem:
@@ -252,8 +257,8 @@ def pull(entry: dict, progress=None, dest: str | None = None) -> str:
     download_url(entry["url"], archive, entry["sha256"], progress)
     if _sha256(archive) != entry["sha256"]:   # a file left from an older catalog
         os.remove(archive)
-        raise MapError(f"{entry['file']} on disk is not the one the catalog names; it was "
-                       "removed, run the same command again")
+        raise MapError(tr("{file} on disk is not the one the catalog names. It was removed; run the same "
+                          "command again.").format(file=entry["file"]))
     try:
         path = unpack(archive, entry, dest)
     finally:
@@ -266,9 +271,9 @@ def pull(entry: dict, progress=None, dest: str | None = None) -> str:
 def remove(region_id: str) -> str:
     match = next((r for r in installed() if r["id"] == region_id), None)
     if match is None:
-        raise MapError(f"no map region {region_id!r} is installed (ai-2 maps list)")
+        raise MapError(tr('No map region "{region}" is installed (ai-2 maps list).').format(region=region_id))
     if not os.access(os.path.dirname(match["path"]), os.W_OK):
-        raise MapError(f"no permission to delete {match['path']} (try with sudo)")
+        raise MapError(tr("No permission to delete {folder} (try with sudo).").format(folder=match["path"]))
     shutil.rmtree(match["path"])
     return match["path"]
 
@@ -342,8 +347,11 @@ class Place(dict):
         return ", ".join(bits)
 
 
-KIND = {"P": "town or village", "A": "administrative area", "S": "building or spot",
-        "H": "water", "T": "mountain or hill", "L": "area", "R": "road", "V": "woodland"}
+def kind(cls: str) -> str:
+    """What a GeoNames feature class is, in words."""
+    return {"P": tr("town or village"), "A": tr("administrative area"), "S": tr("building or spot"),
+            "H": tr("water"), "T": tr("mountain or hill"), "L": tr("area"), "R": tr("road"),
+            "V": tr("woodland")}.get(cls, tr("place"))
 
 
 def _admin_names(db, row) -> str:
@@ -447,11 +455,12 @@ def resolve(text: str, regions: list[dict], ask=None) -> Place:
             return Place(id=None, name=f"{lat:.5f}, {lon:.5f}", lat=lat, lon=lon, cls="", code="",
                          population=0, area="")
     if not regions:
-        raise MapError("no map region is installed, so places cannot be looked up by name "
-                       "(ai-2 maps list shows what can be downloaded)")
+        raise MapError(tr("No map region is installed, so places cannot be looked up by name "
+                          "(ai-2 maps list shows what can be downloaded)."))
     places, exact = find_places(text, regions)
     if not places:
-        raise MapError(f"no place called {text!r} in the place lists of the installed map regions")
+        raise MapError(tr('No place called "{name}" in the place lists of the installed map regions.').format(
+            name=text))
     chosen = pick(places, exact)
     if chosen:
         return chosen
@@ -460,10 +469,12 @@ def resolve(text: str, regions: list[dict], ask=None) -> Place:
         chosen = ask(text, choices)
         if chosen:
             return chosen
-        raise MapError("no place chosen")
-    lines = [f"{text!r} could be {'more than one place' if exact else 'one of these'}; "
-             "name it the way it appears here (the part after the comma is enough to tell them apart):"]
-    lines += [f"  \"{p.label()}\"  ({KIND.get(p['cls'], 'place')})" for p in choices]
+        raise MapError(tr("No place chosen."))
+    lines = [(tr('"{name}" could be more than one place. Name it the way it appears here (the part after '
+                 "the comma is enough to tell them apart):") if exact else
+              tr('"{name}" could be one of these. Name it the way it appears here (the part after the comma '
+                 "is enough to tell them apart):")).format(name=text)]
+    lines += [f"  \"{p.label()}\"  ({kind(p['cls'])})" for p in choices]
     raise MapError("\n".join(lines))
 
 
@@ -482,13 +493,15 @@ def region_for(a: Place, b: Place, regions: list[dict]) -> dict:
         if not rs:
             cat = catalog_regions_for(p["lat"], p["lon"])
             if cat:
-                raise MapError(f"{p.label()} is outside the installed map regions. Its region is "
-                               f"{cat[0]['name']}: ai-2 maps pull {cat[0]['id']}")
-            raise MapError(f"{p.label()} is outside every map region AI-2 has; there is no "
-                           "region for it yet")
-    raise MapError(f"{a.label()} and {b.label()} lie in different map regions "
-                   f"({ra[0]['manifest']['name']}, {rb[0]['manifest']['name']}); a route across "
-                   "two regions is not possible yet")
+                raise MapError(tr("{place} is outside the installed map regions. Its region is {region}: "
+                                  "ai-2 maps pull {id}").format(place=p.label(), region=cat[0]["name"],
+                                                                 id=cat[0]["id"]))
+            raise MapError(tr("{place} is outside every map region AI-2 has. There is no region for it "
+                              "yet.").format(place=p.label()))
+    raise MapError(tr("{origin} and {destination} lie in different map regions ({first}, {second}). A route "
+                      "across two regions is not possible yet.").format(
+                          origin=a.label(), destination=b.label(), first=ra[0]["manifest"]["name"],
+                          second=rb[0]["manifest"]["name"]))
 
 
 def narrative_language() -> str:
@@ -501,7 +514,8 @@ def narrative_language() -> str:
 
 def valhalla_route(region: dict, a: Place, b: Place, mode: str, language: str) -> dict:
     if not valhalla_available():
-        raise MapError(f"the routing engine is not installed: ai-2 install {VALHALLA_PACKAGE}")
+        raise MapError(tr("The routing engine is not installed: ai-2 install {package}").format(
+            package=VALHALLA_PACKAGE))
     if _valhalla_py() not in sys.path:
         sys.path.insert(0, _valhalla_py())
     from valhalla import Actor, get_config
@@ -520,11 +534,23 @@ def valhalla_route(region: dict, a: Place, b: Place, mode: str, language: str) -
         hint = ""
         if "no path" in text.lower():
             # Seen with Treviño, Burgos: an enclave whose every road leaves the region's map.
-            hint = (f" (the map holds only {region['manifest'].get('name', 'this region')}; "
-                    "a way that has to leave it cannot be found)")
-        raise MapError(f"no route found {MODE_WORDS[mode].lower()} from {a.label()} to "
-                       f"{b.label()}: {text}{hint}") from None
+            hint = " " + tr("The map holds only {region}; a way that has to leave it cannot be found.").format(
+                region=region["manifest"].get("name", region["id"]))
+        why = text.strip().rstrip(".") + "."     # Valhalla's own sentence has no full stop
+        raise MapError(no_route(mode).format(origin=a.label(), destination=b.label(), why=why) + hint) from None
     return json.loads(answer) if isinstance(answer, str) else answer
+
+
+def headline(mode: str) -> str:
+    return {"foot": tr("On foot from {origin} to {destination}: {km} km, about {time}."),
+            "bike": tr("By bicycle from {origin} to {destination}: {km} km, about {time}."),
+            "car": tr("By car from {origin} to {destination}: {km} km, about {time}.")}[mode]
+
+
+def no_route(mode: str) -> str:
+    return {"foot": tr("No route found on foot from {origin} to {destination}: {why}"),
+            "bike": tr("No route found by bicycle from {origin} to {destination}: {why}"),
+            "car": tr("No route found by car from {origin} to {destination}: {why}")}[mode]
 
 
 def decode_shape(encoded: str, precision: int = 6) -> list[tuple[float, float]]:
@@ -577,7 +603,8 @@ def plan(origin: str, destination: str, mode: str = "foot", ask=None,
     leg = answer["trip"]["legs"][0]
     summary = answer["trip"]["summary"]
     man = region["manifest"]
-    notes = [f"{typed!r} taken as {p.label()}; for another, name it like \"{p['others'][0]}\""
+    notes = [tr('"{typed}" taken as {place}; for another, name it like "{other}"').format(
+                 typed=typed, place=p.label(), other=p["others"][0])
              for typed, p in ((origin, a), (destination, b)) if p.get("others")]
     return {
         "notes": notes,
@@ -587,7 +614,7 @@ def plan(origin: str, destination: str, mode: str = "foot", ask=None,
                   for m in leg["maneuvers"]],
         "points": decode_shape(leg["shape"]),
         "region": man["name"], "map_date": man["osm_data_current_to"][:10],
-        "credit": "Map data (c) OpenStreetMap contributors, ODbL 1.0. Place names: GeoNames, CC BY 4.0.",
+        "credit": tr("Map data (c) OpenStreetMap contributors, ODbL 1.0. Place names: GeoNames, CC BY 4.0."),
     }
 
 
@@ -606,13 +633,14 @@ def save_gpx(route: dict, path: str | None = None) -> str:
 
 
 def render(route: dict) -> str:
-    lines = [f"{MODE_WORDS[route['mode']]} from {route['from']} to {route['to']}: "
-             f"{route['km']:.1f} km, about {duration(route['seconds'])}."]
+    lines = [headline(route["mode"]).format(origin=route["from"], destination=route["to"],
+                                            km=f"{route['km']:.1f}", time=duration(route["seconds"]))]
     lines += [f"({n})" for n in route.get("notes", [])] + [""]
     width = len(str(len(route["turns"])))
     for i, t in enumerate(route["turns"], 1):
         dist = f"  ({t['km']:.1f} km)" if t["km"] >= 0.05 else ""
         lines.append(f"{i:>{width}}. {t['instruction']}{dist}")
-    lines += ["", f"Calculated from the map of {route['region']}, data of {route['map_date']}.",
+    lines += ["", tr("Calculated from the map of {region}, data of {date}.").format(
+        region=route["region"], date=route["map_date"]),
               route["credit"]]
     return "\n".join(lines)

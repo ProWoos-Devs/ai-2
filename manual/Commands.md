@@ -63,6 +63,8 @@ A knowledge pack is how the slow part moves to a fast computer (the [[Knowledge 
 
 ## Routes between places
 
+The whole story, with the limits, is on [[Offline Routes]].
+
 | Command | What it does |
 |---|---|
 | `ai-2 maps list` | The map regions on this computer, with the date their map data is current to, and the ones that can be downloaded. |
