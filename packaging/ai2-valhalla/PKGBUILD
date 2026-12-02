@@ -1,0 +1,138 @@
+# Maintainer: Rafael Minuesa
+# Valhalla routing engine for AI-2: routes between places from map data that
+# was built elsewhere (000/Maps plan, decision 1 (b)). Routing only.
+#
+# What is left out, on purpose:
+#   - the map-data builders (ENABLE_DATA_TOOLS: SpatiaLite, LuaJIT, GEOS, SQLite,
+#     OpenSSL), the web server (prime_server, not in Artix), downloads (curl)
+#     and GeoTIFF. A machine with this package routes; it does not build maps.
+#   - every command-line tool. AI-2 calls Valhalla through its Python bindings.
+# routing-only-bindings.patch takes the one map-building function out of the
+# Python bindings, which upstream compiles in even with the data tools off
+# (3.9.3: the module then fails to load with an undefined
+# mjolnir::compute_tileset_build_id).
+#
+# protobuf and abseil are built here and linked in statically. Artix ships
+# protobuf only as a shared library whose versioned soname changes with every
+# protobuf release, and a package depending on libprotobuf-lite.so=36.1.0 would
+# make pacman refuse the whole -Syu on the day Artix moves protobuf, until this
+# package was rebuilt. Linked in, the module needs only zlib, lz4, libstdc++ and
+# glibc (measured 2026-12-02: readelf NEEDED). The versions are the ones Artix
+# pairs (protobuf 36.1 with abseil 20260817.0).
+#
+# Plain x86-64 (no SSE4.1, no SSE4.2), checked by the same objdump gate as the
+# engines (isa-check.sh is a copy of packaging/ai2-llama-cpp/isa-check.sh;
+# tests/test_packaging.py keeps the copies byte-identical). The AUR valhalla
+# package reports a crash in CostFactory::CreateModeCosting when Valhalla is
+# compiled with SSE4.2 (upstream issue 6079, open); plain x86-64 stays clear of it.
+#
+# Release gate beyond check(): RMM-PC (A4-3305M, no SSSE3, no SSE4.1) routes
+# with it from map data built on another machine.
+#
+# Layout: the Python package in /usr/lib/ai2/valhalla/python/valhalla/, nothing
+# in site-packages (no clash with a pyvalhalla from pip or the AUR) and nothing
+# in /usr/bin. The module is built for Python's stable ABI (abi3), so a Python
+# minor upgrade does not need a rebuild.
+
+pkgname=ai2-valhalla
+pkgver=3.9.3
+pkgrel=1
+_absl=20260817.0
+_protobuf=36.1
+pkgdesc="Valhalla routing engine for AI-2 (routing only, maps are built elsewhere)"
+arch=('x86_64')
+url="https://github.com/valhalla/valhalla"
+license=('MIT' 'BSD-3-Clause' 'Apache-2.0')
+depends=('glibc' 'libgcc' 'libstdc++' 'zlib' 'lz4' 'python')
+makedepends=('cmake' 'git' 'boost' 'binutils')
+options=('!lto' '!debug' 'staticlibs')
+# Tags as checked out on 2026-12-02: valhalla 3.9.3 = 5c7f918, protobuf
+# v36.1 = f377bfe, abseil 20260817.0 = 2065f4d.
+source=("valhalla::git+https://github.com/valhalla/valhalla.git#tag=$pkgver"
+        "protobuf::git+https://github.com/protocolbuffers/protobuf.git#tag=v$_protobuf"
+        "abseil-cpp::git+https://github.com/abseil/abseil-cpp.git#tag=$_absl"
+        'routing-only-bindings.patch'
+        'isa-check.sh')
+sha256sums=('SKIP'
+            'SKIP'
+            'SKIP'
+            'aafe5ae8f6803c3a24904fdf0e9e2002f35e2d6a57e829fab0b8cbd73a0a33ab'
+            'SKIP')
+
+_dest=/usr/lib/ai2/valhalla
+_flags='-march=x86-64 -mtune=generic -fPIC'
+
+prepare() {
+  cd valhalla
+  # The superproject pins each submodule's commit.
+  git submodule update --init --recursive --depth 1
+  patch -Np1 -i "$srcdir/routing-only-bindings.patch"
+}
+
+build() {
+  local prefix="$srcdir/deps"
+  # Source paths in error messages relative, not the build folder.
+  _flags="$_flags -ffile-prefix-map=$srcdir=."
+  cmake -S abseil-cpp -B build-absl \
+    -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix" \
+    -DCMAKE_CXX_STANDARD=20 -DABSL_PROPAGATE_CXX_STD=ON \
+    -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DBUILD_SHARED_LIBS=OFF -DBUILD_TESTING=OFF \
+    -DCMAKE_C_FLAGS="$CFLAGS $_flags" -DCMAKE_CXX_FLAGS="$CXXFLAGS $_flags"
+  cmake --build build-absl
+  cmake --install build-absl
+
+  cmake -S protobuf -B build-protobuf \
+    -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_PREFIX_PATH="$prefix" \
+    -DCMAKE_CXX_STANDARD=20 -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DBUILD_SHARED_LIBS=OFF \
+    -Dprotobuf_BUILD_TESTS=OFF -Dprotobuf_ABSL_PROVIDER=package -Dprotobuf_BUILD_LIBUPB=OFF \
+    -DCMAKE_C_FLAGS="$CFLAGS $_flags" -DCMAKE_CXX_FLAGS="$CXXFLAGS $_flags"
+  cmake --build build-protobuf
+  cmake --install build-protobuf
+
+  # nanobind: the vendored copy, as upstream intends (see the AUR valhalla
+  # PKGBUILD for why a system nanobind 3.x breaks the configure step).
+  cmake -S valhalla -B build \
+    -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$_dest" -DCMAKE_PREFIX_PATH="$prefix" \
+    -DCMAKE_C_FLAGS="$CFLAGS $_flags" -DCMAKE_CXX_FLAGS="$CXXFLAGS $_flags" \
+    -DENABLE_DATA_TOOLS=OFF -DENABLE_SERVICES=OFF -DENABLE_HTTP=OFF -DENABLE_GEOTIFF=OFF \
+    -DENABLE_TOOLS=OFF -DENABLE_TESTS=OFF -DENABLE_CCACHE=OFF \
+    -DENABLE_PYTHON_BINDINGS=ON -DPython_EXECUTABLE=/usr/bin/python3 \
+    -DCMAKE_DISABLE_FIND_PACKAGE_nanobind=TRUE \
+    -DENABLE_SINGLE_FILES_WERROR=OFF -DBUILD_SHARED_LIBS=OFF
+  cmake --build build
+  rm -rf "$srcdir/stage"
+  DESTDIR="$srcdir/stage" cmake --install build
+}
+
+_pydir() { echo "$srcdir"/stage/usr/lib/python3*/site-packages/valhalla; }
+
+check() {
+  local mod
+  mod="$(_pydir)/_valhalla.abi3.so"
+  bash isa-check.sh baseline "$mod"
+  # Only these libraries, so an Artix update of anything else cannot break it.
+  readelf -d "$mod" | awk '/NEEDED/ {print $5}' | tr -d '[]' | sort > needed.txt
+  printf '%s\n' ld-linux-x86-64.so.2 libc.so.6 libgcc_s.so.1 liblz4.so.1 libm.so.6 libstdc++.so.6 libz.so.1 > allowed.txt
+  diff allowed.txt needed.txt
+  # No map data here, so it cannot route, but it must import cleanly.
+  python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import valhalla; print("valhalla", valhalla.__version__)' "$(dirname "$(_pydir)")"
+}
+
+package() {
+  install -d "$pkgdir$_dest/python"
+  cp -a "$(_pydir)" "$pkgdir$_dest/python/"
+  find "$pkgdir$_dest/python" -name '__pycache__' -prune -exec rm -rf {} +
+  # Map-building scripts (they need shapely and python-lz4, and this package
+  # does not build maps). valhalla_build_config.py stays: config.py reads it.
+  rm "$pkgdir$_dest/python/valhalla/valhalla_build_extract.py" \
+     "$pkgdir$_dest/python/valhalla/valhalla_build_elevation.py"
+  local lic="$pkgdir/usr/share/licenses/$pkgname" t
+  install -Dm644 valhalla/LICENSE.md "$lic/valhalla-LICENSE.md"
+  install -Dm644 valhalla/COPYING "$lic/valhalla-COPYING"
+  install -Dm644 protobuf/LICENSE "$lic/protobuf-LICENSE"
+  install -Dm644 abseil-cpp/LICENSE "$lic/abseil-LICENSE"
+  for t in rapidjson/license.txt date/LICENSE.txt unordered_dense/LICENSE nanobind/LICENSE \
+           flatbush/LICENSE protozero/LICENSE.md; do
+    install -Dm644 "valhalla/third_party/$t" "$lic/${t%%/*}-$(basename "$t")"
+  done
+}

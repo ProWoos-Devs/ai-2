@@ -7,11 +7,26 @@ PKG = pathlib.Path("packaging")
 
 def test_gate_copies_are_identical():
     """makepkg sources must sit next to their PKGBUILD, so the ISA gate lives
-    twice. Both engines rely on the same per-file and constructors gate; a
-    fix in one copy that never reaches the other would silently weaken it."""
+    three times. The engines and Valhalla rely on the same gate; a fix in one
+    copy that never reaches the others would silently weaken it."""
     llama = (PKG / "ai2-llama-cpp" / "isa-check.sh").read_bytes()
     whisper = (PKG / "ai2-whisper-cpp" / "isa-check.sh").read_bytes()
-    assert llama == whisper
+    valhalla = (PKG / "ai2-valhalla" / "isa-check.sh").read_bytes()
+    assert llama == whisper == valhalla
+
+
+def test_valhalla_package_routes_only_and_runs_on_the_oldest_cpu():
+    """Routing only (map data is built elsewhere), protobuf linked in so an
+    Artix protobuf update can never block -Syu, plain x86-64 checked."""
+    text = (PKG / "ai2-valhalla" / "PKGBUILD").read_text()
+    for flag in ("-DENABLE_DATA_TOOLS=OFF", "-DENABLE_SERVICES=OFF", "-DENABLE_HTTP=OFF",
+                 "-DBUILD_SHARED_LIBS=OFF", "-Dprotobuf_ABSL_PROVIDER=package",
+                 "-march=x86-64 -mtune=generic"):
+        assert flag in text, flag
+    assert "bash isa-check.sh baseline" in text
+    assert "protobuf" not in text.split("depends=(")[1].split(")")[0]
+    patch = (PKG / "ai2-valhalla" / "routing-only-bindings.patch").read_bytes()
+    assert hashlib.sha256(patch).hexdigest() in text
 
 
 def test_whisper_package_is_one_package_with_dispatch():
