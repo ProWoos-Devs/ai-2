@@ -352,8 +352,11 @@ def _query(region: dict, sql: str, args: tuple) -> list[Place]:
 def find_places(text: str, regions: list[dict]) -> tuple[list[Place], bool]:
     """Places named `text` in the installed regions' place lists, best first,
     and whether the match was exact. "Name, Area" narrows by province or
-    region. Without an exact match, names that start with the text."""
-    name, _, area = text.rpartition(",") if "," in text else (text, "", "")
+    region (all the parts after the first comma). Without an exact match,
+    names that start with the text."""
+    # The first comma: "Treviño, Burgos, Castilla y León", as the answers
+    # write a place, is Treviño in Burgos, Castilla y León.
+    name, _, area = text.partition(",")
     key, area_key = fold(name), fold(area)
     found: dict[int, Place] = {}
     exact = True

@@ -232,6 +232,8 @@ def test_two_villages_of_one_name_are_asked_about(region):
     asked = []
     chosen = maps.resolve("Treviño", region, ask=lambda t, c: asked.append(c) or c[1])
     assert len(asked[0]) == 2 and chosen["id"] == asked[0][1]["id"]
+    for typed in ("Treviño, Burgos", "Treviño, Burgos, Castilla y León"):
+        assert maps.resolve(typed, region)["id"] == 7, "the label an answer shows can be typed back"
     with pytest.raises(maps.MapError, match='"Treviño, Cantabria"'):
         maps.resolve("Treviño", region)
     assert maps.resolve("Treviño, Cantabria", region)["id"] == 8
