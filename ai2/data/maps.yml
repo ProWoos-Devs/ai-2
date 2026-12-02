@@ -1,0 +1,25 @@
+# Map regions for offline routing (ai-2 maps, ai-2 route), built by
+# tools/build-map-region.py and published as release assets of
+# https://github.com/ProWoos-Devs/ai2-packages/releases/tag/maps.
+# The package vouches for these hashes, as for models.yml: a region installs
+# only when the downloaded file has this sha256, and then every file inside
+# has the sha256 its manifest gives.
+# outline is the region's Geofabrik .poly, shipped in ai2/data/maps/ so the
+# right region can be named for a place that no installed region covers;
+# outline_sha256 is region.poly's hash inside the file (tests compare them).
+# unpacked_bytes is what the region takes on disk once installed.
+# valhalla is the version that built the tiles; ai2-valhalla must match it.
+regions:
+  - id: castilla-y-leon
+    name: Castilla y León
+    country: ES
+    file: map-castilla-y-leon-20261201.tar.zst
+    url: https://github.com/ProWoos-Devs/ai2-packages/releases/download/maps/map-castilla-y-leon-20261201.tar.zst
+    sha256: 517184bf4496cf44daf13ca58148617bae92f595ff0dd39fa9be7dd545dc4f4e
+    size_bytes: 106896325
+    unpacked_bytes: 293818176
+    osm_data_current_to: "2026-12-01T20:58:13Z"
+    valhalla: "3.9.3"
+    outline: castilla-y-leon.poly
+    outline_sha256: fc9642d54860e2297da663d24ec0c4330a2dcb7b4013b6c9ae90a22fac75a76a
+    verified: 2026-12-02

@@ -1,0 +1,581 @@
+"""Offline routes between places: map regions and the route itself.
+
+A map region is one file built by tools/build-map-region.py (000/Maps plan,
+step 3) and listed in ai2/data/maps.yml. `ai-2 maps pull` downloads it, checks
+its sha256 against the catalog, unpacks it and checks every file inside against
+the region's own manifest. Installed, a region is a folder:
+
+    manifest.json   sources, dates, hashes
+    NOTICE.txt      OpenStreetMap (ODbL 1.0) and GeoNames (CC BY 4.0) credits
+    region.poly     the region's outline
+    places.sqlite   every GeoNames place of the country, with folded name keys
+    tiles.tar       Valhalla's routing data, read in place (mjolnir.tile_extract)
+
+`ai-2 route` turns two names into points through places.sqlite, picks the
+installed region whose outline holds both, and asks Valhalla (the ai2-valhalla
+package, routing only) for the route with its default options: no judgment of
+busy or unsafe roads (Rafael, 2026-12-02: "This is not Google Maps"). The answer
+says it is calculated, with the date of the map data, and credits OpenStreetMap.
+
+Nothing here touches the network except `pull`.
+"""
+
+from __future__ import annotations
+
+import datetime
+import hashlib
+import importlib.resources
+import json
+import os
+import re
+import shutil
+import sqlite3
+import sys
+import tarfile
+import unicodedata
+
+import yaml
+
+VALHALLA_PY = "/usr/lib/ai2/valhalla/python"
+VALHALLA_PACKAGE = "ai2-valhalla"
+MEMBERS = ("manifest.json", "NOTICE.txt", "region.poly", "places.sqlite", "tiles.tar")
+MODES = {"foot": "pedestrian", "bike": "bicycle", "car": "auto"}
+MODE_WORDS = {"foot": "On foot", "bike": "By bicycle", "car": "By car"}
+# Valhalla's own narrative languages for AI-2's four (its locales/ folder).
+NARRATIVE = {"en": "en-US", "es": "es-ES", "de": "de-DE", "pl": "pl-PL"}
+DISK_MARGIN = 200 * 1024 * 1024
+ASK_MAX = 9
+
+
+class MapError(Exception):
+    """Something the person can act on; the message says what."""
+
+
+# ------------------------------------------------------------------ catalog
+
+def load_catalog() -> list[dict]:
+    text = importlib.resources.files("ai2").joinpath("data/maps.yml").read_text(encoding="utf-8")
+    return yaml.safe_load(text)["regions"]
+
+
+def catalog_entry(region_id: str) -> dict | None:
+    return next((r for r in load_catalog() if r["id"] == region_id), None)
+
+
+def outline_text(entry: dict) -> str:
+    return importlib.resources.files("ai2").joinpath(f"data/maps/{entry['outline']}").read_text()
+
+
+# ----------------------------------------------------------------- folders
+
+def user_map_dir() -> str:
+    base = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+    return os.path.join(base, "ai2", "maps")
+
+
+def map_dirs() -> list[str]:
+    """Where installed regions are looked for. AI2_MAP_DIR alone when set (a
+    test or a scratch run must not see the real ones)."""
+    env = os.environ.get("AI2_MAP_DIR")
+    if env:
+        return [env]
+    return [user_map_dir(), "/var/lib/ai2/maps"]
+
+
+def map_dir() -> str:
+    """Where `pull` installs: the system folder when writable (root), else the user's."""
+    env = os.environ.get("AI2_MAP_DIR")
+    if env:
+        return env
+    if os.access("/var/lib/ai2", os.W_OK) or os.geteuid() == 0:
+        return "/var/lib/ai2/maps"
+    return user_map_dir()
+
+
+def routes_dir() -> str:
+    """Where `ai-2 route` saves GPX files."""
+    base = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+    return os.path.join(base, "ai2", "routes")
+
+
+def installed() -> list[dict]:
+    """Installed regions, first folder first; one per id."""
+    out, seen = [], set()
+    for d in map_dirs():
+        if not os.path.isdir(d):
+            continue
+        for name in sorted(os.listdir(d)):
+            path = os.path.join(d, name)
+            man = os.path.join(path, "manifest.json")
+            if name in seen or not os.path.isfile(man):
+                continue
+            try:
+                manifest = json.load(open(man, encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            info = {}
+            try:
+                info = json.load(open(os.path.join(path, "installed.json"), encoding="utf-8"))
+            except (OSError, ValueError):
+                pass
+            seen.add(name)
+            out.append({"id": name, "path": path, "manifest": manifest,
+                        "archive_sha256": info.get("archive_sha256"),
+                        "bytes": sum(os.path.getsize(os.path.join(path, m)) for m in MEMBERS
+                                     if os.path.isfile(os.path.join(path, m)))})
+    return out
+
+
+def valhalla_available() -> bool:
+    return os.path.isfile(os.path.join(_valhalla_py(), "valhalla", "__init__.py"))
+
+
+def _valhalla_py() -> str:
+    return os.environ.get("AI2_VALHALLA_PY") or VALHALLA_PY
+
+
+# ------------------------------------------------------------- pull, remove
+
+def _sha256(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def pull_preflight(entry: dict, dest: str) -> str | None:
+    """Why there is no room for the region, or None. The download and the
+    unpacked files exist together for a moment, so both count."""
+    os.makedirs(dest, exist_ok=True)
+    st = os.statvfs(dest)
+    free = st.f_bavail * st.f_frsize
+    part = os.path.join(dest, entry["file"] + ".part")
+    have = os.path.getsize(part) if os.path.isfile(part) else 0
+    need = entry["size_bytes"] - have + entry["unpacked_bytes"] + DISK_MARGIN
+    if free < need:
+        return (f"not enough disk space in {dest}: {free // 2**20} MB free, about "
+                f"{need // 2**20} MB needed while the map is unpacked "
+                f"({entry['unpacked_bytes'] // 2**20} MB once installed)")
+    return None
+
+
+def unpack(archive: str, entry: dict, dest: str) -> str:
+    """Unpack a downloaded region into dest/<id>, checking every file against
+    its manifest. The old copy, if any, is replaced only once the new one has
+    passed, so a failure leaves the region as it was."""
+    from compression import zstd
+    work = os.path.join(dest, entry["id"] + ".new")
+    shutil.rmtree(work, ignore_errors=True)
+    os.makedirs(work)
+    try:
+        with zstd.open(archive, "rb") as z, tarfile.open(fileobj=z, mode="r|") as tar:
+            for member in tar:
+                if member.name not in MEMBERS or not member.isfile():
+                    raise MapError(f"{entry['file']} holds {member.name!r}, which a map region "
+                                   "never has; nothing was installed")
+                tar.extract(member, work, filter="data")
+        missing = [m for m in MEMBERS if not os.path.isfile(os.path.join(work, m))]
+        if missing:
+            raise MapError(f"{entry['file']} lacks {', '.join(missing)}; nothing was installed")
+        manifest = json.load(open(os.path.join(work, "manifest.json"), encoding="utf-8"))
+        if manifest.get("region") != entry["id"]:
+            raise MapError(f"{entry['file']} is the map of {manifest.get('region')!r}, "
+                           f"not {entry['id']!r}; nothing was installed")
+        for name, info in manifest["files"].items():
+            if _sha256(os.path.join(work, name)) != info["sha256"]:
+                raise MapError(f"{name} inside {entry['file']} does not match its manifest; "
+                               "nothing was installed")
+        os.makedirs(os.path.join(work, "no-tiles"))   # Valhalla's config wants a tile folder
+        with open(os.path.join(work, "installed.json"), "w", encoding="utf-8") as f:
+            json.dump({"archive": entry["file"], "archive_sha256": entry["sha256"],
+                       "installed": datetime.date.today().isoformat()}, f, indent=1)
+    except BaseException:
+        shutil.rmtree(work, ignore_errors=True)
+        raise
+    final = os.path.join(dest, entry["id"])
+    old = final + ".old"
+    shutil.rmtree(old, ignore_errors=True)
+    if os.path.isdir(final):
+        os.replace(final, old)
+    os.replace(work, final)
+    shutil.rmtree(old, ignore_errors=True)
+    return final
+
+
+def pull(entry: dict, progress=None, dest: str | None = None) -> str:
+    """Download, check and install one region. The downloaded file is removed
+    once unpacked; an interrupted download resumes on the next run."""
+    from .runtime import download_url
+    from .safefetch import is_safe_url
+    if not is_safe_url(entry["url"]):
+        raise MapError(f"refusing to download {entry['file']}: a map download must be https")
+    dest = dest or map_dir()
+    problem = pull_preflight(entry, dest)
+    if problem:
+        raise MapError(problem)
+    archive = os.path.join(dest, entry["file"])
+    download_url(entry["url"], archive, entry["sha256"], progress)
+    if _sha256(archive) != entry["sha256"]:   # a file left from an older catalog
+        os.remove(archive)
+        raise MapError(f"{entry['file']} on disk is not the one the catalog names; it was "
+                       "removed, run the same command again")
+    try:
+        path = unpack(archive, entry, dest)
+    finally:
+        # also when the contents fail their checks: kept, the same file would
+        # be taken again by every later pull and fail the same way
+        os.remove(archive)
+    return path
+
+
+def remove(region_id: str) -> str:
+    match = next((r for r in installed() if r["id"] == region_id), None)
+    if match is None:
+        raise MapError(f"no map region {region_id!r} is installed (ai-2 maps list)")
+    if not os.access(os.path.dirname(match["path"]), os.W_OK):
+        raise MapError(f"no permission to delete {match['path']} (try with sudo)")
+    shutil.rmtree(match["path"])
+    return match["path"]
+
+
+# ------------------------------------------------------------- outlines
+
+def read_poly(text: str) -> list[list[tuple[float, float]]]:
+    """Osmosis .poly to rings of (lon, lat); holes included, which the
+    crossing count in inside() handles. Same reader as the build tool."""
+    lines = [line.strip() for line in text.splitlines()]
+    rings, ring = [], None
+    for line in lines[1:]:
+        if ring is None:
+            if line == "END":
+                break
+            if line:
+                ring = []
+        elif line == "END":
+            rings.append(ring)
+            ring = None
+        elif line:
+            lon, lat = line.split()[:2]
+            ring.append((float(lon), float(lat)))
+    return rings
+
+
+def inside(lat: float, lon: float, rings) -> bool:
+    hit = False
+    for ring in rings:
+        n = len(ring)
+        for k in range(n):
+            x1, y1 = ring[k]
+            x2, y2 = ring[(k + 1) % n]
+            if (y1 > lat) != (y2 > lat) and lon < x1 + (lat - y1) * (x2 - x1) / (y2 - y1):
+                hit = not hit
+    return hit
+
+
+def region_rings(region: dict) -> list:
+    if "_rings" not in region:
+        with open(os.path.join(region["path"], "region.poly"), encoding="utf-8") as f:
+            region["_rings"] = read_poly(f.read())
+    return region["_rings"]
+
+
+def catalog_regions_for(lat: float, lon: float) -> list[dict]:
+    return [e for e in load_catalog() if inside(lat, lon, read_poly(outline_text(e)))]
+
+
+# ---------------------------------------------------------------- places
+
+def fold(name: str) -> str:
+    """The search key of a name ("fold1" in the manifest; the build tool
+    writes the keys with the same function): accents dropped, case folded,
+    every run of non-letters one space."""
+    s = unicodedata.normalize("NFKD", name)
+    s = "".join(c for c in s if not unicodedata.combining(c)).casefold()
+    return " ".join(re.split(r"[^\w]+|_", s)).strip()
+
+
+COORDS = re.compile(r"^\s*(-?\d{1,2}(?:\.\d+)?)\s*[,;]\s*(-?\d{1,3}(?:\.\d+)?)\s*$")
+
+
+class Place(dict):
+    """id, name, lat, lon, class, code, population, area (admin names)."""
+
+    def label(self) -> str:
+        bits = [self["name"]]
+        if self.get("area"):
+            bits.append(self["area"])
+        return ", ".join(bits)
+
+
+KIND = {"P": "town or village", "A": "administrative area", "S": "building or spot",
+        "H": "water", "T": "mountain or hill", "L": "area", "R": "road", "V": "woodland"}
+
+
+def _admin_names(db, row) -> str:
+    """'Burgos, Castilla y León' from the country file's own ADM2 and ADM1 rows."""
+    found = []
+    if row["admin2"]:
+        r = db.execute("SELECT name FROM places WHERE code = 'ADM2' AND country = ? AND admin1 = ? "
+                       "AND admin2 = ? LIMIT 1", (row["country"], row["admin1"], row["admin2"])).fetchone()
+        found.append(r and r[0])
+    if row["admin1"]:
+        r = db.execute("SELECT name FROM places WHERE code = 'ADM1' AND country = ? AND admin1 = ? "
+                       "LIMIT 1", (row["country"], row["admin1"])).fetchone()
+        found.append(r and r[0])
+    # "Burgos" in the province of Burgos reads "Burgos, Castilla y León", not "Burgos, Burgos, ..."
+    names, seen = [], {fold(row["name"])}
+    for n in found:
+        if not n:
+            continue
+        n = n.removeprefix("Provincia de ").removeprefix("Comunidad de ")
+        if fold(n) not in seen:
+            seen.add(fold(n))
+            names.append(n)
+    return ", ".join(names)
+
+
+def _query(region: dict, sql: str, args: tuple) -> list[Place]:
+    db = sqlite3.connect(f"file:{os.path.join(region['path'], 'places.sqlite')}?mode=ro", uri=True)
+    db.row_factory = sqlite3.Row
+    try:
+        out = []
+        for row in db.execute(sql, args).fetchall():
+            out.append(Place(id=row["id"], name=row["name"], lat=row["lat"], lon=row["lon"],
+                             cls=row["class"], code=row["code"], population=row["population"] or 0,
+                             area=_admin_names(db, row)))
+        return out
+    finally:
+        db.close()
+
+
+def find_places(text: str, regions: list[dict]) -> tuple[list[Place], bool]:
+    """Places named `text` in the installed regions' place lists, best first,
+    and whether the match was exact. "Name, Area" narrows by province or
+    region. Without an exact match, names that start with the text."""
+    name, _, area = text.rpartition(",") if "," in text else (text, "", "")
+    key, area_key = fold(name), fold(area)
+    found: dict[int, Place] = {}
+    exact = True
+    for sql, args in (("SELECT p.* FROM names n JOIN places p USING(id) WHERE n.key = ?", (key,)),
+                      ("SELECT p.* FROM names n JOIN places p USING(id) WHERE n.key >= ? AND n.key < ? "
+                       "LIMIT 200", (key, key + "\U0010ffff"))):
+        for region in regions:
+            for p in _query(region, sql, args):
+                found.setdefault(p["id"], p)
+        if found or not key:
+            break
+        exact = False
+    places = list(found.values())
+    if area_key:
+        places = [p for p in places if area_key in fold(p.get("area", ""))]
+    places.sort(key=lambda p: (p["cls"] != "P", -p["population"], p["name"]))
+    return places, exact
+
+
+DOMINANT_FACTOR = 10
+DOMINANT_MIN_PEOPLE = 1000
+
+
+def pick(places: list[Place], exact: bool) -> Place | None:
+    """The one place meant, when there is little doubt: an exact name with a
+    single town or village behind it (a town and its own municipality share
+    a name), a single match of any kind, or a town at least ten times the
+    size of the next town of that name and of at least 1,000 people (León the
+    city, not the hamlets called León). In that last case the place carries
+    `others`, so the answer can say how to ask for one of them."""
+    if not exact:
+        return None
+    towns = [p for p in places if p["cls"] == "P"]
+    if len(towns) == 1:
+        return towns[0]
+    if not towns and len(places) == 1:
+        return places[0]
+    if (len(towns) > 1 and towns[0]["population"] >= DOMINANT_MIN_PEOPLE
+            and towns[0]["population"] >= DOMINANT_FACTOR * towns[1]["population"]):
+        chosen = Place(towns[0])
+        chosen["others"] = [p.label() for p in towns[1:4]]
+        return chosen
+    return None
+
+
+def resolve(text: str, regions: list[dict], ask=None) -> Place:
+    """A place from what was typed: "lat,lon", or a name. When a name is not
+    clear, `ask(text, choices)` returns the chosen Place or None; without it
+    the choices go into the error so the person can be more exact."""
+    m = COORDS.match(text)
+    if m:
+        lat, lon = float(m.group(1)), float(m.group(2))
+        if -90 <= lat <= 90 and -180 <= lon <= 180:
+            return Place(id=None, name=f"{lat:.5f}, {lon:.5f}", lat=lat, lon=lon, cls="", code="",
+                         population=0, area="")
+    if not regions:
+        raise MapError("no map region is installed, so places cannot be looked up by name "
+                       "(ai-2 maps list shows what can be downloaded)")
+    places, exact = find_places(text, regions)
+    if not places:
+        raise MapError(f"no place called {text!r} in the place lists of the installed map regions")
+    chosen = pick(places, exact)
+    if chosen:
+        return chosen
+    choices = places[:ASK_MAX]
+    if ask:
+        chosen = ask(text, choices)
+        if chosen:
+            return chosen
+        raise MapError("no place chosen")
+    lines = [f"{text!r} could be {'more than one place' if exact else 'one of these'}; "
+             "name it the way it appears here (the part after the comma is enough to tell them apart):"]
+    lines += [f"  \"{p.label()}\"  ({KIND.get(p['cls'], 'place')})" for p in choices]
+    raise MapError("\n".join(lines))
+
+
+# ----------------------------------------------------------------- routing
+
+def region_for(a: Place, b: Place, regions: list[dict]) -> dict:
+    """The installed region whose outline holds both points, or a MapError
+    that names the region to download."""
+    def holding(p):
+        return [r for r in regions if inside(p["lat"], p["lon"], region_rings(r))]
+    ra, rb = holding(a), holding(b)
+    both = [r for r in ra if r in rb]
+    if both:
+        return both[0]
+    for p, rs in ((a, ra), (b, rb)):
+        if not rs:
+            cat = catalog_regions_for(p["lat"], p["lon"])
+            if cat:
+                raise MapError(f"{p.label()} is outside the installed map regions. Its region is "
+                               f"{cat[0]['name']}: ai-2 maps pull {cat[0]['id']}")
+            raise MapError(f"{p.label()} is outside every map region AI-2 has; there is no "
+                           "region for it yet")
+    raise MapError(f"{a.label()} and {b.label()} lie in different map regions "
+                   f"({ra[0]['manifest']['name']}, {rb[0]['manifest']['name']}); a route across "
+                   "two regions is not possible yet")
+
+
+def narrative_language() -> str:
+    for var in ("LC_ALL", "LC_MESSAGES", "LANG"):
+        value = os.environ.get(var)
+        if value:
+            return NARRATIVE.get(value.split("_")[0].split(".")[0].lower(), "en-US")
+    return "en-US"
+
+
+def valhalla_route(region: dict, a: Place, b: Place, mode: str, language: str) -> dict:
+    if not valhalla_available():
+        raise MapError(f"the routing engine is not installed: ai-2 install {VALHALLA_PACKAGE}")
+    if _valhalla_py() not in sys.path:
+        sys.path.insert(0, _valhalla_py())
+    from valhalla import Actor, get_config
+    config = get_config(tile_extract=os.path.join(region["path"], "tiles.tar"),
+                        tile_dir=os.path.join(region["path"], "no-tiles"))
+    request = {"locations": [{"lat": a["lat"], "lon": a["lon"]}, {"lat": b["lat"], "lon": b["lon"]}],
+               "costing": MODES[mode], "directions_options": {"language": language, "units": "km"}}
+    try:
+        answer = Actor(config).route(request)
+    except Exception as exc:   # Valhalla raises RuntimeError with its own JSON message
+        text = str(exc)
+        try:
+            text = json.loads(text).get("error", text)
+        except ValueError:
+            pass
+        hint = ""
+        if "no path" in text.lower():
+            # Seen with Treviño, Burgos: an enclave whose every road leaves the region's map.
+            hint = (f" (the map holds only {region['manifest'].get('name', 'this region')}; "
+                    "a way that has to leave it cannot be found)")
+        raise MapError(f"no route found {MODE_WORDS[mode].lower()} from {a.label()} to "
+                       f"{b.label()}: {text}{hint}") from None
+    return json.loads(answer) if isinstance(answer, str) else answer
+
+
+def decode_shape(encoded: str, precision: int = 6) -> list[tuple[float, float]]:
+    """Valhalla's encoded polyline (six decimals) to (lat, lon) points."""
+    points, index, lat, lon = [], 0, 0, 0
+    factor = 10 ** precision
+    while index < len(encoded):
+        for which in (0, 1):
+            shift = result = 0
+            while True:
+                b = ord(encoded[index]) - 63
+                index += 1
+                result |= (b & 0x1F) << shift
+                shift += 5
+                if b < 0x20:
+                    break
+            delta = ~(result >> 1) if result & 1 else result >> 1
+            if which == 0:
+                lat += delta
+            else:
+                lon += delta
+        points.append((lat / factor, lon / factor))
+    return points
+
+
+def gpx(points, name: str, desc: str) -> str:
+    from xml.sax.saxutils import escape
+    trkpts = "\n".join(f'      <trkpt lat="{la:.6f}" lon="{lo:.6f}"/>' for la, lo in points)
+    return ('<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<gpx version="1.1" creator="AI-2" xmlns="http://www.topografix.com/GPX/1/1">\n'
+            f"  <metadata><name>{escape(name)}</name><desc>{escape(desc)}</desc></metadata>\n"
+            f"  <trk><name>{escape(name)}</name><trkseg>\n{trkpts}\n  </trkseg></trk>\n</gpx>\n")
+
+
+def duration(seconds: float) -> str:
+    minutes = round(seconds / 60)
+    if minutes < 60:
+        return f"{max(minutes, 1)} min"
+    return f"{minutes // 60} h {minutes % 60} min"
+
+
+def plan(origin: str, destination: str, mode: str = "foot", ask=None,
+         language: str | None = None) -> dict:
+    """Everything `ai-2 route` prints, as data (also what Chat will use)."""
+    regions = installed()
+    a = resolve(origin, regions, ask)
+    b = resolve(destination, regions, ask)
+    region = region_for(a, b, regions)
+    answer = valhalla_route(region, a, b, mode, language or narrative_language())
+    leg = answer["trip"]["legs"][0]
+    summary = answer["trip"]["summary"]
+    man = region["manifest"]
+    notes = [f"{typed!r} taken as {p.label()}; for another, name it like \"{p['others'][0]}\""
+             for typed, p in ((origin, a), (destination, b)) if p.get("others")]
+    return {
+        "notes": notes,
+        "from": a.label(), "to": b.label(), "mode": mode,
+        "km": round(summary["length"], 2), "seconds": round(summary["time"]),
+        "turns": [{"instruction": m["instruction"], "km": round(m.get("length", 0), 2)}
+                  for m in leg["maneuvers"]],
+        "points": decode_shape(leg["shape"]),
+        "region": man["name"], "map_date": man["osm_data_current_to"][:10],
+        "credit": "Map data (c) OpenStreetMap contributors, ODbL 1.0. Place names: GeoNames, CC BY 4.0.",
+    }
+
+
+def save_gpx(route: dict, path: str | None = None) -> str:
+    if path is None:
+        stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M")
+        slug = "-".join(fold(route[k].split(",")[0]).replace(" ", "-")[:30] for k in ("from", "to"))
+        path = os.path.join(routes_dir(), f"{stamp}-{slug}-{route['mode']}.gpx")
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    name = f"{route['from']} - {route['to']} ({MODE_WORDS[route['mode']].lower()})"
+    desc = (f"Calculated by AI-2 offline, {route['km']} km, map data of {route['map_date']}. "
+            + route["credit"])
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(gpx(route["points"], name, desc))
+    return path
+
+
+def render(route: dict) -> str:
+    lines = [f"{MODE_WORDS[route['mode']]} from {route['from']} to {route['to']}: "
+             f"{route['km']:.1f} km, about {duration(route['seconds'])}."]
+    lines += [f"({n})" for n in route.get("notes", [])] + [""]
+    width = len(str(len(route["turns"])))
+    for i, t in enumerate(route["turns"], 1):
+        dist = f"  ({t['km']:.1f} km)" if t["km"] >= 0.05 else ""
+        lines.append(f"{i:>{width}}. {t['instruction']}{dist}")
+    lines += ["", f"Calculated from the map of {route['region']}, data of {route['map_date']}.",
+              route["credit"]]
+    return "\n".join(lines)

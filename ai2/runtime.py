@@ -236,11 +236,7 @@ def download_model(model: dict, dest_dir: str | None = None,
     Verifies the byte count against Content-Length and, when the catalog entry
     carries `sha256`, the hash of the whole file; a mismatch removes the file
     and raises. Returns the final path; an existing file is left alone."""
-    import hashlib
-    import urllib.error
-    import urllib.request
-
-    from .safefetch import is_safe_url, opener
+    from .safefetch import is_safe_url
 
     url = hf_url(model)
     if not is_safe_url(url):
@@ -249,10 +245,26 @@ def download_model(model: dict, dest_dir: str | None = None,
     dest_dir = dest_dir or model_dir()
     os.makedirs(dest_dir, exist_ok=True)
     final = os.path.join(dest_dir, model["file"])
+    return download_url(url, final, (model.get("sha256") or "").lower() or None, progress)
+
+
+def download_url(url: str, final: str, expected_sha: str | None = None, progress=None) -> str:
+    """Download url to the path final, through final + ".part" (resumed with
+    a Range request after an interruption), checking the byte count and, when
+    given, the sha256 of the whole file. A mismatch removes the file and
+    raises. An existing final file is left alone. The same rule as every
+    download: a redirect may not leave HTTPS (safefetch). Models and map
+    regions both come through here."""
+    import hashlib
+    import urllib.error
+    import urllib.request
+
+    from .safefetch import opener
+
     if os.path.isfile(final):
         return final
     part = final + ".part"
-    expected_sha = (model.get("sha256") or "").lower() or None
+    name = os.path.basename(final)
 
     have = os.path.getsize(part) if os.path.isfile(part) else 0
     hasher = _sha256_of(part) if (have and expected_sha) else hashlib.sha256()
@@ -301,7 +313,7 @@ def download_model(model: dict, dest_dir: str | None = None,
         got = hasher.hexdigest() if hasher else _sha256_of(part).hexdigest()
         if got != expected_sha:
             os.remove(part)
-            raise RuntimeError(f"checksum mismatch for {model['file']}: expected "
+            raise RuntimeError(f"checksum mismatch for {name}: expected "
                                f"{expected_sha[:12]}..., got {got[:12]}... (file removed)")
     os.replace(part, final)
     return final

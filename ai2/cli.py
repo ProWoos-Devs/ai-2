@@ -1303,6 +1303,117 @@ def cmd_migrate(args) -> int:
     return 1 if failed else 0
 
 
+def cmd_maps(args) -> int:
+    """Map regions for ai-2 route: list, pull, remove."""
+    from . import maps
+    if args.maps_cmd == "list":
+        have = maps.installed()
+        catalog = maps.load_catalog()
+        print("Map regions on this computer:")
+        if not have:
+            print("  none yet")
+        for r in have:
+            entry = next((e for e in catalog if e["id"] == r["id"]), None)
+            newer = entry and r["archive_sha256"] and entry["sha256"] != r["archive_sha256"]
+            print(f"  {r['id']:<20} {r['manifest'].get('name', '')}, data of "
+                  f"{r['manifest'].get('osm_data_current_to', '?')[:10]}, {r['bytes'] // 2**20} MB"
+                  + (f"  [newer map available: ai-2 maps pull {r['id']}]" if newer else ""))
+        others = [e for e in catalog if not any(r["id"] == e["id"] for r in have)]
+        if others:
+            print("Available to download (ai-2 maps pull <id>):")
+            for e in others:
+                print(f"  {e['id']:<20} {e['name']}, data of {e['osm_data_current_to'][:10]}, "
+                      f"{e['size_bytes'] // 2**20} MB download, {e['unpacked_bytes'] // 2**20} MB installed")
+        if not maps.valhalla_available():
+            print(f"The routing engine is not installed yet; ai-2 maps pull installs it "
+                  f"(or: ai-2 install {maps.VALHALLA_PACKAGE}).")
+        return 0
+    if args.maps_cmd == "remove":
+        try:
+            path = maps.remove(args.region)
+        except maps.MapError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        print(f"Removed {path}. Download again any time: ai-2 maps pull {args.region}")
+        return 0
+    entry = maps.catalog_entry(args.region)
+    if entry is None:
+        print(f"error: no map region {args.region!r}; ai-2 maps list shows them", file=sys.stderr)
+        return 1
+    have = next((r for r in maps.installed() if r["id"] == entry["id"]), None)
+    if have and have["archive_sha256"] == entry["sha256"]:
+        print(f"The map of {entry['name']} is already installed, at {have['path']}")
+    else:
+        print(f"Downloading the map of {entry['name']} ({entry['size_bytes'] // 2**20} MB, "
+              f"{entry['unpacked_bytes'] // 2**20} MB once installed) ...")
+
+        def progress(done, total):
+            pct = f"{done * 100 // total:3d}%" if total else ""
+            print(f"\r  {done // 2**20:5d} MB {pct}", end="", flush=True)
+
+        try:
+            path = maps.pull(entry, progress)
+        except (maps.MapError, OSError, RuntimeError) as exc:
+            print(f"\nerror: {exc}", file=sys.stderr)
+            return 1
+        print(f"\nInstalled the map of {entry['name']} (data of {entry['osm_data_current_to'][:10]}) at {path}")
+    if not maps.valhalla_available():
+        if not sys.stdin.isatty():
+            print(f"The routing engine is not installed: ai-2 install {maps.VALHALLA_PACKAGE}")
+            return 0
+        print("Installing the routing engine, needed once for every map region:")
+        from . import software
+        rc = software.install([maps.VALHALLA_PACKAGE], init_system=detect().init_system)
+        if rc != 0:
+            return rc
+    print('Ready: ai-2 route "from" "to"   (--bike, --car; on foot by default)')
+    return 0
+
+
+def _ask_place(text, choices):
+    print(f"{text!r} could be more than one place:")
+    for i, p in enumerate(choices, 1):
+        from .maps import KIND
+        print(f"  {i}) {p.label()}  ({KIND.get(p['cls'], 'place')})")
+    while True:
+        try:
+            answer = input(f"Which one? 1-{len(choices)} (Enter to stop): ").strip()
+        except EOFError:
+            print()
+            return None
+        if not answer:
+            return None
+        if answer.isdigit() and 1 <= int(answer) <= len(choices):
+            return choices[int(answer) - 1]
+        print(f"  not a choice: {answer}")
+
+
+def cmd_route(args) -> int:
+    """A route between two places from the installed map regions, offline."""
+    from . import maps
+    try:
+        route = maps.plan(args.origin, args.destination, args.mode,
+                          ask=_ask_place if sys.stdin.isatty() and not args.json else None)
+    except maps.MapError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    saved = None
+    if not args.no_gpx:
+        try:
+            saved = maps.save_gpx(route, args.gpx)
+        except OSError as exc:
+            print(f"warning: the GPX file could not be saved: {exc}", file=sys.stderr)
+    if args.json:
+        out = {k: v for k, v in route.items() if k != "points"}
+        out["gpx"] = saved
+        print(json.dumps(out, ensure_ascii=False, indent=1))
+        return 0
+    print(maps.render(route))
+    if saved:
+        print(f"Saved as GPX (for a GPS or a map app): {saved}")
+    return 0
+
+
 def cmd_install(args) -> int:
     """Install software by plain-language short name or by package name."""
     from . import software
@@ -1620,6 +1731,28 @@ def main(argv: list[str] | None = None) -> int:
     p_mig.add_argument("--quiet", action="store_true",
                        help="nothing on the terminal; what ran is recorded in ~/.local/state/ai2/migrate.log")
     p_mig.set_defaults(func=cmd_migrate)
+
+    p_maps = sub.add_parser("maps", help="map regions for offline routes between places (ai-2 route)")
+    maps_sub = p_maps.add_subparsers(dest="maps_cmd", required=True)
+    maps_sub.add_parser("list", help="installed map regions and the ones that can be downloaded").set_defaults(func=cmd_maps)
+    p_maps_pull = maps_sub.add_parser("pull", help="download and install a map region (and the routing engine)")
+    p_maps_pull.add_argument("region", help="a region id from ai-2 maps list")
+    p_maps_pull.set_defaults(func=cmd_maps)
+    p_maps_rm = maps_sub.add_parser("remove", help="delete an installed map region")
+    p_maps_rm.add_argument("region")
+    p_maps_rm.set_defaults(func=cmd_maps)
+
+    p_route = sub.add_parser("route", help="a route between two places, offline: distance, time and turns, saved as GPX")
+    p_route.add_argument("origin", help='a place name ("Vivar del Cid", "Treviño, Burgos") or "lat,lon"')
+    p_route.add_argument("destination")
+    mode = p_route.add_mutually_exclusive_group()
+    for m, words in (("foot", "on foot (the default)"), ("bike", "by bicycle"), ("car", "by car")):
+        mode.add_argument(f"--{m}", dest="mode", action="store_const", const=m, help=words)
+    p_route.set_defaults(mode="foot")
+    p_route.add_argument("--gpx", metavar="FILE", help="where to save the route (default: ~/.local/share/ai2/routes/)")
+    p_route.add_argument("--no-gpx", action="store_true", help="do not save a GPX file")
+    p_route.add_argument("--json", action="store_true", help="print the route as JSON")
+    p_route.set_defaults(func=cmd_route)
 
     p_inst = sub.add_parser("install", help="install software AI-2 leaves out (office, printing, media, ...) or any package")
     p_inst.add_argument("what", nargs="*", help="short names from 'ai-2 install --list', or package names")
