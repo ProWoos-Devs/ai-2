@@ -1309,24 +1309,27 @@ def cmd_maps(args) -> int:
     if args.maps_cmd == "list":
         have = maps.installed()
         catalog = maps.load_catalog()
-        print("Map regions on this computer:")
+        print(tr("Map regions on this computer:"))
         if not have:
-            print("  none yet")
+            print("  " + tr("none yet"))
         for r in have:
             entry = next((e for e in catalog if e["id"] == r["id"]), None)
             newer = entry and r["archive_sha256"] and entry["sha256"] != r["archive_sha256"]
-            print(f"  {r['id']:<20} {r['manifest'].get('name', '')}, data of "
-                  f"{r['manifest'].get('osm_data_current_to', '?')[:10]}, {r['bytes'] // 2**20} MB"
-                  + (f"  [newer map available: ai-2 maps pull {r['id']}]" if newer else ""))
+            print(f"  {r['id']:<20} " + tr("{name}, data of {date}, {size} MB").format(
+                name=r["manifest"].get("name", ""), date=r["manifest"].get("osm_data_current_to", "?")[:10],
+                size=r["bytes"] // 2**20)
+                + ("  [" + tr("newer map available: ai-2 maps pull {id}").format(id=r["id"]) + "]" if newer else ""))
         others = [e for e in catalog if not any(r["id"] == e["id"] for r in have)]
         if others:
-            print("Available to download (ai-2 maps pull <id>):")
+            print(tr("Available to download (ai-2 maps pull <id>):"))
             for e in others:
-                print(f"  {e['id']:<20} {e['name']}, data of {e['osm_data_current_to'][:10]}, "
-                      f"{e['size_bytes'] // 2**20} MB download, {e['unpacked_bytes'] // 2**20} MB installed")
+                print(f"  {e['id']:<20} " + tr("{name}, data of {date}, {download} MB download, {installed} MB "
+                                              "installed").format(
+                    name=e["name"], date=e["osm_data_current_to"][:10], download=e["size_bytes"] // 2**20,
+                    installed=e["unpacked_bytes"] // 2**20))
         if not maps.valhalla_available():
-            print(f"The routing engine is not installed yet; ai-2 maps pull installs it "
-                  f"(or: ai-2 install {maps.VALHALLA_PACKAGE}).")
+            print(tr("The routing engine is not installed yet; ai-2 maps pull installs it "
+                     "(or: ai-2 install {package}).").format(package=maps.VALHALLA_PACKAGE))
         return 0
     if args.maps_cmd == "remove":
         try:
@@ -1334,18 +1337,21 @@ def cmd_maps(args) -> int:
         except maps.MapError as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 1
-        print(f"Removed {path}. Download again any time: ai-2 maps pull {args.region}")
+        print(tr("Removed {folder}. Download again any time: ai-2 maps pull {id}").format(
+            folder=path, id=args.region))
         return 0
     entry = maps.catalog_entry(args.region)
     if entry is None:
-        print(f"error: no map region {args.region!r}; ai-2 maps list shows them", file=sys.stderr)
+        print("error: " + tr('No map region "{id}"; ai-2 maps list shows them.').format(id=args.region),
+              file=sys.stderr)
         return 1
     have = next((r for r in maps.installed() if r["id"] == entry["id"]), None)
     if have and have["archive_sha256"] == entry["sha256"]:
-        print(f"The map of {entry['name']} is already installed, at {have['path']}")
+        print(tr("The map of {name} is already installed, at {folder}").format(name=entry["name"],
+                                                                                folder=have["path"]))
     else:
-        print(f"Downloading the map of {entry['name']} ({entry['size_bytes'] // 2**20} MB, "
-              f"{entry['unpacked_bytes'] // 2**20} MB once installed) ...")
+        print(tr("Downloading the map of {name} ({download} MB, {installed} MB once installed) ...").format(
+            name=entry["name"], download=entry["size_bytes"] // 2**20, installed=entry["unpacked_bytes"] // 2**20))
 
         def progress(done, total):
             pct = f"{done * 100 // total:3d}%" if total else ""
@@ -1356,28 +1362,30 @@ def cmd_maps(args) -> int:
         except (maps.MapError, OSError, RuntimeError) as exc:
             print(f"\nerror: {exc}", file=sys.stderr)
             return 1
-        print(f"\nInstalled the map of {entry['name']} (data of {entry['osm_data_current_to'][:10]}) at {path}")
+        print("\n" + tr("Installed the map of {name} (data of {date}) at {folder}").format(
+            name=entry["name"], date=entry["osm_data_current_to"][:10], folder=path))
     if not maps.valhalla_available():
         if not sys.stdin.isatty():
-            print(f"The routing engine is not installed: ai-2 install {maps.VALHALLA_PACKAGE}")
+            print(tr("The routing engine is not installed: ai-2 install {package}").format(
+                package=maps.VALHALLA_PACKAGE))
             return 0
-        print("Installing the routing engine, needed once for every map region:")
+        print(tr("Installing the routing engine, needed once for every map region:"))
         from . import software
         rc = software.install([maps.VALHALLA_PACKAGE], init_system=detect().init_system)
         if rc != 0:
             return rc
-    print('Ready: ai-2 route "from" "to"   (--bike, --car; on foot by default)')
+    print(tr('Ready: ai-2 route "from" "to"   (--bike, --car; on foot by default)'))
     return 0
 
 
 def _ask_place(text, choices):
-    print(f"{text!r} could be more than one place:")
+    from .maps import kind
+    print(tr('"{name}" could be more than one place:').format(name=text))
     for i, p in enumerate(choices, 1):
-        from .maps import KIND
-        print(f"  {i}) {p.label()}  ({KIND.get(p['cls'], 'place')})")
+        print(f"  {i}) {p.label()}  ({kind(p['cls'])})")
     while True:
         try:
-            answer = input(f"Which one? 1-{len(choices)} (Enter to stop): ").strip()
+            answer = input(tr("Which one? 1-{last} (Enter to stop): ").format(last=len(choices))).strip()
         except EOFError:
             print()
             return None
@@ -1385,7 +1393,7 @@ def _ask_place(text, choices):
             return None
         if answer.isdigit() and 1 <= int(answer) <= len(choices):
             return choices[int(answer) - 1]
-        print(f"  not a choice: {answer}")
+        print("  " + tr("not a choice: {answer}").format(answer=answer))
 
 
 def cmd_route(args) -> int:
@@ -1402,7 +1410,7 @@ def cmd_route(args) -> int:
         try:
             saved = maps.save_gpx(route, args.gpx)
         except OSError as exc:
-            print(f"warning: the GPX file could not be saved: {exc}", file=sys.stderr)
+            print("warning: " + tr("the GPX file could not be saved: {why}").format(why=exc), file=sys.stderr)
     if args.json:
         out = {k: v for k, v in route.items() if k != "points"}
         out["gpx"] = saved
@@ -1410,7 +1418,7 @@ def cmd_route(args) -> int:
         return 0
     print(maps.render(route))
     if saved:
-        print(f"Saved as GPX (for a GPS or a map app): {saved}")
+        print(tr("Saved as GPX (for a GPS or a map app): {path}").format(path=saved))
     return 0
 
 

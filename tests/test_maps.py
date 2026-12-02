@@ -271,7 +271,7 @@ def test_a_partial_name_is_never_taken_without_asking(region):
 def test_coordinates_need_no_place_list():
     p = maps.resolve("42.42308, -3.68008", [])
     assert (p["lat"], p["lon"]) == (42.42308, -3.68008)
-    with pytest.raises(maps.MapError, match="no map region is installed"):
+    with pytest.raises(maps.MapError, match="No map region is installed"):
         maps.resolve("Burgos", [])
 
 
@@ -323,7 +323,7 @@ def test_the_commands_are_wired(region, monkeypatch, capsys):
     assert cli.main(["maps", "list"]) == 0
     assert "castilla-y-leon" in capsys.readouterr().out
     assert cli.main(["route", "Burgos", "Nowhere-at-all", "--no-gpx"]) == 1
-    assert "no place called 'Nowhere-at-all'" in capsys.readouterr().err
+    assert 'No place called "Nowhere-at-all"' in capsys.readouterr().err
     monkeypatch.setattr(maps, "plan", lambda *a, **k: dict(ROUTE))
     assert cli.main(["route", "a", "b", "--bike", "--json", "--no-gpx"]) == 0
     out = json.loads(capsys.readouterr().out)

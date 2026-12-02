@@ -103,3 +103,15 @@ def test_real_route_through_ai2_route_json(monkeypatch, tmp_path):
     got = chatroute.answer("¿Cuánto hay de Vivar del Cid a Burgos andando?", [])
     assert got["route"] == {"origin": "Vivar del Cid", "destination": "Burgos", "mode": "foot"}
     assert "10.1 km" in got["text"] and "data of 2026-12-01" in got["text"]
+
+
+@pytest.mark.parametrize("lang, first, last", [
+    ("es", "A pie de Vivar del Cid a Burgos: 10.1 km, unos 2 h 3 min.", "Calculado con el mapa de Castilla y León"),
+    ("de", "Zu Fuß von Vivar del Cid nach Burgos: 10.1 km, etwa 2 h 3 min.", "Berechnet mit der Karte von Castilla y León"),
+])
+def test_the_route_reads_in_the_language_of_the_desktop(monkeypatch, lang, first, last):
+    from ai2 import i18n
+    monkeypatch.setattr(i18n, "_catalog", i18n.load_catalog(lang))
+    _, runner = calls()
+    text = chatroute.text_of(runner("Vivar del Cid", "Burgos", "foot"))
+    assert first in text and last in text and "The AI model" not in text

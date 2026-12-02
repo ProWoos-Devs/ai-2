@@ -19,6 +19,7 @@ The oldest validated machine is a 2011 laptop with 4 GB of RAM and no SSE4.1, ru
 * [[AI Score and Benchmarks]], what the 0-100 score measures and why it, not RAM, gates model recommendations.
 * [[Models]], the catalog, pulling, verifying and removing models, and the embedding models `ai-2 doc` uses for your documents.
 * [[Knowledge Packs|Knowledge-Packs]], offline collections your computer can search and answer from, the three that come with AI-2, and how to make your own. The community catalog, where every pack is listed with its download and where you share yours, is at https://github.com/ProWoos-Devs/ai2-knowledge.
+* [[Offline Routes]], routes on foot, by bicycle or by car with no internet, from a map region you download once, in the terminal or in AI-2 Chat.
 * [[Local API Server]], `ai-2 serve`, an OpenAI-compatible API on your own machine.
 
 ## Help

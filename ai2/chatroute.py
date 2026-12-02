@@ -24,6 +24,7 @@ import subprocess
 import sys
 
 from . import maps
+from .i18n import tr
 
 ROUTE_TIMEOUT = 180   # seconds; Ponferrada to Soria by car took 0.33 s on the laptop
 FOLLOW_UP_WORDS = 12  # a follow-up is a short question; a long one is about something else
@@ -210,24 +211,25 @@ def run(origin: str, destination: str, mode: str) -> dict:
         done = subprocess.run(cmd, capture_output=True, text=True, timeout=ROUTE_TIMEOUT, env=env,
                               stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
-        return {"error": f"the route took longer than {ROUTE_TIMEOUT // 60} minutes and was stopped"}
+        return {"error": tr("The route took longer than {minutes} minutes and was stopped.").format(
+            minutes=ROUTE_TIMEOUT // 60)}
     if done.returncode == 0:
         try:
             return json.loads(done.stdout)
         except ValueError:
             pass
     message = done.stderr.strip().removeprefix("error: ").strip()
-    return {"error": message or f"the route could not be worked out (exit {done.returncode})"}
+    return {"error": message or tr("The route could not be worked out (exit {code}).").format(code=done.returncode)}
 
 
-HEADER = ("From the map on this computer, worked out by the route engine. "
-          "The AI model wrote none of this.")
+def header() -> str:
+    return tr("From the map on this computer, worked out by the route engine. The AI model wrote none of this.")
 
 
 def text_of(route: dict) -> str:
-    out = [HEADER, "", maps.render(route)]
+    out = [header(), "", maps.render(route)]
     if route.get("gpx"):
-        out.append(f"Saved as GPX (for a GPS or a map app): {route['gpx']}")
+        out.append(tr("Saved as GPX (for a GPS or a map app): {path}").format(path=route["gpx"]))
     return "\n".join(out)
 
 
@@ -256,7 +258,7 @@ def answer(question: str, history: list[dict], regions: list[dict] | None = None
         error = got["error"][:1].upper() + got["error"][1:]
         if "\n" not in error and not error.endswith((".", "?", "!")):
             error += "."
-        return {"text": f"{HEADER}\n\n{error}", "route": None}
+        return {"text": f"{header()}\n\n{error}", "route": None}
     return {"text": text_of(got), "route": {"origin": origin, "destination": destination, "mode": mode}}
 
 
