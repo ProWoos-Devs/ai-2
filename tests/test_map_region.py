@@ -1,4 +1,5 @@
-"""tools/build-map-region.py: the parts that need no download and no Valhalla."""
+"""Building a map region (ai2/mapbuild.py and tools/build-map-region.py):
+the parts that need no download and no Valhalla."""
 import importlib.util
 import pathlib
 import sqlite3
@@ -7,9 +8,11 @@ import zlib
 
 import pytest
 
+from ai2 import mapbuild as bmr
+
 _spec = importlib.util.spec_from_file_location("build_map_region", "tools/build-map-region.py")
-bmr = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(bmr)
+tool = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(tool)
 
 
 def test_fold_makes_one_key_for_the_ways_a_name_is_typed():
@@ -167,9 +170,9 @@ def test_tar_bytes_depend_only_on_the_contents(tmp_path):
 def test_arguments_are_checked_before_anything_is_downloaded(tmp_path):
     work, out = tmp_path / "work", tmp_path / "out"
     with pytest.raises(SystemExit):
-        bmr.main(["spain", "ES", "--work", str(work), "--out", str(out)])
+        tool.main(["spain", "ES", "--work", str(work), "--out", str(out)])
     with pytest.raises(SystemExit):
-        bmr.main(["europe/spain/castilla-y-leon", "es", "--work", str(work), "--out", str(out)])
+        tool.main(["europe/spain/castilla-y-leon", "es", "--work", str(work), "--out", str(out)])
     assert not work.exists() and not out.exists()
 
 
