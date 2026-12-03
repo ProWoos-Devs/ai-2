@@ -1304,7 +1304,7 @@ def cmd_migrate(args) -> int:
 
 
 def cmd_maps(args) -> int:
-    """Map regions for ai-2 route: list, pull, remove."""
+    """Map regions for ai-2 route: list, pull, build, remove."""
     from . import maps
     if args.maps_cmd == "list":
         have = maps.installed()
@@ -1340,6 +1340,21 @@ def cmd_maps(args) -> int:
         print(tr("Removed {folder}. Download again any time: ai-2 maps pull {id}").format(
             folder=path, id=args.region))
         return 0
+    if args.maps_cmd == "build":
+        region = maps.geofabrik_region(args.path)
+        print(tr("Building the map of {name} on this computer. It downloads the OpenStreetMap data and "
+                 "then works for a long time: Andalucía took 15 minutes on a 2011 laptop.").format(
+                     name=args.name or (region["name"] if region else args.path)))
+        try:
+            path = maps.build(args.path, country=args.country, name=args.name,
+                              say=lambda line: print("  " + line, flush=True), min_free_mib=args.min_free_mib)
+        except maps.MapError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        man = next((r["manifest"] for r in maps.installed() if r["path"] == path), {})
+        print(tr("Installed the map of {name} (data of {date}) at {folder}").format(
+            name=man.get("name", args.path), date=man.get("osm_data_current_to", "?")[:10], folder=path))
+        return _routing_engine_ready(maps)
     entry = maps.catalog_entry(args.region)
     if entry is None:
         print("error: " + tr('No map region "{id}"; ai-2 maps list shows them.').format(id=args.region),
@@ -1364,6 +1379,11 @@ def cmd_maps(args) -> int:
             return 1
         print("\n" + tr("Installed the map of {name} (data of {date}) at {folder}").format(
             name=entry["name"], date=entry["osm_data_current_to"][:10], folder=path))
+    return _routing_engine_ready(maps)
+
+
+def _routing_engine_ready(maps) -> int:
+    """After a region is installed: the routing engine, once, then the hint."""
     if not maps.valhalla_available():
         if not sys.stdin.isatty():
             print(tr("The routing engine is not installed: ai-2 install {package}").format(
@@ -1746,6 +1766,16 @@ def main(argv: list[str] | None = None) -> int:
     p_maps_pull = maps_sub.add_parser("pull", help="download and install a map region (and the routing engine)")
     p_maps_pull.add_argument("region", help="a region id from ai-2 maps list")
     p_maps_pull.set_defaults(func=cmd_maps)
+    p_maps_build = maps_sub.add_parser(
+        "build", help="build a map region on this computer from OpenStreetMap data, "
+                      "by its path on Geofabrik (europe/spain/madrid)")
+    p_maps_build.add_argument("path", help="the region's path, as ai-2 route names it for a place no region covers")
+    p_maps_build.add_argument("--country", help="two-letter country whose place names go with it "
+                                                "(needed only for a region across countries)")
+    p_maps_build.add_argument("--name", help="the name to show (default: Geofabrik's)")
+    p_maps_build.add_argument("--min-free-mib", type=int, default=700,
+                              help="stop the build when available memory falls under this (default 700)")
+    p_maps_build.set_defaults(func=cmd_maps)
     p_maps_rm = maps_sub.add_parser("remove", help="delete an installed map region")
     p_maps_rm.add_argument("region")
     p_maps_rm.set_defaults(func=cmd_maps)

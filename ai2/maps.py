@@ -17,7 +17,7 @@ package, routing only) for the route with its default options: no judgment of
 busy or unsafe roads (Rafael, 2026-12-02: "This is not Google Maps"). The answer
 says it is calculated, with the date of the map data, and credits OpenStreetMap.
 
-Nothing here touches the network except `pull`.
+Nothing here touches the network except `pull` and `build`.
 """
 
 from __future__ import annotations
@@ -30,6 +30,7 @@ import hashlib
 import importlib.resources
 import json
 import os
+import pathlib
 import re
 import shutil
 import sqlite3
@@ -234,7 +235,12 @@ def unpack(archive: str, entry: dict, dest: str) -> str:
     except BaseException:
         shutil.rmtree(work, ignore_errors=True)
         raise
-    final = os.path.join(dest, entry["id"])
+    return _swap_in(work, dest, entry["id"])
+
+
+def _swap_in(work: str, dest: str, region_id: str) -> str:
+    """Put a checked region folder in place of the old one, if any."""
+    final = os.path.join(dest, region_id)
     old = final + ".old"
     shutil.rmtree(old, ignore_errors=True)
     if os.path.isdir(final):
@@ -278,6 +284,100 @@ def remove(region_id: str) -> str:
         raise MapError(tr("No permission to delete {folder} (try with sudo).").format(folder=match["path"]))
     shutil.rmtree(match["path"])
     return match["path"]
+
+
+# ------------------------------------------------------------------- build
+
+BUILD_WORK = ".build"            # inside the maps folder, so on the disk the region goes to
+# Disk a build needs at its peak, from the Andalucía build on a 2011 laptop
+# (2026-12-03: 199 MB extract, 1.1 GB of downloads and work files, 309 MB
+# installed): the routing data exists twice while it is packed, beside the
+# extract and the tile builder (306 MB unpacked). An estimate, not a rule.
+BUILD_PER_EXTRACT_BYTE = 4
+BUILD_FIXED = 700 * 1024 * 1024
+
+
+def geofabrik_region(path: str) -> dict | None:
+    """A region from the shipped Geofabrik outlines by its path (europe/spain/madrid)."""
+    path = path.strip().strip("/")
+    return next((r for r in _geofabrik_regions() if r["path"] == path), None)
+
+
+def _bytes_under(folder: str) -> int:
+    total = 0
+    for root, _, files in os.walk(folder):
+        total += sum(os.path.getsize(os.path.join(root, f)) for f in files)
+    return total
+
+
+def build(path: str, country: str | None = None, name: str | None = None, dest: str | None = None,
+          say=print, min_free_mib: int = 700) -> str:
+    """Build one of Geofabrik's regions on this computer and install it, as
+    `pull` installs a downloaded one. The work files sit in the maps folder
+    under .build/<id> and are removed when the region is installed; after a
+    failure they stay, so the same command goes on from the downloads."""
+    import urllib.error
+
+    from . import mapbuild
+    region = geofabrik_region(path)
+    if region is None:
+        raise MapError(tr('"{path}" is not one of the regions AI-2 can build. Give a path as '
+                          "ai-2 route names it, for example europe/spain/madrid.").format(path=path))
+    country = (country or region["country"] or "").upper()
+    if not country:
+        raise MapError(tr("{name} ({path}) lies in more than one country. Add the country whose place "
+                          "names go with it, as two letters: --country ES").format(name=region["name"],
+                                                                                    path=region["path"]))
+    if not re.fullmatch(r"[A-Z]{2}", country):
+        raise MapError(tr('"{country}" is not a two-letter country code, such as ES.').format(country=country))
+    region_id = region["path"].rsplit("/", 1)[-1]
+    dest = dest or map_dir()
+    # europe/georgia and north-america/us/georgia would share a folder
+    try:
+        with open(os.path.join(dest, region_id, "installed.json"), encoding="utf-8") as f:
+            other = json.load(f).get("from")
+    except (OSError, ValueError):
+        other = None
+    if other and other != region["path"]:
+        raise MapError(tr('The region "{id}" on this computer was built from {other}. Remove it first '
+                          "(ai-2 maps remove {id}) to build {path}.").format(id=region_id, other=other,
+                                                                             path=region["path"]))
+    work = os.path.join(dest, BUILD_WORK, region_id)
+    os.makedirs(work, exist_ok=True)
+    try:
+        with mapbuild.open_url(mapbuild.geofabrik_urls(region["path"])["extract"], timeout=60) as r:
+            extract = int(r.headers.get("Content-Length") or 0)
+    except (urllib.error.URLError, OSError) as exc:
+        raise MapError(tr("Geofabrik could not be reached ({why}). Building a map region needs the "
+                          "internet for its downloads.").format(why=exc)) from None
+    st = os.statvfs(dest)
+    free = st.f_bavail * st.f_frsize
+    need = BUILD_PER_EXTRACT_BYTE * extract + BUILD_FIXED - _bytes_under(work)
+    if free < need:
+        raise MapError(tr("Not enough disk space in {folder}: {free} MB free, about {need} MB needed while "
+                          "the map is built.").format(folder=dest, free=free // 2**20, need=need // 2**20))
+    say(tr("OpenStreetMap data of {name}: {size} MB to download").format(name=region["name"],
+                                                                          size=extract // 2**20))
+    try:
+        built = mapbuild.build_stage(region["path"], country, name or region["name"],
+                                     pathlib.Path(work), min_free_mib, say)
+    except (mapbuild.BuildError, urllib.error.URLError, subprocess.CalledProcessError, OSError,
+            ValueError) as exc:
+        raise MapError(tr("The build stopped: {why}\nWhat it downloaded stays in {folder}; the same "
+                          "command goes on from there.").format(why=exc, folder=work)) from None
+    new = os.path.join(dest, region_id + ".new")
+    shutil.rmtree(new, ignore_errors=True)
+    os.makedirs(new)
+    for member in MEMBERS:
+        os.replace(os.path.join(built["stage"], member), os.path.join(new, member))
+    os.makedirs(os.path.join(new, "no-tiles"))   # Valhalla's config wants a tile folder
+    with open(os.path.join(new, "installed.json"), "w", encoding="utf-8") as f:
+        json.dump({"built": datetime.date.today().isoformat(), "from": region["path"]}, f, indent=1)
+    final = _swap_in(new, dest, region_id)
+    shutil.rmtree(work, ignore_errors=True)
+    with contextlib.suppress(OSError):
+        os.rmdir(os.path.join(dest, BUILD_WORK))
+    return final
 
 
 # ------------------------------------------------------------- outlines

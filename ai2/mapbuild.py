@@ -16,6 +16,7 @@ import os
 import pathlib
 import re
 import resource
+import shutil
 import sqlite3
 import stat
 import subprocess
@@ -29,6 +30,8 @@ import urllib.request
 import zipfile
 import zlib
 
+from .i18n import tr
+
 VALHALLA = "3.9.3"
 WHEEL = "pyvalhalla-3.9.3-cp312-abi3-manylinux_2_28_x86_64.whl"
 WHEEL_URL = ("https://files.pythonhosted.org/packages/33/04/"
@@ -41,6 +44,10 @@ FORMAT = 1
 # depend on the contents only.
 EPOCH = 1764633600  # 2025-12-02 00:00 UTC, an arbitrary constant
 UA = {"User-Agent": "ai2-map-build"}
+
+
+class BuildError(Exception):
+    """A build step failed; the message says which and what to do."""
 
 
 # ---------------------------------------------------------------- pure helpers
@@ -256,6 +263,7 @@ def tile_members(tiles: pathlib.Path):
 # ----------------------------------------------------------------- the build
 
 def say(msg):
+    """The default progress line; ai-2 maps build passes its own."""
     print(f"[map] {msg}", flush=True)
 
 
@@ -291,7 +299,7 @@ def open_url(url, timeout=120):
     return OPENER.open(urllib.request.Request(url, headers=UA), timeout=timeout)
 
 
-def fetch(url, dest) -> dict:
+def fetch(url, dest, say=say) -> dict:
     """Downloads url to dest (kept when already there) and returns its
     Last-Modified header and the address it finally came from, so a rerun
     after a failure does not fetch again."""
@@ -309,14 +317,14 @@ def fetch(url, dest) -> dict:
     os.replace(str(dest) + ".part", dest)
     meta.write_text(lm)
     where.write_text(final)
-    say(f"downloaded {final} ({dest.stat().st_size:,} bytes)")
+    say(tr("downloaded {url} ({size} MB)").format(url=final, size=dest.stat().st_size // 2**20))
     return {"last_modified": lm, "url": final}
 
 
 def geofabrik_urls(region: str) -> dict:
     """Geofabrik's folder layout (2026-12): europe/spain/madrid/madrid-latest.osm.pbf,
     its .md5 beside it, and europe/spain/madrid/madrid.poly."""
-    slug = region.rsplit("/", 1)[1]
+    slug = region.rsplit("/", 1)[-1]
     folder = f"{GEOFABRIK}{region}/"
     return {"extract": f"{folder}{slug}-latest.osm.pbf",
             "md5": f"{folder}{slug}-latest.osm.pbf.md5",
@@ -330,7 +338,7 @@ def mem_available_kib() -> int:
     return 0
 
 
-def run_guarded(cmd, min_free_mib, log) -> dict:
+def run_guarded(cmd, min_free_mib, log, say=say) -> dict:
     """Runs the tile builder, stopping it (by its PID) when available memory
     falls under the floor. Returns seconds, peak RSS and the lowest
     MemAvailable seen."""
@@ -342,22 +350,30 @@ def run_guarded(cmd, min_free_mib, log) -> dict:
             avail = mem_available_kib()
             lowest = min(lowest, avail)
             if avail < min_free_mib * 1024 and not stopped:
-                say(f"available memory {avail // 1024} MiB is under {min_free_mib} MiB, stopping the build")
+                say(tr("available memory {avail} MiB is under {floor} MiB, stopping the build").format(
+                    avail=avail // 1024, floor=min_free_mib))
                 p.kill()
                 stopped = True
             time.sleep(2)
-    if stopped or p.returncode != 0:
-        sys.exit(f"the tile build failed (exit {p.returncode}), see {log}")
+    if stopped:
+        raise BuildError(tr("Building the routing data was stopped because the computer was running out of memory "
+                            "(under {floor} MiB available). Close other programs and run the same "
+                            "command again.").format(floor=min_free_mib))
+    if p.returncode != 0:
+        raise BuildError(tr("Building the routing data failed (exit {code}); its log is {log}").format(
+            code=p.returncode, log=log))
     return {"seconds": round(time.time() - t0, 1),
             "peak_rss_mib": resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss // 1024,
             "lowest_mem_available_mib": lowest // 1024}
 
 
-def tools_from_wheel(work: pathlib.Path) -> pathlib.Path:
+def tools_from_wheel(work: pathlib.Path, say=say) -> pathlib.Path:
     wheel = work / WHEEL
-    fetch(WHEEL_URL, wheel)
+    fetch(WHEEL_URL, wheel, say)
     if sha256(wheel) != WHEEL_SHA256:
-        sys.exit(f"{WHEEL} does not have the expected sha256")
+        wheel.unlink()
+        raise BuildError(tr("{file} does not have the expected sha256. It was removed; run the same "
+                            "command again.").format(file=WHEEL))
     dest = work / "pyvalhalla"
     if not (dest / "valhalla" / "bin" / "valhalla_build_tiles").exists():
         with zipfile.ZipFile(wheel) as z:
@@ -383,7 +399,8 @@ def self_check(pkg, tiles_tar, db_path, empty_dir) -> dict:
                       "ORDER BY population DESC, id LIMIT 2").fetchall()
     db.close()
     if len(rows) < 2:
-        sys.exit("fewer than two towns inside the region outline")
+        raise BuildError(tr("Fewer than two towns inside the region outline, so the routing data "
+                            "could not be checked."))
     code = """
 import json, sys
 from valhalla import Actor, get_config
@@ -414,3 +431,112 @@ Source files: {geonames_url} (last modified {geonames_date}), and for the names 
 
 Built with https://github.com/ProWoos-Devs/ai-2 tools/build-map-region.py.
 """
+
+
+def md5_of(path) -> str:
+    h = hashlib.md5()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def build_stage(region: str, country: str, name: str, work: pathlib.Path,
+                min_free_mib: int = 700, say=say) -> dict:
+    """Everything up to an installable folder: work/stage holds manifest.json,
+    NOTICE.txt, region.poly, places.sqlite and tiles.tar. Downloads already in
+    work are reused, so a run after a failure goes on from where it stopped.
+    Returns the manifest and the stage folder."""
+    slug = region.rsplit("/", 1)[-1]
+    work.mkdir(parents=True, exist_ok=True)
+    pkg = tools_from_wheel(work, say)
+    urls = geofabrik_urls(region)
+    pbf = work / f"{slug}-latest.osm.pbf"
+    # The dated file the -latest address led to, e.g. madrid-261201.osm.pbf.
+    extract_url = fetch(urls["extract"], pbf, say)["url"]
+    with open_url(urls["md5"], timeout=60) as r:
+        md5_expected = r.read().decode().split()[0]
+    md5 = md5_of(pbf)
+    if md5 != md5_expected:
+        for stale in (pbf, pbf.with_name(pbf.name + ".last-modified"), pbf.with_name(pbf.name + ".url")):
+            stale.unlink(missing_ok=True)
+        raise BuildError(tr("{file} does not match Geofabrik's md5; Geofabrik may have published a new "
+                            "extract meanwhile. It was removed; run the same command again.").format(file=pbf.name))
+    ts = pbf_timestamp(pbf)
+    if not ts:
+        raise BuildError(tr("{file} carries no date for its data, so the map date would be unknown.").format(
+            file=pbf.name))
+    osm_date = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ts))
+    poly = work / "region.poly"
+    fetch(urls["outline"], poly, say)
+    rings = read_poly(poly.read_text())
+    gn_url = f"{GEONAMES}{country}.zip"
+    gn_zip = work / f"{country}.zip"
+    gn_meta = fetch(gn_url, gn_zip, say)
+    info_url = f"{GEONAMES}countryInfo.txt"
+    info = work / "countryInfo.txt"
+    fetch(info_url, info, say)
+    language = main_language(info.read_text(encoding="utf-8"), country)
+    alt_url = f"{GEONAMES}alternatenames/{country}.zip"
+    alt_zip = work / f"alternatenames-{country}.zip"
+    alt_meta = fetch(alt_url, alt_zip, say)
+    say(tr("map data checked, current to {date}").format(date=osm_date[:10]))
+
+    tiles = work / "tiles"
+    shutil.rmtree(tiles, ignore_errors=True)
+    tiles.mkdir()
+    conf = work / "valhalla.json"
+    valhalla_python(pkg, "import json, sys\nfrom valhalla import get_config\n"
+                         "json.dump(get_config(tile_extract='', tile_dir=sys.argv[1]), open(sys.argv[2], 'w'), indent=1)",
+                    str(tiles), str(conf))
+    say(tr("building the routing data (the longest part)"))
+    build = run_guarded([str(pkg / "valhalla" / "bin" / "valhalla_build_tiles"), "-c", str(conf), str(pbf)],
+                        min_free_mib, work / "build-tiles.log", say)
+    say(tr("routing data built in {minutes} min, at most {peak} MiB of memory").format(
+        minutes=round(build["seconds"] / 60, 1), peak=build["peak_rss_mib"]))
+
+    stage = work / "stage"
+    shutil.rmtree(stage, ignore_errors=True)
+    stage.mkdir()
+    tiles_tar = stage / "tiles.tar"
+    members = tile_members(tiles)
+    deterministic_tar(tiles_tar, members)
+    shutil.rmtree(tiles)
+    with zipfile.ZipFile(gn_zip) as z:
+        txt = z.read(f"{country}.txt").decode("utf-8")
+    with zipfile.ZipFile(alt_zip) as z:
+        local = admin_names(z.read(f"{country}.txt").decode("utf-8").splitlines(), language)
+    counts = build_places(txt.splitlines(), stage / "places.sqlite", rings, local)
+    say(tr("{places} places, {inside} inside the region").format(
+        places=f"{counts['places']:,}", inside=f"{counts['places_in_region']:,}"))
+    check = self_check(pkg, tiles_tar, stage / "places.sqlite", work / "no-tiles")
+    say(tr("check route on foot from {a} to {b}: {km} km").format(a=check["from"], b=check["to"], km=check["km"]))
+    (stage / "region.poly").write_bytes(poly.read_bytes())
+    lons = [x for r in rings for x, _ in r]
+    lats = [y for r in rings for _, y in r]
+    (stage / "NOTICE.txt").write_text(NOTICE.format(
+        name=name, extract_url=extract_url, valhalla=VALHALLA, osm_date=osm_date,
+        geonames_url=gn_url, geonames_date=gn_meta["last_modified"], language=language,
+        alt_url=alt_url, alt_date=alt_meta["last_modified"], info_url=info_url))
+    manifest = {
+        "format": FORMAT, "region": slug, "name": name, "country": country,
+        "osm_data_current_to": osm_date,
+        "bbox": [min(lons), min(lats), max(lons), max(lats)],
+        "valhalla": VALHALLA,
+        "valhalla_config": "valhalla.get_config defaults; no admin, timezone or elevation data",
+        "source": {"extract": extract_url, "extract_md5": md5, "extract_bytes": pbf.stat().st_size,
+                   "outline": urls["outline"],
+                   "geonames": gn_url, "geonames_last_modified": gn_meta["last_modified"],
+                   "geonames_sha256": sha256(gn_zip),
+                   "admin_names": alt_url, "admin_names_last_modified": alt_meta["last_modified"],
+                   "admin_names_sha256": sha256(alt_zip), "country_info": info_url},
+        "names_language": language,
+        "files": {n: {"bytes": (stage / n).stat().st_size, "sha256": sha256(stage / n)}
+                  for n in ("tiles.tar", "places.sqlite", "region.poly", "NOTICE.txt")},
+        "tiles": len(members),
+        "places": counts, "name_fold": "fold1",
+        "licenses": {"tiles.tar": "ODbL-1.0", "region.poly": "ODbL-1.0", "places.sqlite": "CC-BY-4.0"},
+        "build": build | {"host_cpu_threads": os.cpu_count()}, "self_check": check,
+    }
+    (stage / "manifest.json").write_text(json.dumps(manifest, indent=1, ensure_ascii=False) + "\n")
+    return {"stage": stage, "manifest": manifest}

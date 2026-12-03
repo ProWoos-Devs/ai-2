@@ -48,7 +48,7 @@ ISSUE_TITLE = "Translation update: {name} ({code})"
 # The source files whose tr() templates make up the app catalog.
 TR_SOURCES = ["ai2/wizard.py", "ai2/chatterm.py", "ai2/updates.py", "ai2/about.py",
               "ai2/packcreator.py", "ai2/packwindow.py", "ai2/packbrowse.py", "ai2/knowledgecli.py", "ai2/cli.py", "ai2/crashes.py", "ai2/owner.py",
-              "ai2/maps.py", "ai2/chatroute.py"]
+              "ai2/maps.py", "ai2/mapbuild.py", "ai2/chatroute.py"]
 DESKTOP_KEYS = ("Name", "GenericName", "Comment")
 
 

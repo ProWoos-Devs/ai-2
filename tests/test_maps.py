@@ -84,16 +84,12 @@ def test_the_outline_file_keeps_the_smallest_regions_with_the_path_the_build_too
 
 # ------------------------------------------------------------- names, shapes
 
-def test_fold_matches_the_build_tool_when_it_is_present():
-    tool = pathlib.Path("tools/build-map-region.py")
+def test_fold_matches_the_build_steps():
+    """A question is folded as the place lists were folded when built."""
+    from ai2 import mapbuild
     samples = ["Vivar del Cid", "VIVAR-DEL-CID", "León", "Kraków", "Straße", " A Coruña / La Coruña "]
     assert maps.fold("Vivar del Cid") == maps.fold("VIVAR-DEL-CID") == "vivar del cid"
-    if not tool.exists():
-        pytest.skip("tools/build-map-region.py not in this tree")
-    spec = importlib.util.spec_from_file_location("bmr", tool)
-    bmr = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(bmr)
-    assert [maps.fold(s) for s in samples] == [bmr.fold(s) for s in samples]
+    assert [maps.fold(s) for s in samples] == [mapbuild.fold(s) for s in samples]
 
 
 def _encode(points, precision=6):
@@ -385,3 +381,111 @@ def test_real_route_vivar_del_cid_to_burgos(monkeypatch):
     r = maps.plan("Vivar del Cid", "Burgos", "foot", language="es-ES")
     assert 9 < r["km"] < 12 and r["map_date"] == "2026-12-01"
     assert r["turns"][0]["instruction"].startswith("Camine") and len(r["points"]) > 50
+
+
+# ------------------------------------------------------------ ai-2 maps build
+
+class _Head:
+    headers = {"Content-Length": str(50 * 2**20)}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def _fake_build(monkeypatch, calls, fail=None):
+    from ai2 import mapbuild
+
+    def build_stage(region, country, name, work, min_free_mib, say):
+        calls.append((region, country, name, min_free_mib))
+        (work / "downloaded.pbf").write_bytes(b"x")
+        if fail:
+            raise fail
+        stage = work / "stage"
+        stage.mkdir()
+        slug = region.rsplit("/", 1)[-1]
+        for m in maps.MEMBERS:
+            (stage / m).write_text("{}" if m == "manifest.json" else m)
+        (stage / "manifest.json").write_text(json.dumps({"region": slug, "name": name,
+                                                         "osm_data_current_to": "2026-12-01T20:21:00Z"}))
+        say("built")
+        return {"stage": stage, "manifest": {}}
+
+    monkeypatch.setattr(mapbuild, "open_url", lambda url, timeout=120: _Head())
+    monkeypatch.setattr(mapbuild, "build_stage", build_stage)
+
+
+def test_build_installs_a_geofabrik_region_where_pull_would(tmp_path, monkeypatch):
+    calls, said = [], []
+    _fake_build(monkeypatch, calls)
+    path = maps.build("europe/spain/madrid", dest=str(tmp_path), say=said.append)
+    assert path == str(tmp_path / "madrid")
+    assert calls == [("europe/spain/madrid", "ES", "Madrid", 700)], "country and name from Geofabrik's outlines"
+    assert sorted(os.listdir(path)) == sorted([*maps.MEMBERS, "installed.json", "no-tiles"])
+    assert json.load(open(os.path.join(path, "installed.json")))["from"] == "europe/spain/madrid"
+    assert not (tmp_path / maps.BUILD_WORK).exists(), "the work files go once the region is in place"
+    monkeypatch.setenv("AI2_MAP_DIR", str(tmp_path))
+    assert [r["id"] for r in maps.installed()] == ["madrid"]
+    assert "built" in said
+
+
+def test_a_failed_build_keeps_its_downloads_and_installs_nothing(tmp_path, monkeypatch):
+    from ai2 import mapbuild
+    _fake_build(monkeypatch, [], fail=mapbuild.BuildError("Geofabrik's md5 differs"))
+    with pytest.raises(maps.MapError, match="the same command goes on from there"):
+        maps.build("europe/spain/madrid", dest=str(tmp_path), say=lambda line: None)
+    assert (tmp_path / maps.BUILD_WORK / "madrid" / "downloaded.pbf").exists()
+    assert not (tmp_path / "madrid").exists()
+
+
+@pytest.mark.parametrize("path, country, match", [
+    ("europe/spain", None, "not one of the regions AI-2 can build"),       # Spain has subregions
+    ("europe/narnia", None, "not one of the regions AI-2 can build"),
+    ("europe/alps", None, "more than one country"),
+    ("europe/spain/madrid", "Spain", "two-letter country code"),
+])
+def test_build_refuses_what_it_cannot_build_before_downloading(tmp_path, monkeypatch, path, country, match):
+    calls = []
+    _fake_build(monkeypatch, calls)
+    with pytest.raises(maps.MapError, match=match):
+        maps.build(path, country=country, dest=str(tmp_path), say=lambda line: None)
+    assert calls == []
+
+
+def test_a_region_across_countries_builds_with_the_country_given(tmp_path, monkeypatch):
+    calls = []
+    _fake_build(monkeypatch, calls)
+    maps.build("africa/canary-islands", country="es", dest=str(tmp_path), say=lambda line: None)
+    assert calls[0][:2] == ("africa/canary-islands", "ES")
+
+
+def test_build_checks_the_disk_first(tmp_path, monkeypatch):
+    calls = []
+    _fake_build(monkeypatch, calls)
+    monkeypatch.setattr(maps, "BUILD_FIXED", 10**15)
+    with pytest.raises(maps.MapError, match="Not enough disk space"):
+        maps.build("europe/spain/madrid", dest=str(tmp_path), say=lambda line: None)
+    assert calls == []
+
+
+def test_build_never_overwrites_a_region_built_from_another_path(tmp_path, monkeypatch):
+    calls = []
+    _fake_build(monkeypatch, calls)
+    maps.build("north-america/us/georgia", dest=str(tmp_path), say=lambda line: None)
+    with pytest.raises(maps.MapError, match="built from north-america/us/georgia"):
+        maps.build("europe/georgia", dest=str(tmp_path), say=lambda line: None)
+    assert len(calls) == 1
+
+
+def test_maps_build_on_the_command_line(tmp_path, monkeypatch, capsys):
+    from ai2 import cli
+    calls = []
+    _fake_build(monkeypatch, calls)
+    monkeypatch.setenv("AI2_MAP_DIR", str(tmp_path))
+    monkeypatch.setattr(maps, "valhalla_available", lambda: True)
+    assert cli.main(["maps", "build", "europe/spain/madrid", "--min-free-mib", "900"]) == 0
+    out = capsys.readouterr().out
+    assert calls[0][3] == 900 and "Installed the map of Madrid (data of 2026-12-01)" in out
+    assert cli.main(["maps", "build", "europe/spain"]) == 1

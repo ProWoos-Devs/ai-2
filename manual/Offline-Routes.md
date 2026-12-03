@@ -17,6 +17,16 @@ More regions will be added as people ask for them. Ask in [Discussions](https://
 
 `ai-2 maps remove castilla-y-leon` deletes a region again.
 
+## Build a region yourself
+
+Any region Geofabrik offers as a download can be built on your own computer:
+
+```
+ai-2 maps build europe/spain/madrid
+```
+
+The path is the region's place on Geofabrik's download server. `ai-2 route` names it when a place lies outside every region you have. The build downloads the region's OpenStreetMap data from Geofabrik, the place names of its country from GeoNames and Valhalla's tile builder (38 MB, checked against the checksum AI-2 carries), then works out the routing data and installs the region where `pull` would. Building needs the internet for those downloads and takes a while: Andalucía (199 MB of map data) took 15 minutes on a 2011 laptop with 4 GB of memory, using at most 1,258 MiB of memory. The build stops by itself when the computer runs low on memory, and what it downloaded stays, so the same command goes on from there. A region that spans countries (for example `europe/alps`) needs `--country` with the two letters of the country whose place names go with it.
+
 ## Ask for a route
 
 In a terminal:
