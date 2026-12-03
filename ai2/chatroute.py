@@ -59,6 +59,15 @@ CUE_WORDS = {
 ALL_MODE_WORDS = set().union(*MODE_WORDS.values())
 VOCABULARY = FROM_WORDS | TO_WORDS | ALL_MODE_WORDS | BACK_WORDS | CUE_WORDS
 EDGE = "?¿!¡.;:\"'«»“”()"
+# The first words of a place name count as a name ("Alhaurín" for Alhaurín
+# el Grande), but not when they start or end with one of these: "la" starts
+# La Línea, "San" a hundred places, and "de la Tierra a la Luna" is no route
+# even with La Tierra del Trigo in the lists.
+NOT_A_NAME_EDGE = {
+    "la", "el", "lo", "los", "las", "del", "de", "y", "e", "al", "a", "en",
+    "san", "santa", "santo", "sant", "sankt", "st",
+    "the", "of", "der", "die", "das", "den", "dem", "des", "le", "les",
+}
 
 
 def _tokens(question: str) -> list[str]:
@@ -88,7 +97,15 @@ def _name(tokens: list[str]) -> str:
 
 class _Names:
     """Which names are in the place lists of the installed regions, looked
-    up once per question: a question gives many candidate names."""
+    up once per question: a question gives many candidate names.
+
+    A name counts when it is a place name, or the first whole words of the
+    name of a town or village inside an installed region, typed with a
+    capital: "Alhaurín" stands for Alhaurín de la Torre and Alhaurín el
+    Grande, and `ai-2 route` then lists them to choose from. Without that
+    the question went to the model, which made up an answer. Towns only,
+    because the lists also hold hotels and sites ("Hotel ...", "Berlin
+    ..."), and a capital, because "casa" starts names too."""
 
     def __init__(self, regions: list[dict]):
         self.regions = regions
@@ -116,25 +133,40 @@ class _Names:
                 marks = ",".join("?" * len(ordered))
                 for (k,) in db.execute(f"SELECT DISTINCT key FROM names WHERE key IN ({marks})", ordered):
                     self.known[k] = True
+                for k in ordered:
+                    words = k.split()
+                    if self.known[k] or len(k) < 3 or {words[0], words[-1]} & NOT_A_NAME_EDGE:
+                        continue
+                    if db.execute("SELECT 1 FROM names n JOIN places p USING(id) WHERE n.key >= ? "
+                                  "AND n.key < ? AND p.class = 'P' AND p.in_region = 1 LIMIT 1",
+                                  (k + " ", k + " \U0010ffff")).fetchone():
+                        self.known[k] = "start"
             except sqlite3.Error:
                 pass
             finally:
                 db.close()
 
-    def place(self, text: str) -> bool:
+    def place(self, text: str, then: str = "") -> bool:
+        """Whether `text` names a place. `then` is the word after it in the
+        question: the start of a name followed by a capital ("São" in "São
+        Paulo") is part of a longer name the lists do not have."""
         words = maps.fold(text).split()
         if not words or set(words) <= VOCABULARY or len(maps.fold(text)) < 2:
             return False
-        return self.known.get(self.key(text), False)
+        known = self.known.get(self.key(text), False)
+        if known == "start" and (not text[:1].isupper() or then[:1].isupper()):
+            return False
+        return bool(known)
 
 
 def _spans(tokens, folded, start: int, words: set, limit: int = MAX_NAME_WORDS):
-    """Candidate names starting at `start`: the longest first, up to `limit`
-    words, never running into one of `words`."""
+    """Candidate names starting at `start`, each with the word after it: the
+    longest first, up to `limit` words, never running into one of `words`."""
     end = start
     while end < len(tokens) and end - start < limit and folded[end] not in words:
         end += 1
-    return [_name(tokens[start:stop]) for stop in range(end, start, -1)]
+    return [(_name(tokens[start:stop]), tokens[stop] if stop < len(tokens) else "")
+            for stop in range(end, start, -1)]
 
 
 def parse(question: str, regions: list[dict]) -> tuple[str, str, str | None] | None:
@@ -155,12 +187,12 @@ def parse(question: str, regions: list[dict]) -> tuple[str, str, str | None] | N
     if not pairs:
         return None
     names = _Names(regions)
-    names.check([o for o, _ in pairs] + [d for _, ds in pairs for d in ds])
+    names.check([o for o, _ in pairs] + [d for _, ds in pairs for d, _ in ds])
     for origin, destinations in pairs:
         if not names.place(origin):
             continue
-        for destination in destinations:
-            if names.place(destination):
+        for destination, then in destinations:
+            if names.place(destination, then):
                 return origin, destination, mode_of(question)
     return None
 
@@ -187,9 +219,9 @@ def follow_up(question: str, last: dict, regions: list[dict]) -> tuple[str, str,
     for i, f in enumerate(folded):
         if f in FROM_WORDS | TO_WORDS:
             spans = _spans(tokens, folded, i + 1, FROM_WORDS | TO_WORDS)
-            names.check(spans)
-            for span in spans:
-                if names.place(span):
+            names.check([span for span, _ in spans])
+            for span, then in spans:
+                if names.place(span, then):
                     found.setdefault("origin" if f in FROM_WORDS else "destination", span)
                     break
     if "origin" in found:
@@ -237,7 +269,9 @@ def answer(question: str, history: list[dict], regions: list[dict] | None = None
     """For Chat: {"text", "route"} when `question` is a route question or a
     follow-up to the route that is the last answer of `history`, else None.
     "route" is what a follow-up needs ({"origin", "destination", "mode"} as
-    typed), or None when no route came of it."""
+    typed), or None when no route came of it. A place that could be several
+    keeps it: the answer lists them, and "and from Alhaurín el Grande?"
+    names one."""
     regions = maps.installed() if regions is None else regions
     if not regions:
         return None
@@ -258,8 +292,16 @@ def answer(question: str, history: list[dict], regions: list[dict] | None = None
         error = got["error"][:1].upper() + got["error"][1:]
         if "\n" not in error and not error.endswith((".", "?", "!")):
             error += "."
-        return {"text": f"{header()}\n\n{error}", "route": None}
+        kept = {"origin": origin, "destination": destination, "mode": mode}
+        return {"text": f"{header()}\n\n{error}",
+                "route": kept if _unclear(origin, regions) or _unclear(destination, regions) else None}
     return {"text": text_of(got), "route": {"origin": origin, "destination": destination, "mode": mode}}
+
+
+def _unclear(name: str, regions: list[dict]) -> bool:
+    """Whether `ai-2 route` lists choices for `name` instead of taking one."""
+    places, exact = maps.find_places(name, regions)
+    return bool(places) and maps.pick(places, exact) is None
 
 
 def _last_route(history: list[dict]) -> dict | None:

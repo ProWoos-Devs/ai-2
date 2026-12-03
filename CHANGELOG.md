@@ -4,6 +4,9 @@ All notable changes to AI-2: the `ai-2` tool (semantic versions, matching the `a
 
 ## [Unreleased]
 
+### Fixed
+- **AI-2 Chat takes the start of a place name as a route question, as `ai-2 route` does.** "¿Cómo voy en coche de Alhaurín a Coín?" went to the AI model, which made up streets, because only full place names counted and Alhaurín alone is two towns. Now the first words of the name of a town or village inside an installed region count, typed with a capital, and the answer lists Alhaurín de la Torre and Alhaurín el Grande to choose from; a follow-up naming one ("¿Y desde Alhaurín el Grande?") goes on with the route. The start of a name does not count when it begins or ends with an article or a saint's word ("la", "San"), or when a capitalized word follows it ("São" in "São Paulo"). Checked on a 2011 laptop with Andalucía and Castilla y León installed, against 41 questions that are not routes and 10 that are, each asked fresh and as a follow-up.
+
 ## [0.33.0] - 2026-12-02
 ### Added
 - **Routes between places with no internet: `ai-2 maps` and `ai-2 route`.** `ai-2 maps pull castilla-y-leon` downloads the first map region, Castilla y León (101 MB, OpenStreetMap data of 2026-12-01), checks it and installs it with the routing engine (the new `ai2-valhalla` package, Valhalla 3.9.3, routing only). `ai-2 route "Vivar del Cid" "Burgos"` then gives the distance, the time and the turns with street names, on foot, by bicycle (`--bike`) or by car (`--car`), in the desktop's language, and saves a GPX file. Place names come from GeoNames; a name that fits several places is asked about. On a development laptop with the network cut, the 51 trial routes of the map region came back with the same distances as in the trials. Regions are built and published by AI-2 (`tools/build-map-region.py`); more regions on request.

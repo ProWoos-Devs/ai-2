@@ -42,6 +42,44 @@ def test_other_questions_are_left_to_the_knowledge_packs_and_the_model(region, q
     assert chatroute.parse(question, region) is None
 
 
+def test_the_first_words_of_a_place_name_make_a_route_question(region):  # noqa: F811
+    """"Vivar" is how people say Vivar del Cid; `ai-2 route` resolves it or
+    lists the places it could be, instead of the model making one up."""
+    assert chatroute.parse("¿Cómo llego de Vivar a Burgos?", region) == ("Vivar", "Burgos", None)
+    assert chatroute.parse("How far from Burgos to Vivar?", region) == ("Burgos", "Vivar", None)
+    assert chatroute.parse("How far from Viv to Burgos?", region) is None, "only whole words"
+    assert chatroute.parse("How far from Vivar del to Burgos?", region) is None, "not ending in an article"
+    assert chatroute.parse("How far from Burgos to Vivar Grande?", region) is None, "part of another name"
+    assert chatroute.parse("How far from Burgos to Vivar by car?", region) == ("Burgos", "Vivar", "car")
+    assert chatroute.parse("How far from vivar to Burgos?", region) is None, "the start of a name needs a capital"
+    assert chatroute.parse("How far from Castilla to Burgos?", region) is None, "towns and villages only"
+
+
+def test_a_name_that_starts_a_place_name_is_a_follow_up(region):  # noqa: F811
+    seen, runner = calls()
+    history = [{"role": "assistant", "content": "route", "from": "route",
+                "route": {"origin": "Burgos", "destination": "León", "mode": "foot"}}]
+    assert chatroute.answer("And from Vivar?", history, region, runner)
+    assert seen == [("Vivar", "León", "foot")]
+
+
+def test_after_the_choices_naming_one_of_them_goes_on_with_the_route(region):  # noqa: F811
+    seen = []
+
+    def runner(origin, destination, mode):
+        seen.append((origin, destination, mode))
+        if origin == "Treviño":
+            return {"error": '"Treviño" could be more than one place.\n  "Treviño, Burgos"\n  "Treviño, Cantabria"'}
+        return calls()[1](origin, destination, mode)
+
+    got = chatroute.answer("How far from Treviño to León by car?", [], region, runner)
+    assert "could be more than one place" in got["text"]
+    assert got["route"] == {"origin": "Treviño", "destination": "León", "mode": "car"}
+    history = [{"role": "assistant", "content": got["text"], "from": "route", "route": got["route"]}]
+    assert chatroute.answer("And from Treviño, Burgos?", history, region, runner)
+    assert seen[-1] == ("Treviño, Burgos", "León", "car")
+
+
 def test_a_follow_up_keeps_the_places_and_another_subject_lets_go(region):  # noqa: F811
     seen, runner = calls()
     history = []
