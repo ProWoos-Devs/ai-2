@@ -13,7 +13,13 @@ a route, so a question on another subject releases it.
 
 The route itself is worked out by `ai-2 route --json` in a process of its
 own: the routing engine's memory goes back to the system when it ends, and
-a crash in the engine cannot take the chat server down with it."""
+a crash in the engine cannot take the chat server down with it.
+
+The answer is in the language of the question, not of the desktop: a
+German question on a Spanish desktop gets German directions. The language
+is told by the small words of the question; a follow-up that has none of
+them ("Burgos?") keeps the language of the route before it, and a question
+that gives no sign at all gets the desktop's language."""
 
 from __future__ import annotations
 
@@ -23,7 +29,7 @@ import sqlite3
 import subprocess
 import sys
 
-from . import maps
+from . import i18n, maps
 from .i18n import tr
 
 ROUTE_TIMEOUT = 180   # seconds; Ponferrada to Soria by car took 0.33 s on the laptop
@@ -56,6 +62,27 @@ CUE_WORDS = {
     "trasa", "trase", "droga", "droge", "dojsc", "dojechac", "dojade", "isc", "jechac", "daleko",
     "odleglosc", "podroz", "kilometrow",
 }
+# The words that tell the language of a question, folded. A word listed
+# under two languages tells neither ("de", "a", "do" are counted nowhere).
+LANGUAGE_WORDS = {
+    "en": {"the", "how", "what", "is", "it", "from", "to", "far", "way", "by", "on", "foot", "walk",
+           "walking", "bike", "cycle", "cycling", "drive", "driving", "car", "and", "if", "go", "get",
+           "route", "back", "instead", "there", "long", "much", "take", "can", "do"},
+    "es": {"el", "la", "los", "las", "como", "cuanto", "cuantos", "que", "hay", "es", "desde", "hasta",
+           "llego", "llegar", "ir", "voy", "ruta", "camino", "pie", "andando", "caminando", "bici",
+           "bicicleta", "coche", "y", "si", "en", "vuelta", "volver", "regreso", "lejos", "distancia",
+           "tarda", "se", "por", "mejor", "puedo", "con", "de", "a"},
+    "de": {"wie", "weit", "ist", "es", "von", "nach", "bis", "der", "die", "das", "dem", "den", "mit",
+           "zu", "fuss", "fahrrad", "rad", "und", "wenn", "komme", "kommen", "fahren", "weg",
+           "strecke", "zuruck", "ruckweg", "lange", "dauert", "ich", "laufen", "gehen"},
+    "pl": {"jak", "z", "ze", "do", "dojsc", "dojechac", "dojade", "isc", "jechac", "daleko", "trasa",
+           "trase", "droga", "pieszo", "rowerem", "samochodem", "autem", "i", "a", "powrot", "ile",
+           "czy", "sie"},
+}
+_WORD_LANGUAGES: dict[str, set] = {}
+for _lang, _words in LANGUAGE_WORDS.items():
+    for _w in _words:
+        _WORD_LANGUAGES.setdefault(_w, set()).add(_lang)
 ALL_MODE_WORDS = set().union(*MODE_WORDS.values())
 VOCABULARY = FROM_WORDS | TO_WORDS | ALL_MODE_WORDS | BACK_WORDS | CUE_WORDS
 EDGE = "?¿!¡.;:\"'«»“”()"
@@ -83,6 +110,29 @@ def _tokens(question: str) -> list[str]:
 
 def _folded(tokens: list[str]) -> list[str]:
     return [maps.fold(t) for t in tokens]
+
+
+def language_of(question: str, names: tuple = ()) -> str | None:
+    """The language the question is written in, when its words tell it and
+    AI-2 has its text in that language; else None. `names` are the places
+    as typed, left out: "La Línea de la Concepción" says nothing about the
+    language of the question around it."""
+    for name in names:
+        question = question.replace(name, " ")
+    counts: dict[str, int] = {}
+    for word in _folded(_tokens(question)):
+        for w in word.split():
+            langs = _WORD_LANGUAGES.get(w, ())
+            if len(langs) == 1:
+                lang = next(iter(langs))
+                counts[lang] = counts.get(lang, 0) + 1
+    if not counts:
+        return None
+    best = max(counts.values())
+    found = [lang for lang, n in counts.items() if n == best]
+    if len(found) != 1 or found[0] not in ("en",) + i18n.LANGUAGES:
+        return None
+    return found[0]
 
 
 def mode_of(question: str) -> str | None:
@@ -231,13 +281,21 @@ def follow_up(question: str, last: dict, regions: list[dict]) -> tuple[str, str,
     return (origin, destination, mode) if changed else None
 
 
-def run(origin: str, destination: str, mode: str) -> dict:
+def run(origin: str, destination: str, mode: str, lang: str | None = None) -> dict:
     """`ai-2 route --json` in its own process: the route as data, or
-    {"error": the sentence it gave}."""
+    {"error": the sentence it gave}. With `lang` its text and the turn by
+    turn directions are in that language, whatever the desktop's."""
     import ai2
     here = os.path.dirname(os.path.dirname(os.path.abspath(ai2.__file__)))
     env = dict(os.environ)
     env["PYTHONPATH"] = here + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    if lang:
+        # LC_MESSAGES, not LC_ALL: the language of the words only, so the
+        # character set stays the desktop's.
+        everything = env.pop("LC_ALL", None)
+        if everything and not env.get("LANG"):
+            env["LANG"] = everything
+        env["LC_MESSAGES"] = maps.NARRATIVE.get(lang, "en-US").replace("-", "_") + ".UTF-8"
     cmd = [sys.executable, "-m", "ai2.cli", "route", "--json", f"--{mode}", "--", origin, destination]
     try:
         done = subprocess.run(cmd, capture_output=True, text=True, timeout=ROUTE_TIMEOUT, env=env,
@@ -275,27 +333,30 @@ def answer(question: str, history: list[dict], regions: list[dict] | None = None
     regions = maps.installed() if regions is None else regions
     if not regions:
         return None
+    last = _last_route(history)
     asked = parse(question, regions)
     if asked:
         origin, destination, mode = asked
         if mode is None:
-            last = _last_route(history)
             mode = last["mode"] if last else "foot"
     else:
-        last = _last_route(history)
         asked = follow_up(question, last, regions) if last else None
         if not asked:
             return None
         origin, destination, mode = asked
-    got = runner(origin, destination, mode)
-    if "error" in got:
-        error = got["error"][:1].upper() + got["error"][1:]
-        if "\n" not in error and not error.endswith((".", "?", "!")):
-            error += "."
-        kept = {"origin": origin, "destination": destination, "mode": mode}
-        return {"text": f"{header()}\n\n{error}",
-                "route": kept if _unclear(origin, regions) or _unclear(destination, regions) else None}
-    return {"text": text_of(got), "route": {"origin": origin, "destination": destination, "mode": mode}}
+    lang = language_of(question, (origin, destination)) or (last or {}).get("lang")
+    if lang not in ("en",) + i18n.LANGUAGES:
+        lang = None
+    got = runner(origin, destination, mode, lang)
+    kept = {"origin": origin, "destination": destination, "mode": mode, **({"lang": lang} if lang else {})}
+    with i18n.speaking(lang):
+        if "error" in got:
+            error = got["error"][:1].upper() + got["error"][1:]
+            if "\n" not in error and not error.endswith((".", "?", "!")):
+                error += "."
+            return {"text": f"{header()}\n\n{error}",
+                    "route": kept if _unclear(origin, regions) or _unclear(destination, regions) else None}
+        return {"text": text_of(got), "route": kept}
 
 
 def _unclear(name: str, regions: list[dict]) -> bool:

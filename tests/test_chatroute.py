@@ -11,7 +11,7 @@ from test_maps import REAL, region  # noqa: F401  (the fixture)
 def calls():
     seen = []
 
-    def runner(origin, destination, mode):
+    def runner(origin, destination, mode, lang=None):
         seen.append((origin, destination, mode))
         return {"from": origin, "to": destination, "mode": mode, "km": 10.1, "seconds": 7380,
                 "notes": [], "turns": [{"instruction": "Walk south.", "km": 10.1}],
@@ -66,7 +66,7 @@ def test_a_name_that_starts_a_place_name_is_a_follow_up(region):  # noqa: F811
 def test_after_the_choices_naming_one_of_them_goes_on_with_the_route(region):  # noqa: F811
     seen = []
 
-    def runner(origin, destination, mode):
+    def runner(origin, destination, mode, lang=None):
         seen.append((origin, destination, mode))
         if origin == "Treviño":
             return {"error": '"Treviño" could be more than one place.\n  "Treviño, Burgos"\n  "Treviño, Cantabria"'}
@@ -74,7 +74,7 @@ def test_after_the_choices_naming_one_of_them_goes_on_with_the_route(region):  #
 
     got = chatroute.answer("How far from Treviño to León by car?", [], region, runner)
     assert "could be more than one place" in got["text"]
-    assert got["route"] == {"origin": "Treviño", "destination": "León", "mode": "car"}
+    assert got["route"] == {"origin": "Treviño", "destination": "León", "mode": "car", "lang": "en"}
     history = [{"role": "assistant", "content": got["text"], "from": "route", "route": got["route"]}]
     assert chatroute.answer("And from Treviño, Burgos?", history, region, runner)
     assert seen[-1] == ("Treviño, Burgos", "León", "car")
@@ -139,7 +139,7 @@ def test_real_route_through_ai2_route_json(monkeypatch, tmp_path):
     monkeypatch.setenv("AI2_MAP_DIR", REAL)
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
     got = chatroute.answer("¿Cuánto hay de Vivar del Cid a Burgos andando?", [])
-    assert got["route"] == {"origin": "Vivar del Cid", "destination": "Burgos", "mode": "foot"}
+    assert got["route"] == {"origin": "Vivar del Cid", "destination": "Burgos", "mode": "foot", "lang": "es"}
     assert "10.1 km" in got["text"] and "data of 2026-12-01" in got["text"]
 
 
@@ -153,3 +153,67 @@ def test_the_route_reads_in_the_language_of_the_desktop(monkeypatch, lang, first
     _, runner = calls()
     text = chatroute.text_of(runner("Vivar del Cid", "Burgos", "foot"))
     assert first in text and last in text and "The AI model" not in text
+
+
+@pytest.mark.parametrize("question, lang", [
+    ("How far is it from Vivar del Cid to Burgos on foot?", "en"),
+    ("¿Cómo llego de Vivar del Cid a Burgos en bici?", "es"),
+    ("Wie weit ist es von Bivar nach León mit dem Auto?", "de"),
+    ("¿Y en coche?", "es"),
+    ("Und mit dem Fahrrad?", "de"),
+    ("Burgos?", None),                                 # no sign: the route before decides
+    ("Jak dojść z Burgos do Vivar del Cid?", None),    # no text in Polish yet: the desktop's
+])
+def test_the_language_of_the_question(question, lang):
+    assert chatroute.language_of(question) == lang
+
+
+def test_place_names_do_not_tell_the_language():
+    q = "How far from La Línea de la Concepción to Ronda?"
+    assert chatroute.language_of(q, ("La Línea de la Concepción", "Ronda")) == "en"
+    assert chatroute.language_of("de la Concepción a Ronda", ("de la Concepción", "Ronda")) is None
+
+
+def test_the_route_answers_in_the_language_of_the_question(region, monkeypatch):  # noqa: F811
+    """A German question on a Spanish desktop: German directions and German
+    text around them; a follow-up with no words of its own stays German."""
+    from ai2 import i18n
+    monkeypatch.setattr(i18n, "_catalog", i18n.load_catalog("es"))
+    langs = []
+
+    def runner(origin, destination, mode, lang=None):
+        langs.append(lang)
+        return calls()[1](origin, destination, mode)
+
+    got = chatroute.answer("Wie weit ist es von Vivar del Cid nach Burgos zu Fuß?", [], region, runner)
+    assert "Zu Fuß von Vivar del Cid nach Burgos" in got["text"] and "Berechnet mit der Karte" in got["text"]
+    assert "Calculado" not in got["text"] and got["route"]["lang"] == "de"
+    history = [{"role": "assistant", "content": got["text"], "from": "route", "route": got["route"]}]
+    assert chatroute.language_of("a León?") is None
+    got = chatroute.answer("a León?", history, region, runner)
+    assert "nach León" in got["text"] and langs[-1] == "de", "a follow-up that tells nothing keeps German"
+    got = chatroute.answer("How far from Vivar del Cid to Burgos?", [], region, runner)
+    assert "On foot from Vivar del Cid to Burgos" in got["text"]
+    assert langs[0] == "de" and langs[-1] == "en"
+    assert i18n.tr("Calculated from the map of {region}, data of {date}.").startswith("Calculado"), \
+        "the desktop's language is back after the answer"
+
+
+def test_run_sets_the_language_of_the_words_only(monkeypatch):
+    seen = {}
+
+    class Done:
+        returncode, stdout, stderr = 0, "{}", ""
+
+    def fake(cmd, **kw):
+        seen.update(kw["env"])
+        return Done()
+
+    monkeypatch.setattr(chatroute.subprocess, "run", fake)
+    monkeypatch.setenv("LC_ALL", "es_ES.UTF-8")
+    monkeypatch.delenv("LANG", raising=False)
+    chatroute.run("A", "B", "foot", "de")
+    assert seen["LC_MESSAGES"] == "de_DE.UTF-8" and "LC_ALL" not in seen and seen["LANG"] == "es_ES.UTF-8"
+    seen.clear()
+    chatroute.run("A", "B", "foot")
+    assert seen["LC_ALL"] == "es_ES.UTF-8" and seen.get("LC_MESSAGES") != "de_DE.UTF-8"

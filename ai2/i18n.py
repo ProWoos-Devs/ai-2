@@ -17,9 +17,11 @@ its line in the English START-HERE); nothing else in the code names them."""
 
 from __future__ import annotations
 
+import contextlib
 import importlib.resources
 import json
 import os
+import threading
 
 
 
@@ -36,6 +38,7 @@ LANGUAGE_INFO = _load_languages()
 LANGUAGES = tuple(code for code in LANGUAGE_INFO if code != "en")
 
 _catalog: dict[str, str] | None = None
+_thread = threading.local()  # a language for one thread only, see speaking()
 
 
 def _lang() -> str:
@@ -56,8 +59,27 @@ def load_catalog(lang: str) -> dict[str, str]:
         return {}
 
 
+@contextlib.contextmanager
+def speaking(lang: str | None):
+    """tr() in `lang` for the code inside, in this thread only: Chat answers
+    a route in the language of the question while other threads of the same
+    server go on in the desktop's. None changes nothing."""
+    if lang is None:
+        yield
+        return
+    before = getattr(_thread, "catalog", None)
+    _thread.catalog = load_catalog(lang)
+    try:
+        yield
+    finally:
+        _thread.catalog = before
+
+
 def tr(text: str) -> str:
     global _catalog
+    here = getattr(_thread, "catalog", None)
+    if here is not None:
+        return here.get(text, text)
     if _catalog is None:
         _catalog = load_catalog(_lang())
     return _catalog.get(text, text)
