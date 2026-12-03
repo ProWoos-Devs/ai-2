@@ -5,6 +5,7 @@ All notable changes to AI-2: the `ai-2` tool (semantic versions, matching the `a
 ## [Unreleased]
 
 ### Added
+- **`ai-2 maps available [TEXT]` lists the regions `ai-2 maps build` can build**, with their paths, narrowed by a word in the path or name (`ai-2 maps available spain`). A route to a place outside every region now ends with the command that builds its region, `ai-2 maps build europe/spain/madrid`, instead of naming the region on Geofabrik.
 - **Build a map region on your own computer: `ai-2 maps build europe/spain/madrid`.** Any of the 521 regions Geofabrik offers as its smallest downloads can now be built where you are, instead of waiting for AI-2 to publish it. The build downloads the region's OpenStreetMap data, the country's GeoNames places and Valhalla's tile builder (the pyvalhalla 3.9.3 wheel, 38 MB, checked against the SHA-256 the package carries), works out the routing data, checks it with a walk between the two largest towns, and installs the region where `ai-2 maps pull` would. It checks the disk first, stops by itself when memory runs low, and keeps its downloads after a failure so the same command goes on. On a development laptop Madrid (81 MB of map data) took about two minutes, 36 s of it for the routing data, and takes 152 MB installed. The build steps moved from `tools/build-map-region.py` into the package; the tool now only adds the packing for publication.
 
 ### Fixed

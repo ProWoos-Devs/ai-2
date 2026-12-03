@@ -303,6 +303,15 @@ def geofabrik_region(path: str) -> dict | None:
     return next((r for r in _geofabrik_regions() if r["path"] == path), None)
 
 
+def buildable(text: str = "") -> list[dict]:
+    """The regions `build` takes, by path; with text, those whose path or
+    name holds it (accents and capitals aside)."""
+    want = fold(text)
+    return sorted((r for r in _geofabrik_regions()
+                   if not want or want in fold(r["path"].replace("/", " ").replace("-", " ")) or want in fold(r["name"])),
+                  key=lambda r: r["path"])
+
+
 def _bytes_under(folder: str) -> int:
     total = 0
     for root, _, files in os.walk(folder):
@@ -623,9 +632,9 @@ def region_for(a: Place, b: Place, regions: list[dict]) -> dict:
                                                                  id=cat[0]["id"]))
             build = geofabrik_region_for(p["lat"], p["lon"])
             if build:
-                raise MapError(tr("{place} is outside every map region AI-2 has. There is no region for it "
-                                  "yet; the one to build is {extract} on Geofabrik.").format(
-                                      place=p.label(), extract=build["path"]))
+                raise MapError(tr("{place} is outside every map region AI-2 has. Its region can be built "
+                                  "on this computer: ai-2 maps build {path}").format(
+                                      place=p.label(), path=build["path"]))
             raise MapError(tr("{place} is outside every map region AI-2 has. There is no region for it "
                               "yet.").format(place=p.label()))
     raise MapError(tr("{origin} and {destination} lie in different map regions ({first}, {second}). A route "

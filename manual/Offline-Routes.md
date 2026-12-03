@@ -25,7 +25,7 @@ Any region Geofabrik offers as a download can be built on your own computer:
 ai-2 maps build europe/spain/madrid
 ```
 
-The path is the region's place on Geofabrik's download server. `ai-2 route` names it when a place lies outside every region you have. The build downloads the region's OpenStreetMap data from Geofabrik, the place names of its country from GeoNames and Valhalla's tile builder (38 MB, checked against the checksum AI-2 carries), then works out the routing data and installs the region where `pull` would. Building needs the internet for those downloads and takes a while: Andalucía (199 MB of map data) took 15 minutes on a 2011 laptop with 4 GB of memory, using at most 1,258 MiB of memory. The build stops by itself when the computer runs low on memory, and what it downloaded stays, so the same command goes on from there. A region that spans countries (for example `europe/alps`) needs `--country` with the two letters of the country whose place names go with it.
+The path is the region's place on Geofabrik's download server. `ai-2 maps available spain` lists the regions whose path or name holds a word, and `ai-2 route` names the region to build when a place lies outside every region you have. The build downloads the region's OpenStreetMap data from Geofabrik, the place names of its country from GeoNames and Valhalla's tile builder (38 MB, checked against the checksum AI-2 carries), then works out the routing data and installs the region where `pull` would. Building needs the internet for those downloads and takes a while: Andalucía (199 MB of map data) took 15 minutes on a 2011 laptop with 4 GB of memory, using at most 1,258 MiB of memory. The build stops by itself when the computer runs low on memory, and what it downloaded stays, so the same command goes on from there. A region that spans countries (for example `europe/alps`) needs `--country` with the two letters of the country whose place names go with it.
 
 ## Ask for a route
 
@@ -65,7 +65,7 @@ Places come from the region's own list of towns, villages, mountains and other n
 
 * **Several places with one name.** AI-2 lists them and asks which one. Add the province or region after a comma to say it at once: "Treviño, Burgos".
 * **A big town and some small ones with the same name.** When a town has at least ten times the people of any other place of that name, and at least 1,000, AI-2 takes it without asking. The answer then says how to ask for one of the others. "León" is the city, not the hamlets called León.
-* **A place outside the map.** The answer names the region to download, or says that AI-2 has no region for it yet and names the Geofabrik region a map would be built from.
+* **A place outside the map.** The answer names the region to download, or gives the `ai-2 maps build` command for the region the place lies in.
 
 ## Limits
 

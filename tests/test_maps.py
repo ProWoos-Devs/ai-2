@@ -318,10 +318,10 @@ def test_region_for_names_the_region_to_pull(region, monkeypatch):
         maps.region_for(a, outside, region)
     monkeypatch.setattr(maps, "catalog_regions_for", lambda lat, lon: [])
     monkeypatch.setattr(maps, "geofabrik_region_for", lambda lat, lon: {"path": "europe/somewhere"})
-    with pytest.raises(maps.MapError, match="no region for it yet; the one to build is europe/somewhere on Geofabrik"):
+    with pytest.raises(maps.MapError, match="can be built on this computer: ai-2 maps build europe/somewhere"):
         maps.region_for(a, outside, region)
     monkeypatch.setattr(maps, "geofabrik_region_for", lambda lat, lon: None)
-    with pytest.raises(maps.MapError, match=r"no region for it yet\.$"):
+    with pytest.raises(maps.MapError, match=r"There is no region for it yet\.$"):
         maps.region_for(a, outside, region)
 
 
@@ -489,3 +489,17 @@ def test_maps_build_on_the_command_line(tmp_path, monkeypatch, capsys):
     out = capsys.readouterr().out
     assert calls[0][3] == 900 and "Installed the map of Madrid (data of 2026-12-01)" in out
     assert cli.main(["maps", "build", "europe/spain"]) == 1
+
+
+def test_available_lists_what_build_takes(tmp_path, monkeypatch, capsys):
+    from ai2 import cli
+    spain = [r["path"] for r in maps.buildable("spain")]
+    assert "europe/spain/madrid" in spain and "europe/spain" not in spain, "only the smallest downloads"
+    assert [r["path"] for r in maps.buildable("castilla y leon")] == ["europe/spain/castilla-y-leon"]
+    assert [r["path"] for r in maps.buildable("Castilla-y-León")] == ["europe/spain/castilla-y-leon"]
+    assert len(maps.buildable()) == len(maps._geofabrik_regions())
+    monkeypatch.setenv("AI2_MAP_DIR", str(tmp_path))
+    assert cli.main(["maps", "available", "madrid"]) == 0
+    out = capsys.readouterr().out
+    assert "europe/spain/madrid" in out and "ai-2 maps build <path>" in out
+    assert cli.main(["maps", "available", "narnia"]) == 1

@@ -370,7 +370,6 @@
   "{name}, data of {date}, {size} MB": "{name}, datos del {date}, {size} MB",
   "{origin} and {destination} lie in different map regions ({first}, {second}). A route across two regions is not possible yet.": "{origin} y {destination} están en regiones de mapa distintas ({first}, {second}). Todavía no se puede calcular una ruta entre dos regiones.",
   "{place} is outside every map region AI-2 has. There is no region for it yet.": "{place} está fuera de todas las regiones de mapa que tiene AI-2. Todavía no hay región para ese lugar.",
-  "{place} is outside every map region AI-2 has. There is no region for it yet; the one to build is {extract} on Geofabrik.": "{place} está fuera de todas las regiones de mapa que tiene AI-2. Todavía no hay región para ese lugar; la que hay que construir es {extract}, de Geofabrik.",
   "{place} is outside the installed map regions. Its region is {region}: ai-2 maps pull {id}": "{place} está fuera de las regiones de mapa instaladas. Su región es {region}: ai-2 maps pull {id}",
   "\"{country}\" is not a two-letter country code, such as ES.": "\"{country}\" no es un código de país de dos letras, como ES.",
   "\"{path}\" is not one of the regions AI-2 can build. Give a path as ai-2 route names it, for example europe/spain/madrid.": "\"{path}\" no es una de las regiones que AI-2 puede construir. Indica la región como la nombra ai-2 route, por ejemplo europe/spain/madrid.",
@@ -393,5 +392,9 @@
   "{file} does not have the expected sha256. It was removed; run the same command again.": "{file} no tiene el sha256 esperado. Se ha borrado; ejecuta de nuevo el mismo comando.",
   "{file} does not match Geofabrik's md5; Geofabrik may have published a new extract meanwhile. It was removed; run the same command again.": "{file} no coincide con el md5 de Geofabrik; puede que Geofabrik haya publicado un extracto nuevo entretanto. Se ha borrado; ejecuta de nuevo el mismo comando.",
   "{name} ({path}) lies in more than one country. Add the country whose place names go with it, as two letters: --country ES": "{name} ({path}) abarca más de un país. Añade el país cuyos nombres de lugares van con la región, en dos letras: --country ES",
-  "{places} places, {inside} inside the region": "{places} lugares, {inside} dentro de la región"
+  "{places} places, {inside} inside the region": "{places} lugares, {inside} dentro de la región",
+  "{place} is outside every map region AI-2 has. Its region can be built on this computer: ai-2 maps build {path}": "{place} está fuera de todas las regiones de mapa que tiene AI-2. Su región se puede construir en este ordenador: ai-2 maps build {path}",
+  "No region on Geofabrik's list matches \"{text}\".": "Ninguna región de la lista de Geofabrik coincide con \"{text}\".",
+  "installed": "instalada",
+  "Regions found: {count}. Build one on this computer: ai-2 maps build <path>": "Regiones encontradas: {count}. Para construir una en este ordenador: ai-2 maps build <ruta>"
 }

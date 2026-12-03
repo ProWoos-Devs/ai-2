@@ -1304,7 +1304,7 @@ def cmd_migrate(args) -> int:
 
 
 def cmd_maps(args) -> int:
-    """Map regions for ai-2 route: list, pull, build, remove."""
+    """Map regions for ai-2 route: list, available, pull, build, remove."""
     from . import maps
     if args.maps_cmd == "list":
         have = maps.installed()
@@ -1330,6 +1330,18 @@ def cmd_maps(args) -> int:
         if not maps.valhalla_available():
             print(tr("The routing engine is not installed yet; ai-2 maps pull installs it "
                      "(or: ai-2 install {package}).").format(package=maps.VALHALLA_PACKAGE))
+        return 0
+    if args.maps_cmd == "available":
+        found = maps.buildable(args.text)
+        if not found:
+            print(tr('No region on Geofabrik\'s list matches "{text}".').format(text=args.text))
+            return 1
+        have = {r["id"] for r in maps.installed()}
+        width = max(len(r["path"]) for r in found)
+        for r in found:
+            mark = "  [" + tr("installed") + "]" if r["path"].rsplit("/", 1)[-1] in have else ""
+            print(f"  {r['path']:<{width}}  {r['name']}{mark}")
+        print(tr("Regions found: {count}. Build one on this computer: ai-2 maps build <path>").format(count=len(found)))
         return 0
     if args.maps_cmd == "remove":
         try:
@@ -1763,6 +1775,9 @@ def main(argv: list[str] | None = None) -> int:
     p_maps = sub.add_parser("maps", help="map regions for offline routes between places (ai-2 route)")
     maps_sub = p_maps.add_subparsers(dest="maps_cmd", required=True)
     maps_sub.add_parser("list", help="installed map regions and the ones that can be downloaded").set_defaults(func=cmd_maps)
+    p_maps_av = maps_sub.add_parser("available", help="the regions ai-2 maps build can build, from Geofabrik's list")
+    p_maps_av.add_argument("text", nargs="?", default="", help="only those whose path or name holds this, e.g. spain")
+    p_maps_av.set_defaults(func=cmd_maps)
     p_maps_pull = maps_sub.add_parser("pull", help="download and install a map region (and the routing engine)")
     p_maps_pull.add_argument("region", help="a region id from ai-2 maps list")
     p_maps_pull.set_defaults(func=cmd_maps)
