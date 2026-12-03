@@ -171,3 +171,40 @@ def test_arguments_are_checked_before_anything_is_downloaded(tmp_path):
     with pytest.raises(SystemExit):
         bmr.main(["europe/spain/castilla-y-leon", "es", "--work", str(work), "--out", str(out)])
     assert not work.exists() and not out.exists()
+
+
+def test_geofabrik_addresses_follow_its_folder_layout():
+    assert bmr.geofabrik_urls("europe/spain/madrid") == {
+        "extract": "https://download.geofabrik.de/europe/spain/madrid/madrid-latest.osm.pbf",
+        "md5": "https://download.geofabrik.de/europe/spain/madrid/madrid-latest.osm.pbf.md5",
+        "outline": "https://download.geofabrik.de/europe/spain/madrid/madrid.poly"}
+
+
+def _redirect(old, new):
+    import urllib.request
+    req = urllib.request.Request(old, headers=bmr.UA)
+    return bmr.SameHostHttps().redirect_request(req, None, 307, "Temporary Redirect", {}, new)
+
+
+def test_a_redirect_to_plain_http_on_the_same_host_is_taken_over_https():
+    """What Geofabrik answers for -latest.osm.pbf since 2026-12."""
+    got = _redirect("https://download.geofabrik.de/europe/spain/madrid/madrid-latest.osm.pbf",
+                    "http://download.geofabrik.de/europe/spain/madrid/madrid-261201.osm.pbf")
+    assert got.full_url == "https://download.geofabrik.de/europe/spain/madrid/madrid-261201.osm.pbf"
+
+
+@pytest.mark.parametrize("new", [
+    "https://mirror.example.org/europe/spain/madrid/madrid-261201.osm.pbf",
+    "http://download.geofabrik.de.example.org/madrid.osm.pbf",
+    "ftp://download.geofabrik.de/madrid.osm.pbf",
+])
+def test_a_redirect_to_another_host_or_scheme_is_refused(new):
+    import urllib.error
+    with pytest.raises(urllib.error.URLError, match="refused"):
+        _redirect("https://download.geofabrik.de/europe/spain/madrid/madrid-latest.osm.pbf", new)
+
+
+def test_only_https_addresses_are_fetched():
+    import urllib.error
+    with pytest.raises(urllib.error.URLError, match="only https"):
+        bmr.open_url("http://download.geofabrik.de/index-v1.json")

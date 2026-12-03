@@ -41,6 +41,8 @@ import sys
 import tarfile
 import time
 import unicodedata
+import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 import zlib
@@ -283,22 +285,60 @@ def sha256(path) -> str:
     return h.hexdigest()
 
 
+class SameHostHttps(urllib.request.HTTPRedirectHandler):
+    """Follows a redirect only to the host asked, and always over https.
+    Geofabrik answers an https request for region-latest.osm.pbf with a
+    redirect to plain http (to the dated file, 2026-12-03); that is taken
+    as https on the same host. Any other host is refused."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        old, new = urllib.parse.urlsplit(req.full_url), urllib.parse.urlsplit(newurl)
+        if new.hostname != old.hostname or new.scheme not in ("http", "https"):
+            raise urllib.error.URLError(f"{req.full_url} redirects to {newurl}; refused, "
+                                        "only the same host over https is followed")
+        newurl = urllib.parse.urlunsplit(("https", new.netloc, new.path, new.query, new.fragment))
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+OPENER = urllib.request.build_opener(SameHostHttps())
+
+
+def open_url(url, timeout=120):
+    if not url.startswith("https://"):
+        raise urllib.error.URLError(f"{url}: only https is fetched")
+    return OPENER.open(urllib.request.Request(url, headers=UA), timeout=timeout)
+
+
 def fetch(url, dest) -> dict:
     """Downloads url to dest (kept when already there) and returns its
-    Last-Modified header, so a rerun after a failure does not fetch again."""
+    Last-Modified header and the address it finally came from, so a rerun
+    after a failure does not fetch again."""
     dest = pathlib.Path(dest)
     meta = dest.with_name(dest.name + ".last-modified")
+    where = dest.with_name(dest.name + ".url")
     if dest.exists() and meta.exists():
-        return {"last_modified": meta.read_text()}
-    req = urllib.request.Request(url, headers=UA)
-    with urllib.request.urlopen(req, timeout=120) as r, open(str(dest) + ".part", "wb") as out:
+        return {"last_modified": meta.read_text(),
+                "url": where.read_text() if where.exists() else url}
+    with open_url(url) as r, open(str(dest) + ".part", "wb") as out:
         lm = r.headers.get("Last-Modified", "")
+        final = r.geturl()
         while chunk := r.read(1 << 20):
             out.write(chunk)
     os.replace(str(dest) + ".part", dest)
     meta.write_text(lm)
-    say(f"downloaded {url} ({dest.stat().st_size:,} bytes)")
-    return {"last_modified": lm}
+    where.write_text(final)
+    say(f"downloaded {final} ({dest.stat().st_size:,} bytes)")
+    return {"last_modified": lm, "url": final}
+
+
+def geofabrik_urls(region: str) -> dict:
+    """Geofabrik's folder layout (2026-12): europe/spain/madrid/madrid-latest.osm.pbf,
+    its .md5 beside it, and europe/spain/madrid/madrid.poly."""
+    slug = region.rsplit("/", 1)[1]
+    folder = f"{GEOFABRIK}{region}/"
+    return {"extract": f"{folder}{slug}-latest.osm.pbf",
+            "md5": f"{folder}{slug}-latest.osm.pbf.md5",
+            "outline": f"{folder}{slug}.poly"}
 
 
 def mem_available_kib() -> int:
@@ -416,11 +456,12 @@ def main(argv=None):
     a.out.mkdir(parents=True, exist_ok=True)
 
     pkg = tools_from_wheel(work)
-    extract_url = f"{GEOFABRIK}{a.region}-latest.osm.pbf"
+    urls = geofabrik_urls(a.region)
     pbf = work / f"{slug}-latest.osm.pbf"
-    fetch(extract_url, pbf)
-    md5_expected = urllib.request.urlopen(urllib.request.Request(extract_url + ".md5", headers=UA),
-                                          timeout=60).read().decode().split()[0]
+    # The dated file the -latest address led to, e.g. madrid-261201.osm.pbf.
+    extract_url = fetch(urls["extract"], pbf)["url"]
+    with open_url(urls["md5"], timeout=60) as r:
+        md5_expected = r.read().decode().split()[0]
     md5 = hashlib.md5(pbf.read_bytes()).hexdigest()
     if md5 != md5_expected:
         sys.exit(f"{pbf.name}: md5 {md5}, Geofabrik says {md5_expected}; delete it and run again "
@@ -430,7 +471,7 @@ def main(argv=None):
         sys.exit(f"{pbf.name} carries no replication timestamp, so the map date is unknown")
     osm_date = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ts))
     poly = work / "region.poly"
-    fetch(f"{GEOFABRIK}{a.region}.poly", poly)
+    fetch(urls["outline"], poly)
     rings = read_poly(poly.read_text())
     gn_url = f"{GEONAMES}{a.country}.zip"
     gn_zip = work / f"{a.country}.zip"
@@ -484,7 +525,7 @@ def main(argv=None):
         "valhalla": VALHALLA,
         "valhalla_config": "valhalla.get_config defaults; no admin, timezone or elevation data",
         "source": {"extract": extract_url, "extract_md5": md5, "extract_bytes": pbf.stat().st_size,
-                   "outline": f"{GEOFABRIK}{a.region}.poly",
+                   "outline": urls["outline"],
                    "geonames": gn_url, "geonames_last_modified": gn_meta["last_modified"],
                    "geonames_sha256": sha256(gn_zip),
                    "admin_names": alt_url, "admin_names_last_modified": alt_meta["last_modified"],
