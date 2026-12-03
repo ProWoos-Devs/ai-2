@@ -81,8 +81,8 @@ def test_map_date_read_from_the_pbf_header(tmp_path):
     assert bmr.pbf_timestamp(pbf) is None
 
 
-def _row(gid, name, alt, lat, lon, cls="P", pop="0"):
-    cols = [str(gid), name, name, alt, str(lat), str(lon), cls, "PPL", "ES", "", "55", "09",
+def _row(gid, name, alt, lat, lon, cls="P", pop="0", code="PPL"):
+    cols = [str(gid), name, name, alt, str(lat), str(lon), cls, code, "ES", "", "55", "09",
             "", "", pop, "", "800", "Europe/Madrid", "2026-01-01"]
     return "\t".join(cols) + "\n"
 
@@ -100,6 +100,53 @@ def test_place_list_keeps_every_name_and_marks_the_region(tmp_path):
     assert db.execute("SELECT id FROM names WHERE key = ?", (bmr.fold("vivar-del-cid"),)).fetchall() == [(1,)]
     assert db.execute("SELECT id FROM names WHERE key = 'bivar'").fetchall() == [(1,)]
     assert dict(db.execute("SELECT id, in_region FROM places")) == {1: 1, 2: 0, 3: 0}
+
+
+def test_the_main_language_is_the_first_one_geonames_gives():
+    info = ("#ISO\tISO3\n"
+            + "\t".join(["ES", "ESP", "724", "SP", "Spain", "Madrid", "1", "1", "EU", ".es", "EUR", "Euro",
+                          "34", "#####", "", "es-ES,ca,gl,eu,oc", "2510769", "PT", ""]) + "\n"
+            + "\t".join(["DE", "DEU", "276", "GM", "Germany", "Berlin", "1", "1", "EU", ".de", "EUR", "Euro",
+                          "49", "#####", "", "de", "2921044", "AT", ""]) + "\n")
+    assert bmr.main_language(info, "ES") == "es"
+    assert bmr.main_language(info, "DE") == "de"
+    with pytest.raises(ValueError):
+        bmr.main_language(info, "FR")
+
+
+def _alt(gid, lang, name, pref="", short="", colloquial="", historic=""):
+    return "\t".join(["1", str(gid), lang, name, pref, short, colloquial, historic, "", ""]) + "\n"
+
+
+def test_region_names_in_the_main_language_short_first():
+    lines = [_alt(1, "es", "Comunidad Autónoma de Andalucía", pref="1"),
+             _alt(1, "es", "Andalucía", short="1"),
+             _alt(1, "en", "Andalusia", pref="1", short="1"),
+             _alt(2, "es", "Islas Baleares", short="1"),
+             _alt(2, "es", "Baleares", short="1"),
+             _alt(3, "es", "Asturias", pref="1"),
+             _alt(3, "es", "Principado de Asturias"),
+             _alt(4, "es", "Reino de Aragón", pref="1", short="1", historic="1"),
+             _alt(4, "es", "Aragón", short="1"),
+             _alt(5, "es", "Islas Afortunadas", short="1", colloquial="1"),
+             _alt(6, "es", "Sevilla"),
+             "broken\n"]
+    assert bmr.admin_names(lines, "es") == {1: "Andalucía", 2: "Baleares", 3: "Asturias", 4: "Aragón"}
+
+
+def test_only_regions_and_provinces_take_the_local_name(tmp_path):
+    lines = [_row(1, "Andalusia", "Andalucia", 1, 1, cls="A", code="ADM1"),
+             _row(2, "Province of Córdoba", "", 1, 1, cls="A", code="ADM2"),
+             _row(3, "Mairena del Aljarafe", "", 1, 1),
+             _row(4, "Málaga", "", 1, 1, cls="A", code="ADM3")]
+    local = {1: "Andalucía", 2: "Córdoba", 3: "Aljarafe", 4: "Malaga town"}
+    db_path = tmp_path / "places.sqlite"
+    bmr.build_places(lines, db_path, None, local)
+    db = sqlite3.connect(db_path)
+    assert dict(db.execute("SELECT id, name FROM places")) == {
+        1: "Andalucía", 2: "Córdoba", 3: "Mairena del Aljarafe", 4: "Málaga"}
+    assert db.execute("SELECT id FROM names WHERE key = 'andalusia'").fetchall() == [(1,)], "old name still found"
+    assert db.execute("SELECT id FROM names WHERE key = 'cordoba'").fetchall() == [(2,)]
 
 
 def test_tar_bytes_depend_only_on_the_contents(tmp_path):

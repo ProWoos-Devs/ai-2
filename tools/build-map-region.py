@@ -12,7 +12,9 @@ uncompressed so a machine can unpack it once and use it in place:
     manifest.json   what it is and where each part came from
     tiles.tar       Valhalla's routing data, read by Valhalla as it is
                     (mjolnir.tile_extract), never unpacked
-    places.sqlite   the country's GeoNames places, for turning names into points
+    places.sqlite   the country's GeoNames places, for turning names into points;
+                    regions and provinces carry their name in the country's
+                    main language (Andalucía, not GeoNames' "Andalusia")
     region.poly     Geofabrik's outline of the region
     NOTICE.txt      the credits and licenses
 
@@ -162,13 +164,52 @@ GEONAMES_COLUMNS = ("id", "name", "asciiname", "alternatenames", "lat", "lon", "
                     "population", "elevation", "dem", "timezone", "modified")
 
 
-def build_places(txt_lines, db_path, rings=None) -> dict:
+def main_language(country_info: str, country: str) -> str:
+    """The first language GeoNames' countryInfo.txt gives for a country, as
+    a plain code: "es-ES,ca,gl,eu,oc" for ES gives "es"."""
+    for line in country_info.splitlines():
+        f = line.split("\t")
+        if not line.startswith("#") and len(f) > 15 and f[0] == country and f[15]:
+            return f[15].split(",")[0].split("-")[0]
+    raise ValueError(f"countryInfo.txt has no language for {country}")
+
+
+def admin_names(alt_lines, language: str) -> dict[int, str]:
+    """{geonameid: name} from GeoNames' alternate names of a country (columns
+    alternateNameId, geonameid, isolanguage, name, isPreferredName,
+    isShortName, isColloquial, isHistoric, from, to): the name in `language`
+    marked short and preferred, else short, else preferred; the shorter when
+    two tie. Colloquial and historic names never count. Used for regions and
+    provinces only: for towns those marks pick wrong names too often
+    ("Aljarafe" for Mairena del Aljarafe, "El Escorial" for San Lorenzo de
+    El Escorial)."""
+    best: dict[int, tuple] = {}
+    for line in alt_lines:
+        f = line.rstrip("\n").split("\t")
+        if len(f) < 8 or f[2] != language or f[6] == "1" or f[7] == "1" or not f[3]:
+            continue
+        preferred, short = f[4] == "1", f[5] == "1"
+        if not (preferred or short):
+            continue
+        rank = (0 if preferred and short else 1 if short else 2, len(f[3]), f[3])
+        gid = int(f[1])
+        if gid not in best or rank < best[gid]:
+            best[gid] = rank
+    return {gid: r[2] for gid, r in best.items()}
+
+
+ADMIN_CODES = {"ADM1", "ADM2"}
+
+
+def build_places(txt_lines, db_path, rings=None, local_names=None) -> dict:
     """GeoNames country file (tab separated, columns in GEONAMES_COLUMNS) to
     SQLite. places keeps one row per place; names has one row per distinct
     folded name or alternate name of it. in_region is 1 when the place lies
     inside the region outline. Every feature class is kept (towns, but also
     mountains, rivers, churches, stations), because any of them can be one
-    end of a route."""
+    end of a route. A region or province found in `local_names` ({geonameid:
+    name}, from admin_names) is stored under that name; GeoNames' own name
+    stays a search key."""
     if os.path.exists(db_path):
         os.remove(db_path)
     db = sqlite3.connect(db_path)
@@ -187,11 +228,14 @@ def build_places(txt_lines, db_path, rings=None) -> dict:
         r = dict(zip(GEONAMES_COLUMNS, f))
         lat, lon = float(r["lat"]), float(r["lon"])
         within = 1 if rings is None or point_in_poly(lon, lat, rings) else 0
+        name = r["name"]
+        if r["code"] in ADMIN_CODES and local_names:
+            name = local_names.get(int(r["id"]), name)
         db.execute("INSERT INTO places VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-                   (int(r["id"]), r["name"], lat, lon, r["class"], r["code"], r["country"],
+                   (int(r["id"]), name, lat, lon, r["class"], r["code"], r["country"],
                     r["admin1"], r["admin2"], int(r["population"] or 0),
                     int(r["elevation"]) if r["elevation"] else None, within))
-        keys = {fold(x) for x in [r["name"], r["asciiname"], *r["alternatenames"].split(",")]}
+        keys = {fold(x) for x in [name, r["name"], r["asciiname"], *r["alternatenames"].split(",")]}
         keys.discard("")
         db.executemany("INSERT INTO names VALUES (?,?)", [(k, int(r["id"])) for k in sorted(keys)])
         places += 1
@@ -344,7 +388,7 @@ The data is current to {osm_date}.
 
 Place names (places.sqlite)
 From GeoNames (https://www.geonames.org/), licensed under Creative Commons Attribution 4.0: https://creativecommons.org/licenses/by/4.0/
-Source file: {geonames_url} (last modified {geonames_date}). Changed by AI-2: converted to SQLite, some columns left out, a search key added for every name, and each place marked as inside or outside the region outline.
+Source files: {geonames_url} (last modified {geonames_date}), and for the names of regions and provinces in {language}, {alt_url} (last modified {alt_date}) and {info_url}. Changed by AI-2: converted to SQLite, some columns left out, regions and provinces named in {language}, a search key added for every name, and each place marked as inside or outside the region outline.
 
 Built with https://github.com/ProWoos-Devs/ai-2 tools/build-map-region.py.
 """
@@ -391,6 +435,13 @@ def main(argv=None):
     gn_url = f"{GEONAMES}{a.country}.zip"
     gn_zip = work / f"{a.country}.zip"
     gn_meta = fetch(gn_url, gn_zip)
+    info_url = f"{GEONAMES}countryInfo.txt"
+    info = work / "countryInfo.txt"
+    fetch(info_url, info)
+    language = main_language(info.read_text(encoding="utf-8"), a.country)
+    alt_url = f"{GEONAMES}alternatenames/{a.country}.zip"
+    alt_zip = work / f"alternatenames-{a.country}.zip"
+    alt_meta = fetch(alt_url, alt_zip)
     say(f"extract md5 ok, data current to {osm_date}")
 
     tiles = work / "tiles"
@@ -413,7 +464,9 @@ def main(argv=None):
     deterministic_tar(tiles_tar, members)
     with zipfile.ZipFile(gn_zip) as z:
         txt = z.read(f"{a.country}.txt").decode("utf-8")
-    counts = build_places(io.StringIO(txt), stage / "places.sqlite", rings)
+    with zipfile.ZipFile(alt_zip) as z:
+        local = admin_names(io.StringIO(z.read(f"{a.country}.txt").decode("utf-8")), language)
+    counts = build_places(io.StringIO(txt), stage / "places.sqlite", rings, local)
     say(f"{counts['places']:,} places, {counts['places_in_region']:,} inside the region")
     check = self_check(pkg, tiles_tar, stage / "places.sqlite", work / "no-tiles")
     say(f"self-check on foot {check['from']} to {check['to']}: {check['km']} km")
@@ -422,7 +475,8 @@ def main(argv=None):
     lats = [y for r in rings for _, y in r]
     (stage / "NOTICE.txt").write_text(NOTICE.format(
         name=name, extract_url=extract_url, valhalla=VALHALLA, osm_date=osm_date,
-        geonames_url=gn_url, geonames_date=gn_meta["last_modified"]))
+        geonames_url=gn_url, geonames_date=gn_meta["last_modified"], language=language,
+        alt_url=alt_url, alt_date=alt_meta["last_modified"], info_url=info_url))
     manifest = {
         "format": FORMAT, "region": slug, "name": name, "country": a.country,
         "osm_data_current_to": osm_date,
@@ -432,7 +486,10 @@ def main(argv=None):
         "source": {"extract": extract_url, "extract_md5": md5, "extract_bytes": pbf.stat().st_size,
                    "outline": f"{GEOFABRIK}{a.region}.poly",
                    "geonames": gn_url, "geonames_last_modified": gn_meta["last_modified"],
-                   "geonames_sha256": sha256(gn_zip)},
+                   "geonames_sha256": sha256(gn_zip),
+                   "admin_names": alt_url, "admin_names_last_modified": alt_meta["last_modified"],
+                   "admin_names_sha256": sha256(alt_zip), "country_info": info_url},
+        "names_language": language,
         "files": {n: {"bytes": (stage / n).stat().st_size, "sha256": sha256(stage / n)}
                   for n in ("tiles.tar", "places.sqlite", "region.poly", "NOTICE.txt")},
         "tiles": len(members),
