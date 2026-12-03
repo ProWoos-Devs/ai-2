@@ -55,7 +55,7 @@ Places come from the region's own list of towns, villages, mountains and other n
 
 * **Several places with one name.** AI-2 lists them and asks which one. Add the province or region after a comma to say it at once: "Treviño, Burgos".
 * **A big town and some small ones with the same name.** When a town has at least ten times the people of any other place of that name, and at least 1,000, AI-2 takes it without asking. The answer then says how to ask for one of the others. "León" is the city, not the hamlets called León.
-* **A place outside the map.** The answer names the region to download, or says that AI-2 has no region for it yet.
+* **A place outside the map.** The answer names the region to download, or says that AI-2 has no region for it yet and names the Geofabrik region a map would be built from.
 
 ## Limits
 

@@ -28,6 +28,10 @@ Inside the file, uncompressed: `manifest.json` (sources, dates, hashes, counts, 
 
 Valhalla's defaults, no admin, timezone or elevation data. Python 3.14 or later, standard library only. The tile build is stopped by its PID when available memory falls under `--min-free-mib` (700 by default), so it can run on a machine that has other work to do; Castilla y León peaks at about 1.1 GiB. Nothing is published: the file goes up as a release asset by hand. `tests/test_map_region.py` covers the parts that need no download.
 
+## geofabrik-regions.py, the outlines for naming a region to build
+
+`python3 -I tools/geofabrik-regions.py` downloads Geofabrik's region index (https://download.geofabrik.de/index-v1.json, about 3.5 MB) and writes `ai2/data/maps/geofabrik-regions.json.gz`: the outline of every region that is not the parent of another (521 on 2026-12-03), simplified to about 1 km, each with the path `build-map-region.py` takes (`europe/spain/madrid`) and its country when it has one. `ai-2 route` names the smallest of them that holds a place no map region covers. Given a saved index as its argument it uses no network; the same index gives the same bytes. Commit the file when Geofabrik adds or splits regions. Standard library only.
+
 ## spec-ab.sh
 
 A/B of generation speed without and with self-speculative decoding on Qwen3.5 0.8B (the catalog's `spec_type_measured` note came from it).

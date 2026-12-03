@@ -4,6 +4,7 @@ exercised only by the last test, where the engine and a real region exist."""
 import hashlib
 import http.server
 import importlib.resources
+import importlib.util
 import io
 import json
 import os
@@ -37,11 +38,48 @@ def test_the_outline_files_are_package_data():
     import tomllib
     data = tomllib.loads(pathlib.Path("pyproject.toml").read_text())
     assert "data/maps/*.poly" in data["tool"]["setuptools"]["package-data"]["ai2"]
+    assert "data/maps/*.json.gz" in data["tool"]["setuptools"]["package-data"]["ai2"]
 
 
 def test_catalog_outline_names_a_point_in_castilla_y_leon_and_not_madrid():
     assert [e["id"] for e in maps.catalog_regions_for(42.34, -3.70)] == ["castilla-y-leon"]
     assert maps.catalog_regions_for(40.4168, -3.7038) == []
+
+
+@pytest.mark.parametrize("lat, lon, path", [
+    (40.4168, -3.7038, "europe/spain/madrid"),
+    (42.34, -3.70, "europe/spain/castilla-y-leon"),
+    (35.889, -5.32, "europe/spain/ceuta"),            # inside Morocco's outline too: the smaller wins
+    (40.7128, -74.006, "north-america/us/new-york"),
+    (6.52, 3.37, "africa/nigeria"),
+    (30.0, -40.0, None),                              # the Atlantic
+])
+def test_the_geofabrik_region_to_build_anywhere_in_the_world(lat, lon, path):
+    found = maps.geofabrik_region_for(lat, lon)
+    assert (found and found["path"]) == path
+
+
+_gr_spec = importlib.util.spec_from_file_location(
+    "geofabrik_regions", pathlib.Path(__file__).resolve().parent.parent / "tools" / "geofabrik-regions.py")
+geofabrik_regions = importlib.util.module_from_spec(_gr_spec)
+_gr_spec.loader.exec_module(geofabrik_regions)
+
+
+def test_the_outline_file_keeps_the_smallest_regions_with_the_path_the_build_tool_takes():
+    def region(rid, parent, path, **extra):
+        square = [[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]
+        return {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [square]},
+                "properties": {"id": rid, "name": rid.title(), **({"parent": parent} if parent else {}),
+                               "urls": {"pbf": f"https://download.geofabrik.de/{path}/{rid}-latest.osm.pbf"},
+                               **extra}}
+    index = {"features": [region("europe", None, "europe"),
+                          region("spain", "europe", "europe/spain", **{"iso3166-1:alpha2": ["ES"]}),
+                          region("madrid", "spain", "europe/spain/madrid"),
+                          region("alps", "europe", "europe/alps", **{"iso3166-1:alpha2": ["AT", "CH"]})]}
+    out = geofabrik_regions.build(index)
+    assert [(r["path"], r["country"]) for r in out["regions"]] == [("europe/alps", None),
+                                                                   ("europe/spain/madrid", "ES")]
+    assert "ODbL" in out["credit"]
 
 
 # ------------------------------------------------------------- names, shapes
@@ -283,7 +321,11 @@ def test_region_for_names_the_region_to_pull(region, monkeypatch):
     with pytest.raises(maps.MapError, match="ai-2 maps pull provence"):
         maps.region_for(a, outside, region)
     monkeypatch.setattr(maps, "catalog_regions_for", lambda lat, lon: [])
-    with pytest.raises(maps.MapError, match="no region for it yet"):
+    monkeypatch.setattr(maps, "geofabrik_region_for", lambda lat, lon: {"path": "europe/somewhere"})
+    with pytest.raises(maps.MapError, match="no region for it yet; the one to build is europe/somewhere on Geofabrik"):
+        maps.region_for(a, outside, region)
+    monkeypatch.setattr(maps, "geofabrik_region_for", lambda lat, lon: None)
+    with pytest.raises(maps.MapError, match=r"no region for it yet\.$"):
         maps.region_for(a, outside, region)
 
 

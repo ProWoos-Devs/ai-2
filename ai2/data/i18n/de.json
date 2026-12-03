@@ -370,5 +370,6 @@
   "{name}, data of {date}, {size} MB": "{name}, Daten vom {date}, {size} MB",
   "{origin} and {destination} lie in different map regions ({first}, {second}). A route across two regions is not possible yet.": "{origin} und {destination} liegen in verschiedenen Kartenregionen ({first}, {second}). Eine Route über zwei Regionen ist noch nicht möglich.",
   "{place} is outside every map region AI-2 has. There is no region for it yet.": "{place} liegt außerhalb aller Kartenregionen, die AI-2 hat. Für diesen Ort gibt es noch keine Region.",
+  "{place} is outside every map region AI-2 has. There is no region for it yet; the one to build is {extract} on Geofabrik.": "{place} liegt außerhalb aller Kartenregionen, die AI-2 hat. Für diesen Ort gibt es noch keine Region; zu bauen wäre {extract} von Geofabrik.",
   "{place} is outside the installed map regions. Its region is {region}: ai-2 maps pull {id}": "{place} liegt außerhalb der installierten Kartenregionen. Seine Region ist {region}: ai-2 maps pull {id}"
 }

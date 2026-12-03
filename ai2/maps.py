@@ -24,6 +24,8 @@ from __future__ import annotations
 
 import contextlib
 import datetime
+import functools
+import gzip
 import hashlib
 import importlib.resources
 import json
@@ -323,6 +325,29 @@ def catalog_regions_for(lat: float, lon: float) -> list[dict]:
     return [e for e in load_catalog() if inside(lat, lon, read_poly(outline_text(e)))]
 
 
+@functools.cache
+def _geofabrik_regions() -> list[dict]:
+    raw = importlib.resources.files("ai2").joinpath("data/maps/geofabrik-regions.json.gz").read_bytes()
+    regions = json.loads(gzip.decompress(raw))["regions"]
+    for r in regions:
+        xs = [x for ring in r["rings"] for x, _ in ring]
+        ys = [y for ring in r["rings"] for _, y in ring]
+        r["box"] = (min(xs), max(xs), min(ys), max(ys))
+        r["area"] = sum(abs(sum(ring[k - 1][0] * ring[k][1] - ring[k][0] * ring[k - 1][1]
+                                for k in range(len(ring)))) / 2 for ring in r["rings"])
+    return regions
+
+
+def geofabrik_region_for(lat: float, lon: float) -> dict | None:
+    """The smallest region Geofabrik offers as a download that holds the
+    point, from the outlines shipped in ai2/data/maps/ (tools/geofabrik-regions.py),
+    or None out at sea. Its "path" is what tools/build-map-region.py takes."""
+    hits = [r for r in _geofabrik_regions()
+            if r["box"][0] <= lon <= r["box"][1] and r["box"][2] <= lat <= r["box"][3]
+            and inside(lat, lon, r["rings"])]
+    return min(hits, key=lambda r: r["area"]) if hits else None
+
+
 # ---------------------------------------------------------------- places
 
 def fold(name: str) -> str:
@@ -496,6 +521,11 @@ def region_for(a: Place, b: Place, regions: list[dict]) -> dict:
                 raise MapError(tr("{place} is outside the installed map regions. Its region is {region}: "
                                   "ai-2 maps pull {id}").format(place=p.label(), region=cat[0]["name"],
                                                                  id=cat[0]["id"]))
+            build = geofabrik_region_for(p["lat"], p["lon"])
+            if build:
+                raise MapError(tr("{place} is outside every map region AI-2 has. There is no region for it "
+                                  "yet; the one to build is {extract} on Geofabrik.").format(
+                                      place=p.label(), extract=build["path"]))
             raise MapError(tr("{place} is outside every map region AI-2 has. There is no region for it "
                               "yet.").format(place=p.label()))
     raise MapError(tr("{origin} and {destination} lie in different map regions ({first}, {second}). A route "
