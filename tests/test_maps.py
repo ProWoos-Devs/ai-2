@@ -503,3 +503,20 @@ def test_available_lists_what_build_takes(tmp_path, monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "europe/spain/madrid" in out and "ai-2 maps build <path>" in out
     assert cli.main(["maps", "available", "narnia"]) == 1
+
+
+def test_a_refused_build_says_only_why(tmp_path, monkeypatch, capsys):
+    from ai2 import cli
+    monkeypatch.setenv("AI2_MAP_DIR", str(tmp_path))
+    assert cli.main(["maps", "build", "europe/alps"]) == 1
+    out, err = capsys.readouterr()
+    assert out == "" and "--country FR" in err
+
+
+def test_remove_says_how_to_get_the_region_back(tmp_path, monkeypatch, capsys):
+    from ai2 import cli
+    _fake_build(monkeypatch, [])
+    monkeypatch.setenv("AI2_MAP_DIR", str(tmp_path))
+    maps.build("europe/spain/madrid", dest=str(tmp_path), say=lambda line: None)
+    assert cli.main(["maps", "remove", "madrid"]) == 0
+    assert "ai-2 maps build europe/spain/madrid" in capsys.readouterr().out

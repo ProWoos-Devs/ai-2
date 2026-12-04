@@ -128,6 +128,7 @@ def installed() -> list[dict]:
             seen.add(name)
             out.append({"id": name, "path": path, "manifest": manifest,
                         "archive_sha256": info.get("archive_sha256"),
+                        "built_from": info.get("from"),
                         "bytes": sum(os.path.getsize(os.path.join(path, m)) for m in MEMBERS
                                      if os.path.isfile(os.path.join(path, m)))})
     return out
@@ -319,6 +320,23 @@ def _bytes_under(folder: str) -> int:
     return total
 
 
+def build_target(path: str, country: str | None = None) -> tuple[dict, str]:
+    """The Geofabrik region a build of path makes and the country whose place
+    names go with it, or a MapError that says what to give instead."""
+    region = geofabrik_region(path)
+    if region is None:
+        raise MapError(tr('"{path}" is not one of the regions AI-2 can build. Give a path as '
+                          "ai-2 route names it, for example europe/spain/madrid.").format(path=path))
+    country = (country or region["country"] or "").upper()
+    if not country:
+        raise MapError(tr("{name} ({path}) lies in more than one country. Add the two letters of the "
+                          "country whose place names go with it, for example --country FR").format(
+                              name=region["name"], path=region["path"]))
+    if not re.fullmatch(r"[A-Z]{2}", country):
+        raise MapError(tr('"{country}" is not a two-letter country code, such as ES.').format(country=country))
+    return region, country
+
+
 def build(path: str, country: str | None = None, name: str | None = None, dest: str | None = None,
           say=print, min_free_mib: int = 700) -> str:
     """Build one of Geofabrik's regions on this computer and install it, as
@@ -328,17 +346,7 @@ def build(path: str, country: str | None = None, name: str | None = None, dest: 
     import urllib.error
 
     from . import mapbuild
-    region = geofabrik_region(path)
-    if region is None:
-        raise MapError(tr('"{path}" is not one of the regions AI-2 can build. Give a path as '
-                          "ai-2 route names it, for example europe/spain/madrid.").format(path=path))
-    country = (country or region["country"] or "").upper()
-    if not country:
-        raise MapError(tr("{name} ({path}) lies in more than one country. Add the country whose place "
-                          "names go with it, as two letters: --country ES").format(name=region["name"],
-                                                                                    path=region["path"]))
-    if not re.fullmatch(r"[A-Z]{2}", country):
-        raise MapError(tr('"{country}" is not a two-letter country code, such as ES.').format(country=country))
+    region, country = build_target(path, country)
     region_id = region["path"].rsplit("/", 1)[-1]
     dest = dest or map_dir()
     # europe/georgia and north-america/us/georgia would share a folder

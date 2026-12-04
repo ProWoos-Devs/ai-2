@@ -391,10 +391,12 @@
   "{file} carries no date for its data, so the map date would be unknown.": "{file} enthält kein Datum seiner Daten, daher wäre das Datum der Karte unbekannt.",
   "{file} does not have the expected sha256. It was removed; run the same command again.": "{file} hat nicht den erwarteten sha256. Die Datei wurde entfernt; starte denselben Befehl erneut.",
   "{file} does not match Geofabrik's md5; Geofabrik may have published a new extract meanwhile. It was removed; run the same command again.": "{file} passt nicht zur md5 von Geofabrik; vielleicht hat Geofabrik inzwischen einen neuen Auszug veröffentlicht. Die Datei wurde entfernt; starte denselben Befehl erneut.",
-  "{name} ({path}) lies in more than one country. Add the country whose place names go with it, as two letters: --country ES": "{name} ({path}) liegt in mehr als einem Land. Gib das Land an, dessen Ortsnamen dazugehören, mit zwei Buchstaben: --country ES",
   "{places} places, {inside} inside the region": "{places} Orte, {inside} innerhalb der Region",
   "{place} is outside every map region AI-2 has. Its region can be built on this computer: ai-2 maps build {path}": "{place} liegt außerhalb aller Kartenregionen, die AI-2 hat. Seine Region lässt sich auf diesem Computer bauen: ai-2 maps build {path}",
   "No region on Geofabrik's list matches \"{text}\".": "Keine Region in der Liste von Geofabrik passt zu \"{text}\".",
   "installed": "installiert",
-  "Regions found: {count}. Build one on this computer: ai-2 maps build <path>": "Gefundene Regionen: {count}. Eine auf diesem Computer bauen: ai-2 maps build <Pfad>"
+  "Regions found: {count}. Build one on this computer: ai-2 maps build <path>": "Gefundene Regionen: {count}. Eine auf diesem Computer bauen: ai-2 maps build <Pfad>",
+  "{name} ({path}) lies in more than one country. Add the two letters of the country whose place names go with it, for example --country FR": "{name} ({path}) liegt in mehr als einem Land. Gib die zwei Buchstaben des Landes an, dessen Ortsnamen dazugehören, zum Beispiel --country FR",
+  "Removed {folder}. Build it again any time: ai-2 maps build {path}": "{folder} wurde entfernt. Jederzeit neu bauen: ai-2 maps build {path}",
+  "Removed {folder}.": "{folder} wurde entfernt."
 }

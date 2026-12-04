@@ -108,7 +108,7 @@ def test_no_region_installed_means_no_route_answer():
 def test_an_error_from_the_route_is_the_answer_and_keeps_no_route(region):  # noqa: F811
     got = chatroute.answer("How far from Vivar del Cid to Burgos?", [], region,
                            lambda *a: {"error": "the routing engine is not installed: ai-2 install ai2-valhalla"})
-    assert got["route"] is None and "The routing engine is not installed: ai-2 install ai2-valhalla." in got["text"]
+    assert got["route"] is None and got["text"].endswith("The routing engine is not installed: ai-2 install ai2-valhalla")
 
 
 def test_the_chat_shows_the_route_saves_it_and_never_asks_the_model(region, tmp_path):  # noqa: F811
@@ -217,3 +217,16 @@ def test_run_sets_the_language_of_the_words_only(monkeypatch):
     seen.clear()
     chatroute.run("A", "B", "foot")
     assert seen["LC_ALL"] == "es_ES.UTF-8" and seen.get("LC_MESSAGES") != "de_DE.UTF-8"
+
+
+@pytest.mark.parametrize("error, ends", [
+    ("Toledo is outside every map region AI-2 has. Its region can be built on this computer: "
+     "ai-2 maps build europe/spain/castilla-la-mancha", "castilla-la-mancha"),
+    ("Toledo is outside the installed map regions. Its region is Castilla: ai-2 maps pull castilla",
+     "pull castilla"),
+    ("no route between these places", "places."),
+])
+def test_chat_adds_no_period_after_a_command_to_copy(region, error, ends):  # noqa: F811
+    got = chatroute.answer("How far is it from Burgos to Vivar del Cid on foot?", [], region,
+                           lambda o, d, m, lang=None: {"error": error})
+    assert got["text"].endswith(ends)

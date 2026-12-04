@@ -1344,20 +1344,27 @@ def cmd_maps(args) -> int:
         print(tr("Regions found: {count}. Build one on this computer: ai-2 maps build <path>").format(count=len(found)))
         return 0
     if args.maps_cmd == "remove":
+        built_from = next((r["built_from"] for r in maps.installed() if r["id"] == args.region), None)
         try:
             path = maps.remove(args.region)
         except maps.MapError as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 1
-        print(tr("Removed {folder}. Download again any time: ai-2 maps pull {id}").format(
-            folder=path, id=args.region))
+        if maps.catalog_entry(args.region):
+            print(tr("Removed {folder}. Download again any time: ai-2 maps pull {id}").format(
+                folder=path, id=args.region))
+        elif built_from:
+            print(tr("Removed {folder}. Build it again any time: ai-2 maps build {path}").format(
+                folder=path, path=built_from))
+        else:
+            print(tr("Removed {folder}.").format(folder=path))
         return 0
     if args.maps_cmd == "build":
-        region = maps.geofabrik_region(args.path)
-        print(tr("Building the map of {name} on this computer. It downloads the OpenStreetMap data and "
-                 "then works for a long time: Andalucía took 15 minutes on a 2011 laptop.").format(
-                     name=args.name or (region["name"] if region else args.path)))
         try:
+            region, _ = maps.build_target(args.path, args.country)
+            print(tr("Building the map of {name} on this computer. It downloads the OpenStreetMap data and "
+                     "then works for a long time: Andalucía took 15 minutes on a 2011 laptop.").format(
+                         name=args.name or region["name"]), flush=True)
             path = maps.build(args.path, country=args.country, name=args.name,
                               say=lambda line: print("  " + line, flush=True), min_free_mib=args.min_free_mib)
         except maps.MapError as exc:

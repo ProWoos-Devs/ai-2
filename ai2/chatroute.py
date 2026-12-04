@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -352,7 +353,9 @@ def answer(question: str, history: list[dict], regions: list[dict] | None = None
     with i18n.speaking(lang):
         if "error" in got:
             error = got["error"][:1].upper() + got["error"][1:]
-            if "\n" not in error and not error.endswith((".", "?", "!")):
+            # no period after a command to copy ("... ai-2 maps build europe/spain/madrid")
+            if "\n" not in error and not error.endswith((".", "?", "!")) \
+                    and not re.search(r"ai-2 [^.?!]*$", error):
                 error += "."
             return {"text": f"{header()}\n\n{error}",
                     "route": kept if _unclear(origin, regions) or _unclear(destination, regions) else None}
