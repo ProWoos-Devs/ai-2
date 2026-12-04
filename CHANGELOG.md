@@ -4,6 +4,9 @@ All notable changes to AI-2: the `ai-2` tool (semantic versions, matching the `a
 
 ## [Unreleased]
 
+### Added
+- **Maintainers also get a pull request when Valhalla, the routing engine, publishes a newer stable release.** engine-watch now reads `ai2-valhalla`'s pin too. Its checklist adds what a Valhalla update needs beyond the build: the map builder moved to the same version, the bindings patch and the protobuf and abseil pins, and whether map regions built with the old version still route or must be rebuilt.
+
 ## [0.34.0] - 2026-12-04
 
 ### Added

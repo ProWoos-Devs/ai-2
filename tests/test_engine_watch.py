@@ -53,7 +53,7 @@ def test_is_newer():
         ew.is_newer("b10398", "v1.0.0")
 
 
-@pytest.mark.parametrize("tag", ["v1.0.0-rc1", "1.0.0", "master", "", "b12a"])
+@pytest.mark.parametrize("tag", ["v1.0.0-rc1", "x1.0.0", "1.0.0-rc1", "master", "", "b12a"])
 def test_odd_tags_are_refused(tag):
     with pytest.raises(ew.WatchError):
         ew.parse_tag(tag)
@@ -117,3 +117,39 @@ def test_old_tag_mentions_skip_changelog_and_partial_numbers(monkeypatch, tmp_pa
     (tmp_path / ".hidden" / "b.py").write_text("b10398\n")
     monkeypatch.setattr(ew, "HERE", tmp_path)
     assert ew.old_tag_mentions("b10398") == ["a.py:1"]
+
+
+VAL = ("pkgname=ai2-valhalla\npkgver=3.9.3\npkgrel=2\n_absl=20260817.0\n"
+       "source=(\"valhalla::git+https://github.com/valhalla/valhalla.git#tag=$pkgver\"\n        'x.patch')\n")
+
+
+def test_a_bare_version_is_pinned_by_pkgver():
+    pins = ew.read_pins(VAL)
+    assert pins["tag"] == "3.9.3" and pins["strip"] == "" and pins["line"] == "pkgver"
+    text, old, new = ew.bump(VAL, "3.10.0")
+    assert "pkgver=3.10.0\n" in text and "pkgrel=1\n" in text and "_absl=20260817.0\n" in text
+    assert ew.version_string(old) == "3.9.3-2" and ew.version_string(new) == "3.10.0-1"
+    for tag in ("3.9.3", "3.9.2", "v3.10.0"):              # same, older, other scheme
+        with pytest.raises(ew.WatchError):
+            ew.bump(VAL, tag)
+    assert ew.pin_tag_for("3.10.0", "", {}) == "3.10.0"
+
+
+@pytest.mark.parametrize("text", [VAL.replace("pkgver=3.9.3", "pkgver=v3.9.3"),        # a prefix needs _tag=
+                                  VAL.replace("#tag=$pkgver", "#tag=3.9.3"),           # source not tied to pkgver
+                                  VAL + "pkgver=3.9.4\n"])
+def test_pkgver_pins_it_does_not_understand_are_refused(text):
+    with pytest.raises(ew.WatchError):
+        ew.read_pins(text)
+
+
+def test_valhalla_body_names_pkgver_and_its_own_checks():
+    cfg = ew.ENGINES["valhalla"]
+    _, old, new = ew.bump(VAL, "3.10.0")
+    release = {"tag_name": "3.10.0", "published_at": "2027-01-10T00:00:00Z", "body": "- removed foo"}
+    body = ew.pr_body("valhalla", cfg, release, old, new, ["ai2/mapbuild.py:35"])
+    assert "`pkgver=3.10.0`" in body and "3.9.3-2 to 3.10.0-1" in body
+    assert "libggml-cpu-x64.so" not in body and "WHEEL_SHA256" in body
+    assert ew.pr_title(cfg, "3.10.0", "3.10.0", "3.9.3") == "ai2-valhalla: 3.10.0 is out (pinned 3.9.3)"
+    llama = ew.pr_body("llama-cpp", ew.ENGINES["llama-cpp"], {"tag_name": "b12000"}, *ew.bump(PKG, "b12000")[1:], [])
+    assert "libggml-cpu-x64.so" in llama and "`_tag=b12000`" in llama
