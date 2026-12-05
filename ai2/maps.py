@@ -458,7 +458,7 @@ def resolve(text: str, regions: list[dict], ask=None) -> Place:
         raise PlaceUnknown(tr("No map region is installed, so places cannot be looked up by name "
                           "(ai-2 maps available shows the regions that can be built)."))
     places, exact = find_places(text, regions)
-    if not places:
+    if not places or town_elsewhere(text, places, exact, regions):
         raise PlaceUnknown(tr('No place called "{name}" in the place lists of the installed map regions.').format(
             name=text))
     chosen = pick(places, exact)
@@ -526,6 +526,22 @@ def _large_enough(places: list[dict]) -> list[dict]:
         return []
     top = places[0]["population"]
     return [p for p in places if p["population"] * DOMINANT_FACTOR >= top]
+
+
+def town_elsewhere(text: str, places: list[Place], exact: bool, regions: list[dict]) -> bool:
+    """Whether `text` means a town outside the installed regions, although
+    their place lists know the name: none of the places found is a town, the
+    world list has a town of that name, and no such town lies inside an
+    installed region. "Paris" with Spain's regions installed is the French
+    capital, not a building called Paris in Madrid. A name narrowed by area
+    ("Paris, Madrid", as an answer writes it) keeps the installed place."""
+    if not exact or "," in text or any(p["cls"] == "P" for p in places):
+        return False
+    towns = _large_enough(world_places(text))
+    if not towns:
+        return False
+    rings = [region_rings(r) for r in regions]
+    return not any(inside(t["lat"], t["lon"], ring) for t in towns for ring in rings)
 
 
 def region_name(region: dict) -> str:

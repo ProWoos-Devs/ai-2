@@ -124,6 +124,10 @@ ROWS = [
     (9, "León", 41.6, 1.4, "P", "PPLA2", "55", "09", 120_000, []),
     (10, "León", 41.7, 1.5, "P", "PPL", "55", "09", 30, []),
     (11, "Fuera", 45.0, 5.0, "P", "PPL", "55", "09", 50, []),
+    (12, "Paris", 41.3, 1.4, "S", "BLDG", "55", "09", 0, []),          # buildings, no town of that name
+    (13, "Paris", 43.2, -4.2, "S", "HTL", "39", "", 0, []),
+    (14, "Reus", 41.1, 1.0, "S", "BLDG", "55", "09", 0, []),           # the town Reus lies inside the square
+    (15, "Reus", 41.2, 1.2, "S", "RSTN", "55", "09", 0, []),
 ]
 
 
@@ -202,6 +206,18 @@ def test_a_place_of_an_installed_region_and_a_town_elsewhere(region, monkeypatch
     41.5, 1.0 in the test data); Helsinki only in the world list."""
     with pytest.raises(maps.MapError, match="lie in different map regions"):
         maps.plan("Burgos", "Helsinki")
+
+
+def test_a_town_elsewhere_beats_buildings_of_its_name(region):
+    """The installed lists know "Paris" only as buildings, so Paris the town is
+    meant; typed as an answer writes it, the building is kept."""
+    with pytest.raises(maps.MapError, match="Paris, Ile-de-France and London, Greater London lie in different"):
+        maps.plan("Paris", "London")
+    with pytest.raises(maps.MapError, match="Paris, Ile-de-France and Burgos, .* lie in different"):
+        maps.plan("Paris", "Burgos")
+    assert maps.resolve("Paris, Cantabria", region)["id"] == 13
+    with pytest.raises(maps.MapError, match='"Reus" could be more than one place'):
+        maps.resolve("Reus", region)            # its town is inside an installed region: still asked about
 
 
 def test_the_tool_keeps_latin_names_only(tmp_path):
