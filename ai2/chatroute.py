@@ -374,7 +374,8 @@ def answer(question: str, history: list[dict], regions: list[dict] | None = None
 def _unclear(name: str, regions: list[dict]) -> bool:
     """Whether `ai-2 route` lists choices for `name` instead of taking one."""
     places, exact = maps.find_places(name, regions)
-    return bool(places) and maps.pick(places, exact) is None
+    return bool(places) and maps.pick(places, exact) is None \
+        and not maps.town_elsewhere(name, places, exact, regions)
 
 
 def _last_route(history: list[dict]) -> dict | None:
