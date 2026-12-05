@@ -156,7 +156,13 @@ class _Names:
     Grande, and `ai-2 route` then lists them to choose from. Without that
     the question went to the model, which made up an answer. Towns only,
     because the lists also hold hotels and sites ("Hotel ...", "Berlin
-    ..."), and a capital, because "casa" starts names too."""
+    ..."), and a capital, because "casa" starts names too.
+
+    A town of the world list (ai2/data/maps/world-places.sqlite) counts
+    too, typed with a capital, so a route question is known as one when no
+    installed region has the place, or no region is installed at all; the
+    answer then names the region to build instead of the model making up a
+    way. The capital keeps everyday words that are also some town's name out."""
 
     def __init__(self, regions: list[dict]):
         self.regions = regions
@@ -196,6 +202,9 @@ class _Names:
                 pass
             finally:
                 db.close()
+        unknown = [k for k in keys if not self.known[k]]
+        for k in maps.world_known(unknown):
+            self.known[k] = "world"
 
     def place(self, text: str, then: str = "") -> bool:
         """Whether `text` names a place. `then` is the word after it in the
@@ -206,6 +215,8 @@ class _Names:
             return False
         known = self.known.get(self.key(text), False)
         if known == "start" and (not text[:1].isupper() or then[:1].isupper()):
+            return False
+        if known == "world" and not text[:1].isupper():
             return False
         return bool(known)
 
@@ -332,8 +343,6 @@ def answer(question: str, history: list[dict], regions: list[dict] | None = None
     keeps it: the answer lists them, and "and from Alhaurín el Grande?"
     names one."""
     regions = maps.installed() if regions is None else regions
-    if not regions:
-        return None
     last = _last_route(history)
     asked = parse(question, regions)
     if asked:

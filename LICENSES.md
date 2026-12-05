@@ -14,4 +14,6 @@ AI-2 is released under the MIT License (see `LICENSE`). Two pieces of this tree 
 
 - `iso/profiles/ai2/root-overlay/usr/share/grub/themes/artix/dejavu-sans-mono-*.pf2` are GRUB font files rendered from DejaVu Sans Mono (https://dejavu-fonts.github.io), which is distributed under the Bitstream Vera Fonts license with the Arev/DejaVu additions in the public domain. The rest of the AI-2 GRUB theme in that directory (background, pixmaps, icons, theme.txt, sources in `branding/grub-theme/`) is MIT; the generic glyph icons come from Artix's `artix-grub-theme` package at build time and are not part of this tree.
 
+- `ai2/data/maps/world-places.sqlite` is derived from GeoNames' cities1000 file (https://www.geonames.org/), licensed under Creative Commons Attribution 4.0 (https://creativecommons.org/licenses/by/4.0/); the changes are listed in the file's `meta` table. `ai2/data/maps/geofabrik-regions.json.gz` is derived from Geofabrik's download index (https://download.geofabrik.de/), (c) Geofabrik GmbH and OpenStreetMap contributors, Open Database License 1.0; the credit is inside the file.
+
 The packages built from `packaging/` carry their upstream licenses, llama.cpp is MIT (its LICENSE file ships in each `ai2-llama-cpp-*` package).

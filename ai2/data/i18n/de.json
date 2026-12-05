@@ -382,5 +382,6 @@
   "{name} ({path}) lies in more than one country. Add the two letters of the country whose place names go with it, for example --country FR": "{name} ({path}) liegt in mehr als einem Land. Gib die zwei Buchstaben des Landes an, dessen Ortsnamen dazugehören, zum Beispiel --country FR",
   "Removed {folder}. Build it again any time: ai-2 maps build {path}": "{folder} wurde entfernt. Jederzeit neu bauen: ai-2 maps build {path}",
   "Removed {folder}.": "{folder} wurde entfernt.",
-  "To add one, find it with ai-2 maps available <name> and build it with ai-2 maps build <path>.": "Um eine hinzuzufügen, suche sie mit ai-2 maps available <Name> und baue sie mit ai-2 maps build <Pfad>."
+  "To add one, find it with ai-2 maps available <name> and build it with ai-2 maps build <path>.": "Um eine hinzuzufügen, suche sie mit ai-2 maps available <Name> und baue sie mit ai-2 maps build <Pfad>.",
+  "{origin} and {destination} are outside every map region on this computer. Their region can be built on this computer: ai-2 maps build {path}": "{origin} und {destination} liegen außerhalb aller Kartenregionen auf diesem Computer. Ihre Region kann auf diesem Computer gebaut werden: ai-2 maps build {path}"
 }

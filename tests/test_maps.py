@@ -18,6 +18,7 @@ def test_the_geofabrik_outlines_are_package_data():
     import tomllib
     data = tomllib.loads(pathlib.Path("pyproject.toml").read_text())
     assert "data/maps/*.json.gz" in data["tool"]["setuptools"]["package-data"]["ai2"]
+    assert "data/maps/*.sqlite" in data["tool"]["setuptools"]["package-data"]["ai2"]
 
 
 @pytest.mark.parametrize("lat, lon, path", [
@@ -163,6 +164,62 @@ def test_a_city_ten_times_the_next_is_taken_and_the_answer_says_so(region):
 def test_a_partial_name_is_never_taken_without_asking(region):
     with pytest.raises(maps.MapError, match="one of these"):
         maps.resolve("Viv", region)
+
+
+# ------------------------------------------------------- the world town list
+
+def test_the_world_list_finds_a_town_by_any_of_its_latin_names():
+    assert {"helsinki", "munich", "munchen", "monaco di baviera"} <= maps.world_known(
+        ["helsinki", "munich", "munchen", "monaco di baviera", "no such town at all"])
+    assert maps.world_places("München")[0]["name"] == "Munich"
+    assert maps.world_places("nowhere at all, really") == []
+
+
+@pytest.mark.parametrize("origin, destination, want", [
+    ("Helsinki", "Espoo", "Their region can be built on this computer: ai-2 maps build europe/finland"),
+    ("Nairobi", "Mombasa", "ai-2 maps build africa/kenya"),
+    ("Toledo", "Talavera de la Reina", "ai-2 maps build europe/spain/castilla-la-mancha"),   # Spain, not Ohio
+    ("Paris", "London", "lie in different map regions (Ile-de-France, Greater London)"),   # not Arkansas
+    ("Kraków", "Zakopane", "Kraków, Województwo małopolskie and Zakopane"),                # no <br /> in the name
+])
+def test_with_no_region_the_route_names_the_region_to_build(tmp_path, monkeypatch, origin, destination, want):
+    monkeypatch.setenv("AI2_MAP_DIR", str(tmp_path / "maps"))
+    with pytest.raises(maps.MapError) as got:
+        maps.plan(origin, destination)
+    assert want in str(got.value)
+
+
+def test_one_town_the_list_knows_is_enough_and_none_keeps_the_old_message(tmp_path, monkeypatch):
+    monkeypatch.setenv("AI2_MAP_DIR", str(tmp_path / "maps"))
+    with pytest.raises(maps.MapError, match="Nairobi, Kenya is outside every map region AI-2 has.*africa/kenya"):
+        maps.plan("Nairobi", "Some hamlet nobody lists")
+    with pytest.raises(maps.MapError, match="No map region is installed"):
+        maps.plan("Some hamlet nobody lists", "Another one")
+
+
+def test_a_place_of_an_installed_region_and_a_town_elsewhere(region, monkeypatch):
+    """Burgos is found in the installed region (whose square outline sits at
+    41.5, 1.0 in the test data); Helsinki only in the world list."""
+    with pytest.raises(maps.MapError, match="lie in different map regions"):
+        maps.plan("Burgos", "Helsinki")
+
+
+def test_the_tool_keeps_latin_names_only(tmp_path):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("world_places", "tools/world-places.py")
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    line = "\t".join(["2643743", "London", "London", "Londres,Londra,Лондон,ロンドン", "51.50853", "-0.12574",
+                      "P", "PPLC", "GB", "", "ENG", "", "", "", "8961989", "", "25", "Europe/London", "2024-01-01"])
+    (row,) = tool.rows(line)
+    assert row[:6] == (2643743, "London", 51.509, -0.126, "GB", 8961989)
+    assert row[6] == ["london", "londra", "londres"], "Cyrillic and Japanese names left out"
+    out = tmp_path / "w.sqlite"
+    assert tool.write(line + "\n", out, source="test") == 1
+    import sqlite3
+    db = sqlite3.connect(out)
+    assert sorted(k for (k,) in db.execute("SELECT key FROM names")) == ["london", "londra", "londres"]
+    assert "GeoNames" in db.execute("SELECT value FROM meta WHERE key = 'credit'").fetchone()[0]
 
 
 def test_coordinates_need_no_place_list():

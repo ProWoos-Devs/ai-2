@@ -29,7 +29,7 @@ In **AI-2 Chat**, ask the way you would ask a person, in English, Spanish, Germa
 * ¿Cómo llego de Vivar del Cid a Burgos en bici?
 * Wie weit ist es von Burgos nach León mit dem Auto?
 
-Chat answers a route question with the same engine and the same map, never with the AI model. It knows a route question by "from ... to ..." with two places on the map and a word about going there, such as route, far, walk, ruta, Weg or trasa. Right after a route, a short follow-up keeps the two places:
+Chat answers a route question with the same engine and the same map, never with the AI model. It knows a route question by "from ... to ..." with two places on the map and a word about going there, such as route, far, walk, ruta, Weg or trasa. A town anywhere in the world with at least 1,000 people counts too, written with a capital, even when no map is installed: the answer then names the region to build, for example `ai-2 maps build europe/finland` for "How far is it from Helsinki to Espoo?", instead of the AI model making up a way. Right after a route, a short follow-up keeps the two places:
 
 * What if I cycle? (the same places by bicycle)
 * And back by car? (the other way round, by car)
@@ -51,7 +51,7 @@ Places come from the region's own list of towns, villages, mountains and other n
 
 * **Several places with one name.** AI-2 lists them and asks which one. Add the province or region after a comma to say it at once: "Treviño, Burgos".
 * **A big town and some small ones with the same name.** When a town has at least ten times the people of any other place of that name, and at least 1,000, AI-2 takes it without asking. The answer then says how to ask for one of the others. "León" is the city, not the hamlets called León.
-* **A place outside the map.** The answer gives the `ai-2 maps build` command for the region the place lies in.
+* **A place outside the map.** The answer gives the `ai-2 maps build` command for the region the place lies in. A place that no installed map lists, or any place when no map is installed, is looked up in AI-2's own list of the world's towns with at least 1,000 people, which needs no internet. When a name fits towns in several countries, the two towns nearest each other are taken, leaving out any that are less than a tenth the size of the largest town of that name: "from Toledo to Madrid" is Toledo in Spain, not in Ohio. Two towns in different regions cannot be routed yet, and the answer says so.
 
 ## Limits
 
@@ -62,6 +62,6 @@ Places come from the region's own list of towns, villages, mountains and other n
 
 ## Credits
 
-Map data (c) OpenStreetMap contributors, under the Open Database License (ODbL 1.0). Place names from GeoNames, under CC BY 4.0. Each region file carries these notices in its `NOTICE.txt`. The routing engine is Valhalla, under the MIT license.
+Map data (c) OpenStreetMap contributors, under the Open Database License (ODbL 1.0). Place names from GeoNames, under CC BY 4.0. Each region file carries these notices in its `NOTICE.txt`. AI-2's list of the world's towns comes from GeoNames' cities1000 file, under CC BY 4.0, and its region outlines from Geofabrik's download index, (c) Geofabrik GmbH and OpenStreetMap contributors, ODbL 1.0. The routing engine is Valhalla, under the MIT license.
 
 See also [[Commands]] for every option of `ai-2 maps` and `ai-2 route`.

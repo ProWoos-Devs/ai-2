@@ -35,11 +35,17 @@ def test_route_questions_in_four_languages_are_found(region, question, want):  #
     "From 9 to 5, what is a good schedule?",               # no places
     "Vivar del Cid to Burgos",                             # no word about going there
     "Tell me the history from Burgos to León",             # no word about going there
-    "How far is it from Madrid to Paris?",                 # places not in the lists
+    "how far is it from home to work?",                    # world towns count only with a capital
     "Encomienda era esclavitud?",
 ])
 def test_other_questions_are_left_to_the_knowledge_packs_and_the_model(region, question):  # noqa: F811
     assert chatroute.parse(question, region) is None
+
+
+def test_towns_of_the_world_list_make_a_route_question_without_any_region():
+    assert chatroute.parse("How far is it from Madrid to Paris?", []) == ("Madrid", "Paris", None)
+    assert chatroute.parse("How far is it from Helsinki to Espoo on foot?", []) == ("Helsinki", "Espoo", "foot")
+    assert chatroute.parse("how far is it from helsinki to espoo?", []) is None, "a world town needs its capital"
 
 
 def test_the_first_words_of_a_place_name_make_a_route_question(region):  # noqa: F811
@@ -52,7 +58,7 @@ def test_the_first_words_of_a_place_name_make_a_route_question(region):  # noqa:
     assert chatroute.parse("How far from Burgos to Vivar Grande?", region) is None, "part of another name"
     assert chatroute.parse("How far from Burgos to Vivar by car?", region) == ("Burgos", "Vivar", "car")
     assert chatroute.parse("How far from vivar to Burgos?", region) is None, "the start of a name needs a capital"
-    assert chatroute.parse("How far from Castilla to Burgos?", region) is None, "towns and villages only"
+    assert chatroute.parse("How far from Provincia to Burgos?", region) is None, "towns and villages only"
 
 
 def test_a_name_that_starts_a_place_name_is_a_follow_up(region):  # noqa: F811

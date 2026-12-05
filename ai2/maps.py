@@ -52,6 +52,11 @@ class MapError(Exception):
     """Something the person can act on; the message says what."""
 
 
+class PlaceUnknown(MapError):
+    """A name that no installed map region's place list has, or no region at
+    all: the world town list may still say which region to build."""
+
+
 # ----------------------------------------------------------------- folders
 
 def user_map_dir() -> str:
@@ -450,11 +455,11 @@ def resolve(text: str, regions: list[dict], ask=None) -> Place:
             return Place(id=None, name=f"{lat:.5f}, {lon:.5f}", lat=lat, lon=lon, cls="", code="",
                          population=0, area="")
     if not regions:
-        raise MapError(tr("No map region is installed, so places cannot be looked up by name "
+        raise PlaceUnknown(tr("No map region is installed, so places cannot be looked up by name "
                           "(ai-2 maps available shows the regions that can be built)."))
     places, exact = find_places(text, regions)
     if not places:
-        raise MapError(tr('No place called "{name}" in the place lists of the installed map regions.').format(
+        raise PlaceUnknown(tr('No place called "{name}" in the place lists of the installed map regions.').format(
             name=text))
     chosen = pick(places, exact)
     if chosen:
@@ -471,6 +476,114 @@ def resolve(text: str, regions: list[dict], ask=None) -> Place:
                  "is enough to tell them apart):")).format(name=text)]
     lines += [f"  \"{p.label()}\"  ({kind(p['cls'])})" for p in choices]
     raise MapError("\n".join(lines))
+
+
+# ------------------------------------------------------------- world towns
+# The towns of the world with at least 1,000 people (GeoNames cities1000,
+# written by tools/world-places.py), for naming the region to build when no
+# installed region knows a place. Read in place, never loaded whole.
+
+WORLD_PLACES = "data/maps/world-places.sqlite"
+WORLD_CHOICES = 50
+
+
+@contextlib.contextmanager
+def _world_db():
+    path = importlib.resources.files("ai2").joinpath(WORLD_PLACES)
+    db = sqlite3.connect(f"file:{path}?mode=ro&immutable=1", uri=True)
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+def world_known(keys) -> set[str]:
+    """Which of these folded names are towns of the world list."""
+    keys = sorted({k for k in keys if k})
+    if not keys:
+        return set()
+    with _world_db() as db:
+        marks = ",".join("?" * len(keys))
+        return {k for (k,) in db.execute(f"SELECT DISTINCT key FROM names WHERE key IN ({marks})", keys)}
+
+
+def world_places(text: str) -> list[dict]:
+    """Towns of the world list named `text` (before any comma), largest first."""
+    key = fold(text.partition(",")[0])
+    if not key:
+        return []
+    with _world_db() as db:
+        rows = db.execute("SELECT p.name, p.lat, p.lon, p.population FROM names n JOIN places p USING(id) "
+                          "WHERE n.key = ? ORDER BY p.population DESC, p.id LIMIT ?", (key, WORLD_CHOICES))
+        return [{"name": n, "lat": lat, "lon": lon, "population": pop} for n, lat, lon, pop in rows]
+
+
+def _large_enough(places: list[dict]) -> list[dict]:
+    """The towns of one name worth taking: at least a tenth of the largest
+    (DOMINANT_FACTOR), so "Paris" is never a hamlet in Arkansas just because
+    a "London" lies next to it."""
+    if not places:
+        return []
+    top = places[0]["population"]
+    return [p for p in places if p["population"] * DOMINANT_FACTOR >= top]
+
+
+def region_name(region: dict) -> str:
+    """Geofabrik's name of a region, without the second line some carry
+    ("Województwo małopolskie<br />(Lesser Poland Voivodeship)")."""
+    return re.split(r"<br\s*/?>", region["name"])[0].strip()
+
+
+def _km(a: dict, b: dict) -> float:
+    """Distance, near enough to tell which of two same-named towns is meant."""
+    import math
+    x = math.radians(b["lon"] - a["lon"]) * math.cos(math.radians((a["lat"] + b["lat"]) / 2))
+    y = math.radians(b["lat"] - a["lat"])
+    return 6371 * math.hypot(x, y)
+
+
+def world_hint(origin: str, destination: str, found: dict, regions: list[dict]) -> str | None:
+    """The region to build, from the world town list, for the ends of a route
+    that no installed region knows; `found` holds the ends that were found
+    ("origin", "destination": Place). When a name fits towns in several
+    countries, the pair of towns nearest each other is taken ("from Toledo to
+    Madrid" is Toledo in Spain, not in Ohio). None when the list does not
+    help, so the caller keeps its own message."""
+    ends = {"origin": origin, "destination": destination}
+    choices = {side: [found[side]] if side in found else _large_enough(world_places(text))
+               for side, text in ends.items()}
+    if not any(choices[side] for side in ends if side not in found):
+        return None
+    if choices["origin"] and choices["destination"]:
+        pair = min(((a, b) for a in choices["origin"] for b in choices["destination"]),
+                   key=lambda ab: (round(_km(*ab)), -ab[0].get("population", 0) - ab[1].get("population", 0)))
+        chosen = dict(zip(("origin", "destination"), pair))
+    else:
+        chosen = {side: c[0] for side, c in choices.items() if c}
+    where = {side: geofabrik_region_for(p["lat"], p["lon"]) for side, p in chosen.items()}
+    if any(r is None for r in where.values()):
+        return None
+
+    def label(side):
+        name, area = chosen[side]["name"], region_name(where[side])
+        return name if fold(name) == fold(area) else f"{name}, {area}"
+
+    if len(where) == 2 and where["origin"]["path"] != where["destination"]["path"]:
+        return tr("{origin} and {destination} lie in different map regions ({first}, {second}). A route "
+                  "across two regions is not possible yet.").format(
+                      origin=label("origin"), destination=label("destination"),
+                      first=region_name(where["origin"]), second=region_name(where["destination"]))
+    have = {r["id"] for r in regions} | {r.get("built_from") for r in regions}
+    region = next(iter(where.values()))
+    if region["path"] in have or region["path"].rsplit("/", 1)[-1] in have:
+        return None
+    unknown = [side for side in ("origin", "destination") if side in chosen and side not in found]
+    if len(unknown) == 2:
+        return tr("{origin} and {destination} are outside every map region on this computer. Their region can "
+                  "be built on this computer: ai-2 maps build {path}").format(
+                      origin=label("origin"), destination=label("destination"), path=region["path"])
+    return tr("{place} is outside every map region AI-2 has. Its region can be built "
+              "on this computer: ai-2 maps build {path}").format(place=label(unknown[0]), path=region["path"])
 
 
 # ----------------------------------------------------------------- routing
@@ -591,8 +704,23 @@ def plan(origin: str, destination: str, mode: str = "foot", ask=None,
          language: str | None = None) -> dict:
     """Everything `ai-2 route` prints, as data (also what Chat will use)."""
     regions = installed()
-    a = resolve(origin, regions, ask)
-    b = resolve(destination, regions, ask)
+    found = {}
+    try:
+        found["origin"] = resolve(origin, regions, ask)
+        found["destination"] = resolve(destination, regions, ask)
+    except PlaceUnknown as unknown:
+        if "origin" in found:
+            hint = world_hint(origin, destination, found, regions)
+        else:
+            # the destination was not looked up yet; without asking, so a
+            # name that fits several places does not stop the hint
+            try:
+                found["destination"] = resolve(destination, regions)
+            except MapError:
+                pass
+            hint = world_hint(origin, destination, found, regions)
+        raise MapError(hint) if hint else unknown
+    a, b = found["origin"], found["destination"]
     region = region_for(a, b, regions)
     answer = valhalla_route(region, a, b, mode, language or narrative_language())
     leg = answer["trip"]["legs"][0]
