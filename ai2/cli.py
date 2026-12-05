@@ -1304,32 +1304,21 @@ def cmd_migrate(args) -> int:
 
 
 def cmd_maps(args) -> int:
-    """Map regions for ai-2 route: list, available, pull, build, remove."""
+    """Map regions for ai-2 route: list, available, build, remove."""
     from . import maps
     if args.maps_cmd == "list":
         have = maps.installed()
-        catalog = maps.load_catalog()
         print(tr("Map regions on this computer:"))
         if not have:
             print("  " + tr("none yet"))
         for r in have:
-            entry = next((e for e in catalog if e["id"] == r["id"]), None)
-            newer = entry and r["archive_sha256"] and entry["sha256"] != r["archive_sha256"]
             print(f"  {r['id']:<20} " + tr("{name}, data of {date}, {size} MB").format(
                 name=r["manifest"].get("name", ""), date=r["manifest"].get("osm_data_current_to", "?")[:10],
-                size=r["bytes"] // 2**20)
-                + ("  [" + tr("newer map available: ai-2 maps pull {id}").format(id=r["id"]) + "]" if newer else ""))
-        others = [e for e in catalog if not any(r["id"] == e["id"] for r in have)]
-        if others:
-            print(tr("Available to download (ai-2 maps pull <id>):"))
-            for e in others:
-                print(f"  {e['id']:<20} " + tr("{name}, data of {date}, {download} MB download, {installed} MB "
-                                              "installed").format(
-                    name=e["name"], date=e["osm_data_current_to"][:10], download=e["size_bytes"] // 2**20,
-                    installed=e["unpacked_bytes"] // 2**20))
+                size=r["bytes"] // 2**20))
+        print(tr("To add one, find it with ai-2 maps available <name> and build it with ai-2 maps build <path>."))
         if not maps.valhalla_available():
-            print(tr("The routing engine is not installed yet; ai-2 maps pull installs it "
-                     "(or: ai-2 install {package}).").format(package=maps.VALHALLA_PACKAGE))
+            print(tr("The routing engine is not installed: ai-2 install {package}").format(
+                package=maps.VALHALLA_PACKAGE))
         return 0
     if args.maps_cmd == "available":
         found = maps.buildable(args.text)
@@ -1354,10 +1343,7 @@ def cmd_maps(args) -> int:
         except maps.MapError as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 1
-        if maps.catalog_entry(args.region):
-            print(tr("Removed {folder}. Download again any time: ai-2 maps pull {id}").format(
-                folder=path, id=args.region))
-        elif built_from:
+        if built_from:
             print(tr("Removed {folder}. Build it again any time: ai-2 maps build {path}").format(
                 folder=path, path=built_from))
         else:
@@ -1378,31 +1364,7 @@ def cmd_maps(args) -> int:
         print(tr("Installed the map of {name} (data of {date}) at {folder}").format(
             name=man.get("name", args.path), date=man.get("osm_data_current_to", "?")[:10], folder=path))
         return _routing_engine_ready(maps)
-    entry = maps.catalog_entry(args.region)
-    if entry is None:
-        print("error: " + tr('No map region "{id}"; ai-2 maps list shows them.').format(id=args.region),
-              file=sys.stderr)
-        return 1
-    have = next((r for r in maps.installed() if r["id"] == entry["id"]), None)
-    if have and have["archive_sha256"] == entry["sha256"]:
-        print(tr("The map of {name} is already installed, at {folder}").format(name=entry["name"],
-                                                                                folder=have["path"]))
-    else:
-        print(tr("Downloading the map of {name} ({download} MB, {installed} MB once installed) ...").format(
-            name=entry["name"], download=entry["size_bytes"] // 2**20, installed=entry["unpacked_bytes"] // 2**20))
-
-        def progress(done, total):
-            pct = f"{done * 100 // total:3d}%" if total else ""
-            print(f"\r  {done // 2**20:5d} MB {pct}", end="", flush=True)
-
-        try:
-            path = maps.pull(entry, progress)
-        except (maps.MapError, OSError, RuntimeError) as exc:
-            print(f"\nerror: {exc}", file=sys.stderr)
-            return 1
-        print("\n" + tr("Installed the map of {name} (data of {date}) at {folder}").format(
-            name=entry["name"], date=entry["osm_data_current_to"][:10], folder=path))
-    return _routing_engine_ready(maps)
+    return 0
 
 
 def _routing_engine_ready(maps) -> int:
@@ -1785,13 +1747,10 @@ def main(argv: list[str] | None = None) -> int:
 
     p_maps = sub.add_parser("maps", help="map regions for offline routes between places (ai-2 route)")
     maps_sub = p_maps.add_subparsers(dest="maps_cmd", required=True)
-    maps_sub.add_parser("list", help="installed map regions and the ones that can be downloaded").set_defaults(func=cmd_maps)
+    maps_sub.add_parser("list", help="the map regions installed on this computer").set_defaults(func=cmd_maps)
     p_maps_av = maps_sub.add_parser("available", help="the regions ai-2 maps build can build, from Geofabrik's list")
     p_maps_av.add_argument("text", nargs="?", default="", help="only those whose path or name holds this, e.g. spain")
     p_maps_av.set_defaults(func=cmd_maps)
-    p_maps_pull = maps_sub.add_parser("pull", help="download and install a map region (and the routing engine)")
-    p_maps_pull.add_argument("region", help="a region id from ai-2 maps list")
-    p_maps_pull.set_defaults(func=cmd_maps)
     p_maps_build = maps_sub.add_parser(
         "build", help="build a map region on this computer from OpenStreetMap data, "
                       "by its path on Geofabrik (europe/spain/madrid)")

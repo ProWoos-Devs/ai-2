@@ -4,6 +4,9 @@ All notable changes to AI-2: the `ai-2` tool (semantic versions, matching the `a
 
 ## [Unreleased]
 
+### Removed
+- **`ai-2 maps pull` and the Castilla y León download.** AI-2 publishes no map data: every region, wherever it is, is built on the user's own computer with `ai-2 maps build`, from Geofabrik's list that `ai-2 maps available` shows. `ai-2 maps list` now shows only the regions on this computer, and a region already installed with `pull` keeps working. The publishing tool `tools/build-map-region.py` and the catalog `ai2/data/maps.yml` are gone with it.
+
 ## [0.34.0] - 2026-12-04
 
 ### Added

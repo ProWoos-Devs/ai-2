@@ -222,8 +222,7 @@ def test_run_sets_the_language_of_the_words_only(monkeypatch):
 @pytest.mark.parametrize("error, ends", [
     ("Toledo is outside every map region AI-2 has. Its region can be built on this computer: "
      "ai-2 maps build europe/spain/castilla-la-mancha", "castilla-la-mancha"),
-    ("Toledo is outside the installed map regions. Its region is Castilla: ai-2 maps pull castilla",
-     "pull castilla"),
+    ("The routing engine is not installed: ai-2 install ai2-valhalla", "install ai2-valhalla"),
     ("no route between these places", "places."),
 ])
 def test_chat_adds_no_period_after_a_command_to_copy(region, error, ends):  # noqa: F811
