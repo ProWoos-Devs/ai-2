@@ -4,6 +4,11 @@ All notable changes to AI-2: the `ai-2` tool (semantic versions, matching the `a
 
 ## [Unreleased]
 
+## [0.35.0] - 2026-12-05
+
+### Changed
+- **`ai-2 maps available` says what a build takes.** Under the list it now says that each region is built on this computer from Geofabrik's OpenStreetMap data, with two measured builds on a 2011 laptop with 4 GB of memory: Madrid (81 MB of map data) in four and a half minutes at most 805 MiB, and Andalucía (199 MB) in 15 minutes at 1,258 MiB. The Offline Routes page of the manual gives the same figures.
+
 ### Removed
 - **`ai-2 maps pull` and the Castilla y León download.** AI-2 publishes no map data: every region, wherever it is, is built on the user's own computer with `ai-2 maps build`, from Geofabrik's list that `ai-2 maps available` shows. `ai-2 maps list` now shows only the regions on this computer, and a region already installed with `pull` keeps working. The publishing tool `tools/build-map-region.py` and the catalog `ai2/data/maps.yml` are gone with it.
 
