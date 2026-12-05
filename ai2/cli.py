@@ -1341,7 +1341,11 @@ def cmd_maps(args) -> int:
         for r in found:
             mark = "  [" + tr("installed") + "]" if r["path"].rsplit("/", 1)[-1] in have else ""
             print(f"  {r['path']:<{width}}  {r['name']}{mark}")
-        print(tr("Regions found: {count}. Build one on this computer: ai-2 maps build <path>").format(count=len(found)))
+        print(tr("Regions found: {count}. Each one is built on this computer from Geofabrik's OpenStreetMap "
+                 "data: ai-2 maps build <path>").format(count=len(found)))
+        print(tr("On a 2011 laptop with 4 GB of memory, Madrid (81 MB of map data) took four and a half minutes "
+                 "and at most 805 MiB of memory, and Andalucía (199 MB) 15 minutes and 1,258 MiB."))
+        print(tr("The time and the memory grow with the size of the map data."))
         return 0
     if args.maps_cmd == "remove":
         built_from = next((r["built_from"] for r in maps.installed() if r["id"] == args.region), None)

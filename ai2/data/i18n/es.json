@@ -395,7 +395,9 @@
   "{place} is outside every map region AI-2 has. Its region can be built on this computer: ai-2 maps build {path}": "{place} está fuera de todas las regiones de mapa que tiene AI-2. Su región se puede construir en este ordenador: ai-2 maps build {path}",
   "No region on Geofabrik's list matches \"{text}\".": "Ninguna región de la lista de Geofabrik coincide con \"{text}\".",
   "installed": "instalada",
-  "Regions found: {count}. Build one on this computer: ai-2 maps build <path>": "Regiones encontradas: {count}. Para construir una en este ordenador: ai-2 maps build <ruta>",
+  "Regions found: {count}. Each one is built on this computer from Geofabrik's OpenStreetMap data: ai-2 maps build <path>": "Regiones encontradas: {count}. Cada una se construye en este ordenador a partir de los datos de OpenStreetMap de Geofabrik: ai-2 maps build <ruta>",
+  "On a 2011 laptop with 4 GB of memory, Madrid (81 MB of map data) took four and a half minutes and at most 805 MiB of memory, and Andalucía (199 MB) 15 minutes and 1,258 MiB.": "En un portátil de 2011 con 4 GB de memoria, Madrid (81 MB de datos de mapa) tardó cuatro minutos y medio y usó como mucho 805 MiB de memoria, y Andalucía (199 MB), 15 minutos y 1.258 MiB.",
+  "The time and the memory grow with the size of the map data.": "El tiempo y la memoria crecen con el tamaño de los datos del mapa.",
   "{name} ({path}) lies in more than one country. Add the two letters of the country whose place names go with it, for example --country FR": "{name} ({path}) abarca más de un país. Añade las dos letras del país cuyos nombres de lugares van con la región, por ejemplo --country FR",
   "Removed {folder}. Build it again any time: ai-2 maps build {path}": "Borrado {folder}. Para construirlo de nuevo cuando quieras: ai-2 maps build {path}",
   "Removed {folder}.": "Borrado {folder}."
