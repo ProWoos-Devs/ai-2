@@ -558,6 +558,24 @@ def _km(a: dict, b: dict) -> float:
     return 6371 * math.hypot(x, y)
 
 
+def two_regions(origin: str, destination: str, first: tuple[str, bool], second: tuple[str, bool]) -> str:
+    """What is said when the two ends lie in different regions; `first` and
+    `second` are (the region's name, whether its map is on this computer).
+    It says that no map to build would help, because the next thing a
+    person tries is building the missing one, and which of the two maps
+    the computer has."""
+    said = tr("{origin} and {destination} lie in different map regions ({first}, {second}). AI-2 works out "
+              "a route only inside one region, so it cannot work out this one, and building another map "
+              "does not change that.").format(origin=origin, destination=destination,
+                                               first=first[0], second=second[0])
+    held = [name for name, here in (first, second) if here]
+    if len(held) == 2:
+        return said + " " + tr("This computer has both maps.")
+    if held:
+        return said + " " + tr("Of the two, this computer has the map of {region}.").format(region=held[0])
+    return said + " " + tr("This computer has neither of the two maps.")
+
+
 def world_hint(origin: str, destination: str, found: dict, regions: list[dict]) -> str | None:
     """The region to build, from the world town list, for the ends of a route
     that no installed region knows; `found` holds the ends that were found
@@ -584,14 +602,16 @@ def world_hint(origin: str, destination: str, found: dict, regions: list[dict]) 
         name, area = chosen[side]["name"], region_name(where[side])
         return name if fold(name) == fold(area) else f"{name}, {area}"
 
-    if len(where) == 2 and where["origin"]["path"] != where["destination"]["path"]:
-        return tr("{origin} and {destination} lie in different map regions ({first}, {second}). A route "
-                  "across two regions is not possible yet.").format(
-                      origin=label("origin"), destination=label("destination"),
-                      first=region_name(where["origin"]), second=region_name(where["destination"]))
     have = {r["id"] for r in regions} | {r.get("built_from") for r in regions}
+
+    def here(region):
+        return region["path"] in have or region["path"].rsplit("/", 1)[-1] in have
+
+    if len(where) == 2 and where["origin"]["path"] != where["destination"]["path"]:
+        return two_regions(label("origin"), label("destination"),
+                           *((region_name(where[side]), here(where[side])) for side in ("origin", "destination")))
     region = next(iter(where.values()))
-    if region["path"] in have or region["path"].rsplit("/", 1)[-1] in have:
+    if here(region):
         return None
     unknown = [side for side in ("origin", "destination") if side in chosen and side not in found]
     if len(unknown) == 2:
@@ -622,10 +642,8 @@ def region_for(a: Place, b: Place, regions: list[dict]) -> dict:
                                       place=p.label(), path=build["path"]))
             raise MapError(tr("{place} is outside every map region AI-2 has. There is no region for it "
                               "yet.").format(place=p.label()))
-    raise MapError(tr("{origin} and {destination} lie in different map regions ({first}, {second}). A route "
-                      "across two regions is not possible yet.").format(
-                          origin=a.label(), destination=b.label(), first=ra[0]["manifest"]["name"],
-                          second=rb[0]["manifest"]["name"]))
+    raise MapError(two_regions(a.label(), b.label(), (ra[0]["manifest"]["name"], True),
+                               (rb[0]["manifest"]["name"], True)))
 
 
 def narrative_language() -> str:

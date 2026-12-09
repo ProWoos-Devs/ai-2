@@ -57,7 +57,7 @@ Places come from the region's own list of towns, villages, mountains and other n
 
 ## Limits
 
-* **One region at a time.** Both places must be on the same installed region. A route across two regions is not possible yet.
+* **One region at a time.** Both places must be on the same installed region. A route across two regions is not possible yet, and building the other region does not change that. The answer says so, and which of the two maps the computer has.
 * **Places cut off by another region.** An enclave whose roads all leave the region's map, such as Treviño (Burgos) inside the Basque Country, cannot be reached, and the answer says why.
 * **The map, not the traffic.** Routes come from OpenStreetMap data through the Valhalla routing engine with its own standard settings. They show where roads and paths lead. They do not say whether a road is busy or safe, and they know nothing about traffic, closures or the weather.
 * **Chat needs the exact name.** In Chat a misspelled name is not taken as a place, and the question goes on to the Knowledge Packs and the AI model. In the terminal, `ai-2 route` also lists the places whose names begin with what you typed, so you can pick one.

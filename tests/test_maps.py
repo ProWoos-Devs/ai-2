@@ -193,6 +193,17 @@ def test_with_no_region_the_route_names_the_region_to_build(tmp_path, monkeypatc
     assert want in str(got.value)
 
 
+def test_two_regions_says_that_no_map_would_help_and_which_maps_are_here(tmp_path, monkeypatch):
+    said = maps.two_regions("London, Greater London", "Madrid", ("Greater London", False), ("Madrid", True))
+    assert said.startswith("London, Greater London and Madrid lie in different map regions (Greater London, Madrid). ")
+    assert "only inside one region" in said and "building another map does not change that" in said
+    assert said.endswith("Of the two, this computer has the map of Madrid.")
+    assert maps.two_regions("A", "B", ("X", True), ("Y", True)).endswith("This computer has both maps.")
+    monkeypatch.setenv("AI2_MAP_DIR", str(tmp_path / "maps"))
+    with pytest.raises(maps.MapError, match="This computer has neither of the two maps."):
+        maps.plan("Paris", "London")
+
+
 def test_one_town_the_list_knows_is_enough_and_none_keeps_the_old_message(tmp_path, monkeypatch):
     monkeypatch.setenv("AI2_MAP_DIR", str(tmp_path / "maps"))
     with pytest.raises(maps.MapError, match="Nairobi, Kenya is outside every map region AI-2 has.*africa/kenya"):

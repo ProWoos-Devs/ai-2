@@ -4,6 +4,9 @@ All notable changes to AI-2: the `ai-2` tool (semantic versions, matching the `a
 
 ## [Unreleased]
 
+### Changed
+- **Two places in different regions: the answer says what that means.** "How can I go from London to Madrid?" used to end with "A route across two regions is not possible yet", which left open whether building London's map would help. The answer of `ai-2 route` and of AI-2 Chat now says that AI-2 works out a route only inside one region, that building another map does not change that, and which of the two maps the computer has.
+
 ## [0.36.0] - 2026-12-09
 
 ### Added
