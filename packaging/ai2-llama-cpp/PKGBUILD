@@ -70,7 +70,7 @@ source=("llama.cpp::git+https://github.com/ggml-org/llama.cpp.git#tag=$_tag"
         "llama-$_tag-ui.tar.gz::https://github.com/ggml-org/llama.cpp/releases/download/$_tag/llama-$_tag-ui.tar.gz"
         'isa-check.sh')
 sha256sums=('SKIP'
-            '34086970c7d2b914cba714add3ed323916097e3376d3147d8e9b5c984ccf377a'
+            '5808e23802e2933cee37d8ac9a38acf1c6d1163620bb254b33df088af5956bf9'
             'SKIP')
 noextract=("llama-$_tag-ui.tar.gz")
 
