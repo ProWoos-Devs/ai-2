@@ -4,6 +4,8 @@ All notable changes to AI-2: the `ai-2` tool (semantic versions, matching the `a
 
 ## [Unreleased]
 
+## [0.37.0] - 2026-12-09
+
 ### Added
 - **Chat says which maps there are.** "What routes are available?" in AI-2 Chat was answered by the AI model from memory, which took "routes" for network routes and made something up. A short question about the maps or routes themselves ("Which maps do I have?", "¿Qué mapas hay?", "Welche Karten sind installiert?") is now answered by AI-2 itself, in the language of the question: the regions on this computer with the date of their data, a route question to try between two towns of one of them, and how to add a region, or that no map is installed yet. Only a question made of such words alone counts, so one about other maps or routes goes to the Knowledge Packs and the AI model as before.
 
