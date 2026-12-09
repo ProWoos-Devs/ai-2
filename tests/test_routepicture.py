@@ -25,7 +25,7 @@ def _texts(svg: str) -> list[str]:
 def test_the_picture_is_one_svg_with_the_ends_the_line_and_the_credits():
     svg = routepicture.svg(_route())
     root = ET.fromstring(svg)                       # well-formed XML, or this raises
-    assert root.tag == SVG + "svg" and root.get("viewBox") == "0 0 1000 720"
+    assert root.tag == SVG + "svg" and root.get("viewBox") == "0 0 1000 720" and root.get("width") == "100%"
     texts = _texts(svg)
     assert "A" in texts and "B" in texts and "N" in texts
     assert "Vivar del Cid" in texts and "Burgos" in texts, "both ends are named, without their province"

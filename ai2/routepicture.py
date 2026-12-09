@@ -228,7 +228,8 @@ def svg(route: dict) -> str:
     (ax, ay), (bx, by) = line[0], line[-1]
     a_name, b_name = _short(route["from"]), _short(route["to"])
 
-    out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{WIDTH}" height="{HEIGHT}" '
+    # no size in pixels: the picture fills whatever window shows it, whole and in proportion
+    out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" '
            f'viewBox="0 0 {WIDTH} {HEIGHT}" font-family="{FONT}">',
            f"<title>{escape(a_name)} - {escape(b_name)}</title>",
            f'<rect width="{WIDTH}" height="{HEIGHT}" fill="{PAPER}"/>',
@@ -255,21 +256,20 @@ def svg(route: dict) -> str:
 
     names = []        # drawn after the line and the marks, so they stay readable
     labels.reserve_line(line)
+    marks = []
     for km, (la, lo) in km_marks(points, route["km"]):
         x, y = frame.xy(la, lo)
         if math.hypot(x - ax, y - ay) < 16 or math.hypot(x - bx, y - by) < 16:
             continue
         out.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="4" fill="{PAPER}" stroke="{WAY}" stroke-width="2"/>')
         labels.reserve(x - 5, y - 5, x + 5, y + 5)
-        # beside the line where there is room, else on it: a mark's figure is never left out for the line
-        spot = labels.place(x, y, _number(km), 12, 8) or labels.place(x, y, _number(km), 12, 8, off_line=False)
-        if spot:
-            names.append(_text(spot[0], spot[1], _number(km), 12, fill=WAY, anchor=spot[2], weight="bold"))
+        marks.append((km, x, y))
 
     for label, x, y in ((a_name, ax, ay), (b_name, bx, by)):
         tx, ty, anchor = labels.place(x, y, label, 16, 16, must=True)
         names.append(_text(tx, ty, label, 16, anchor=anchor, weight="bold"))
 
+    # the towns before the marks' figures: where both want one spot, the name of a city says more
     ends = {maps.fold(a_name), maps.fold(b_name)}
     for town in route.get("towns", []):
         x, y = frame.xy(town["lat"], town["lon"])
@@ -284,6 +284,12 @@ def svg(route: dict) -> str:
             out.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="3" fill="{FAINT}"/>')
             labels.reserve(x - 4, y - 4, x + 4, y + 4)
             names.append(_text(spot[0], spot[1], town["name"], 13, fill=FAINT, anchor=spot[2]))
+
+    for km, x, y in marks:
+        # beside the line where there is room, else on it
+        spot = labels.place(x, y, _number(km), 12, 8) or labels.place(x, y, _number(km), 12, 8, off_line=False)
+        if spot:
+            names.append(_text(spot[0], spot[1], _number(km), 12, fill=WAY, anchor=spot[2], weight="bold"))
 
     out += names
     for letter, x, y, color in (("A", ax, ay, START), ("B", bx, by, END)):
