@@ -71,6 +71,22 @@ after the install.
 
 More in the wiki, [Knowledge Packs](https://github.com/ProWoos-Devs/ai-2/wiki/Knowledge-Packs).
 
+## Offline routes
+
+AI-2 works out a route between two places with no internet connection: on foot, by bicycle or by car, with the distance, the time and every turn by its street or path name. It needs the map of the region, built once on your own computer from OpenStreetMap data. Every region Geofabrik offers as a download can be built, anywhere in the world.
+
+```
+ai-2 maps available finland      # the regions whose path or name holds a word
+ai-2 maps build europe/finland   # build one and install it; needs the internet for the downloads
+ai-2 route "FROM" "TO"           # on foot; --bike or --car otherwise
+```
+
+In **AI-2 Chat**, ask the way you would ask a person, in English, Spanish, German or Polish, with "from ... to ..." and a word about going there. Chat answers a route question with the routing engine and the map, never with the AI model, and when the place lies outside every region on the computer the answer names the region to build. Each route is also saved as a GPX file, which a GPS or a map app on a phone can open, and every answer ends with the date of the map data.
+
+Building takes a while and grows with the size of the map data: on the 2011 reference laptop a region with 81 MB of map data took four and a half minutes, and one with 199 MB took 15 minutes. Both places of a route must be on the same region. Routes came with ai-2 0.33.0, and on a system installed from an older image `ai-2 update` brings them.
+
+More in the wiki, [Offline Routes](https://github.com/ProWoos-Devs/ai-2/wiki/Offline-Routes).
+
 ## AI-2 Gopher and Firefox
 
 AI-2 Chat opens in the [AI-2 Gopher app](https://github.com/rafael-minuesa/AI-2-gopher), which comes on every AI-2. The same app searches the Knowledge Packs, browses Gopher menus, and keeps bookmarks and history.
@@ -114,11 +130,12 @@ ai-2 wizard          # the guided setup, re-runnable any time
 ai-2 doc search      # ask the Knowledge Packs and your own documents (the Search Knowledge Packs menu entry)
 ai-2 knowledge browse # see the Knowledge Packs there are, install or update by number
 ai-2 chat            # start the local AI if needed and open the chat in the AI-2 Gopher app (--terminal on a slow machine)
+ai-2 route "FROM" "TO" # a route between two places with no internet, on foot, --bike or --car
 ai-2 update          # update AI-2, the engine, the model catalog and the system in one step
 ai-2 doctor          # check engine, model, tuning, services, repository key, disk, battery, temperature
 ```
 
-Everything else, 27 commands in all, from `ai-2 detect` to `ai-2 transcribe`, is in the wiki,
+Everything else, 32 commands in all, from `ai-2 detect` to `ai-2 transcribe`, is in the wiki,
 [Commands](https://github.com/ProWoos-Devs/ai-2/wiki/Commands). `AI-2` works as a synonym for `ai-2` everywhere.
 
 ### Using the local AI from other apps
@@ -138,16 +155,15 @@ Which machine can be the server is a question for the AI Score, not the tier. On
   removes one.
 - `ai2-llama-cpp`, the engine, one package for every CPU class: llama.cpp from one pinned release, built for plain x86-64, plus one CPU backend module per instruction-set level (x64, sse42, sandybridge, ivybridge, piledriver, haswell, ...); ggml scores the modules against the CPU at start and loads the best, x64 always qualifying. Before it ships, every file that must run on a pure-SSE2 machine is disassembled against that instruction set, and the constructors every module runs at load are checked the same way, because a single stray SSE4.1 instruction crashes an old machine. `ai-2 benchmark` records which module ran.
 - `ai2-whisper-cpp`, the speech-to-text engine for `ai-2 transcribe`, from one pinned whisper.cpp release with its own ggml, no ffmpeg linked in. One package for every CPU: like ggml in llama.cpp, it picks the CPU build at start, and the same gate checks every binary and every CPU module before it ships.
+- `ai2-valhalla`, the routing engine for `ai-2 route`, from one pinned Valhalla release. It is not installed with `ai-2`: the first `ai-2 maps build` installs it.
 
 ## Status
 
-AI-2 0.19.0. Tested on two older AMD laptops and through complete QEMU installs. The ISO boots and installs in
-BIOS/MBR and UEFI/GPT modes, a setup wizard runs at the first login, and three Knowledge Packs answer offline from
-the moment it is installed. Hardware detection, tier tuning, AI Score benchmarking, model recommendations, health
-reports, speech to text and the workflow profiles are implemented; `ai-2 workflow install` downloads a profile's
-models and prints its packages as a pacman line rather than installing them. Validation details live in the
-[Wiki](https://github.com/ProWoos-Devs/ai-2/wiki/Validated-Hardware); bugs and ideas belong in
-[Issues](https://github.com/ProWoos-Devs/ai-2/issues).
+AI-2 is a rolling release. The current version and what changed in each one are in the [CHANGELOG](CHANGELOG.md), the current image is on the [Releases page](https://github.com/ProWoos-Devs/ai-2/releases), and an installed system gets every new version with `ai-2 update`.
+
+Validated on two older AMD laptops, from 2011 and 2016, and through complete QEMU installs of every image. The ISO boots and installs in BIOS/MBR and UEFI/GPT modes, a setup wizard runs at the first login, and three Knowledge Packs answer offline from the moment it is installed, with more in the community catalog that install by name.
+
+Hardware detection, tier tuning, AI Score benchmarking, model recommendations, health reports, chat in the AI-2 Gopher app, speech to text, offline routes and the workflow profiles are implemented; `ai-2 workflow install` downloads a profile's models and prints its packages as a pacman line rather than installing them. Validation details live in the [Wiki](https://github.com/ProWoos-Devs/ai-2/wiki/Validated-Hardware); bugs and ideas belong in [Issues](https://github.com/ProWoos-Devs/ai-2/issues).
 
 ## For people who clone the repo
 
