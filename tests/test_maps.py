@@ -1,17 +1,11 @@
-"""ai-2 maps and ai-2 route (ai2/maps.py): catalog, install, place lookup,
+"""ai-2 maps and ai-2 route (ai2/maps.py): place lookup,
 choice of region, and the route as printed and saved. Valhalla itself is
 exercised only by the last test, where the engine and a real region exist."""
-import hashlib
-import http.server
-import importlib.resources
 import importlib.util
-import io
 import json
 import os
 import pathlib
 import sqlite3
-import tarfile
-import threading
 
 import pytest
 
@@ -20,30 +14,11 @@ from ai2 import maps
 SQUARE = "sq\n1\n 0.0 40.0\n 2.0 40.0\n 2.0 42.0\n 0.0 42.0\nEND\nEND\n"
 
 
-# ------------------------------------------------------------------ catalog
-
-def test_catalog_entries_are_complete_and_their_outlines_ship():
-    for e in maps.load_catalog():
-        for key in ("id", "name", "country", "file", "url", "sha256", "size_bytes",
-                    "unpacked_bytes", "osm_data_current_to", "valhalla", "outline", "outline_sha256"):
-            assert e.get(key), (e.get("id"), key)
-        assert e["url"].startswith("https://") and e["url"].endswith("/" + e["file"])
-        assert len(e["sha256"]) == 64
-        text = maps.outline_text(e).encode()
-        assert hashlib.sha256(text).hexdigest() == e["outline_sha256"], e["id"]
-        assert maps.read_poly(text.decode())
-
-
-def test_the_outline_files_are_package_data():
+def test_the_geofabrik_outlines_are_package_data():
     import tomllib
     data = tomllib.loads(pathlib.Path("pyproject.toml").read_text())
-    assert "data/maps/*.poly" in data["tool"]["setuptools"]["package-data"]["ai2"]
     assert "data/maps/*.json.gz" in data["tool"]["setuptools"]["package-data"]["ai2"]
-
-
-def test_catalog_outline_names_a_point_in_castilla_y_leon_and_not_madrid():
-    assert [e["id"] for e in maps.catalog_regions_for(42.34, -3.70)] == ["castilla-y-leon"]
-    assert maps.catalog_regions_for(40.4168, -3.7038) == []
+    assert "data/maps/*.sqlite" in data["tool"]["setuptools"]["package-data"]["ai2"]
 
 
 @pytest.mark.parametrize("lat, lon, path", [
@@ -120,7 +95,7 @@ def test_inside_with_a_hole():
 # ------------------------------------------------------------ a fake region
 
 def _places_db(path, rows):
-    """The schema tools/build-map-region.py writes."""
+    """The schema ai2/mapbuild.py writes."""
     db = sqlite3.connect(path)
     db.executescript("""
         CREATE TABLE places(id INTEGER PRIMARY KEY, name TEXT NOT NULL, lat REAL NOT NULL,
@@ -149,118 +124,11 @@ ROWS = [
     (9, "León", 41.6, 1.4, "P", "PPLA2", "55", "09", 120_000, []),
     (10, "León", 41.7, 1.5, "P", "PPL", "55", "09", 30, []),
     (11, "Fuera", 45.0, 5.0, "P", "PPL", "55", "09", 50, []),
+    (12, "Paris", 41.3, 1.4, "S", "BLDG", "55", "09", 0, []),          # buildings, no town of that name
+    (13, "Paris", 43.2, -4.2, "S", "HTL", "39", "", 0, []),
+    (14, "Reus", 41.1, 1.0, "S", "BLDG", "55", "09", 0, []),           # the town Reus lies inside the square
+    (15, "Reus", 41.2, 1.2, "S", "RSTN", "55", "09", 0, []),
 ]
-
-
-def _region_files(tmp, region_id="castilla-y-leon", extra=None, bad_member=None):
-    """A complete region archive in the format of tools/build-map-region.py."""
-    src = tmp / "src"
-    src.mkdir(parents=True, exist_ok=True)
-    (src / "tiles.tar").write_bytes(b"pretend tiles")
-    _places_db(src / "places.sqlite", ROWS)
-    (src / "region.poly").write_text(SQUARE)
-    (src / "NOTICE.txt").write_text("credits\n")
-    files = {n: {"bytes": (src / n).stat().st_size,
-                 "sha256": hashlib.sha256((src / n).read_bytes()).hexdigest()}
-             for n in ("tiles.tar", "places.sqlite", "region.poly", "NOTICE.txt")}
-    if bad_member:
-        files[bad_member]["sha256"] = "0" * 64
-    (src / "manifest.json").write_text(json.dumps({
-        "format": 1, "region": region_id, "name": "Castilla y León",
-        "osm_data_current_to": "2026-12-01T20:58:13Z", "files": files}))
-    raw = io.BytesIO()
-    with tarfile.open(fileobj=raw, mode="w") as tar:
-        for n in maps.MEMBERS:
-            tar.add(src / n, n)
-        if extra:
-            info = tarfile.TarInfo(extra)
-            info.size = 1
-            tar.addfile(info, io.BytesIO(b"x"))
-    try:
-        from compression import zstd
-    except ImportError:                    # before Python 3.14: the zstd program
-        import subprocess
-        return subprocess.run(["zstd", "-cq"], input=raw.getvalue(), capture_output=True, check=True).stdout
-    return zstd.compress(raw.getvalue())
-
-
-@pytest.fixture
-def served(tmp_path):
-    root = tmp_path / "www"
-    root.mkdir()
-
-    class Quiet(http.server.SimpleHTTPRequestHandler):
-        def log_message(self, *a):
-            pass
-
-    httpd = http.server.HTTPServer(("127.0.0.1", 0), lambda *a, **k: Quiet(*a, directory=str(root), **k))
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    yield f"http://127.0.0.1:{httpd.server_port}", root
-    httpd.shutdown()
-
-
-def _entry(url, data, file="map-test.tar.zst"):
-    return {"id": "castilla-y-leon", "name": "Castilla y León", "file": file, "url": f"{url}/{file}",
-            "sha256": hashlib.sha256(data).hexdigest(), "size_bytes": len(data), "unpacked_bytes": 10_000,
-            "osm_data_current_to": "2026-12-01T20:58:13Z"}
-
-
-def test_pull_installs_a_checked_region_and_remove_deletes_it(tmp_path, served, monkeypatch):
-    url, root = served
-    data = _region_files(tmp_path)
-    (root / "map-test.tar.zst").write_bytes(data)
-    monkeypatch.setenv("AI2_MAP_DIR", str(tmp_path / "maps"))
-    path = maps.pull(_entry(url, data))
-    assert sorted(os.listdir(path)) == sorted([*maps.MEMBERS, "no-tiles", "installed.json"])
-    assert not (tmp_path / "maps" / "map-test.tar.zst").exists(), "the download is removed once unpacked"
-    (have,) = maps.installed()
-    assert have["id"] == "castilla-y-leon" and have["archive_sha256"] == hashlib.sha256(data).hexdigest()
-    maps.remove("castilla-y-leon")
-    assert maps.installed() == []
-
-
-@pytest.mark.parametrize("kind", ["bad_member", "other_region", "extra_member", "bad_archive_hash"])
-def test_pull_refuses_a_region_that_does_not_check_out_and_keeps_the_old_one(tmp_path, served, monkeypatch, kind):
-    url, root = served
-    monkeypatch.setenv("AI2_MAP_DIR", str(tmp_path / "maps"))
-    good = _region_files(tmp_path / "good")
-    (root / "map-test.tar.zst").write_bytes(good)
-    maps.pull(_entry(url, good))
-    bad = {"bad_member": lambda: _region_files(tmp_path / "b", bad_member="tiles.tar"),
-           "other_region": lambda: _region_files(tmp_path / "b", region_id="galicia"),
-           "extra_member": lambda: _region_files(tmp_path / "b", extra="../evil"),
-           "bad_archive_hash": lambda: good + b"tail"}[kind]()
-    (root / "map-new.tar.zst").write_bytes(bad)
-    entry = _entry(url, bad, "map-new.tar.zst")
-    if kind == "bad_archive_hash":
-        entry["sha256"] = hashlib.sha256(good).hexdigest()
-    with pytest.raises((maps.MapError, RuntimeError)):
-        maps.pull(entry)
-    (have,) = maps.installed()
-    assert have["archive_sha256"] == hashlib.sha256(good).hexdigest(), "the old copy stays"
-    assert sorted(os.listdir(tmp_path / "maps")) == ["castilla-y-leon"], "nothing half-made is left"
-
-
-def test_pull_unpacks_with_the_zstd_program_before_python_3_14(tmp_path, served, monkeypatch):
-    url, root = served
-    data = _region_files(tmp_path)
-    (root / "map-test.tar.zst").write_bytes(data)
-    monkeypatch.setenv("AI2_MAP_DIR", str(tmp_path / "maps"))
-    monkeypatch.setitem(__import__("sys").modules, "compression", None)   # as on Python 3.12
-    path = maps.pull(_entry(url, data))
-    assert sorted(os.listdir(path)) == sorted([*maps.MEMBERS, "no-tiles", "installed.json"])
-    (root / "map-bad.tar.zst").write_bytes(b"not zstd at all")
-    with pytest.raises(maps.MapError):
-        maps.pull(_entry(url, b"not zstd at all", "map-bad.tar.zst"))
-    (have,) = maps.installed()
-    assert have["archive_sha256"] == hashlib.sha256(data).hexdigest(), "the old copy stays"
-
-
-def test_pull_refuses_plain_http_to_another_machine(tmp_path, monkeypatch):
-    monkeypatch.setenv("AI2_MAP_DIR", str(tmp_path / "maps"))
-    entry = _entry("http://example.org", b"x")
-    with pytest.raises(maps.MapError, match="https"):
-        maps.pull(entry)
 
 
 @pytest.fixture
@@ -302,6 +170,85 @@ def test_a_partial_name_is_never_taken_without_asking(region):
         maps.resolve("Viv", region)
 
 
+# ------------------------------------------------------- the world town list
+
+def test_the_world_list_finds_a_town_by_any_of_its_latin_names():
+    assert {"helsinki", "munich", "munchen", "monaco di baviera"} <= maps.world_known(
+        ["helsinki", "munich", "munchen", "monaco di baviera", "no such town at all"])
+    assert maps.world_places("München")[0]["name"] == "Munich"
+    assert maps.world_places("nowhere at all, really") == []
+
+
+@pytest.mark.parametrize("origin, destination, want", [
+    ("Helsinki", "Espoo", "Their region can be built on this computer: ai-2 maps build europe/finland"),
+    ("Nairobi", "Mombasa", "ai-2 maps build africa/kenya"),
+    ("Toledo", "Talavera de la Reina", "ai-2 maps build europe/spain/castilla-la-mancha"),   # Spain, not Ohio
+    ("Paris", "London", "lie in different map regions (Ile-de-France, Greater London)"),   # not Arkansas
+    ("Kraków", "Zakopane", "Kraków, Województwo małopolskie and Zakopane"),                # no <br /> in the name
+])
+def test_with_no_region_the_route_names_the_region_to_build(tmp_path, monkeypatch, origin, destination, want):
+    monkeypatch.setenv("AI2_MAP_DIR", str(tmp_path / "maps"))
+    with pytest.raises(maps.MapError) as got:
+        maps.plan(origin, destination)
+    assert want in str(got.value)
+
+
+def test_two_regions_says_that_no_map_would_help_and_which_maps_are_here(tmp_path, monkeypatch):
+    said = maps.two_regions("London, Greater London", "Madrid", ("Greater London", False), ("Madrid", True))
+    assert said.startswith("London, Greater London and Madrid lie in different map regions (Greater London, Madrid). ")
+    assert "only inside one region" in said and "building another map does not change that" in said
+    assert said.endswith("Of the two, this computer has the map of Madrid.")
+    assert maps.two_regions("A", "B", ("X", True), ("Y", True)).endswith("This computer has both maps.")
+    monkeypatch.setenv("AI2_MAP_DIR", str(tmp_path / "maps"))
+    with pytest.raises(maps.MapError, match="This computer has neither of the two maps."):
+        maps.plan("Paris", "London")
+
+
+def test_one_town_the_list_knows_is_enough_and_none_keeps_the_old_message(tmp_path, monkeypatch):
+    monkeypatch.setenv("AI2_MAP_DIR", str(tmp_path / "maps"))
+    with pytest.raises(maps.MapError, match="Nairobi, Kenya is outside every map region AI-2 has.*africa/kenya"):
+        maps.plan("Nairobi", "Some hamlet nobody lists")
+    with pytest.raises(maps.MapError, match="No map region is installed"):
+        maps.plan("Some hamlet nobody lists", "Another one")
+
+
+def test_a_place_of_an_installed_region_and_a_town_elsewhere(region, monkeypatch):
+    """Burgos is found in the installed region (whose square outline sits at
+    41.5, 1.0 in the test data); Helsinki only in the world list."""
+    with pytest.raises(maps.MapError, match="lie in different map regions"):
+        maps.plan("Burgos", "Helsinki")
+
+
+def test_a_town_elsewhere_beats_buildings_of_its_name(region):
+    """The installed lists know "Paris" only as buildings, so Paris the town is
+    meant; typed as an answer writes it, the building is kept."""
+    with pytest.raises(maps.MapError, match="Paris, Ile-de-France and London, Greater London lie in different"):
+        maps.plan("Paris", "London")
+    with pytest.raises(maps.MapError, match="Paris, Ile-de-France and Burgos, .* lie in different"):
+        maps.plan("Paris", "Burgos")
+    assert maps.resolve("Paris, Cantabria", region)["id"] == 13
+    with pytest.raises(maps.MapError, match='"Reus" could be more than one place'):
+        maps.resolve("Reus", region)            # its town is inside an installed region: still asked about
+
+
+def test_the_tool_keeps_latin_names_only(tmp_path):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("world_places", "tools/world-places.py")
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    line = "\t".join(["2643743", "London", "London", "Londres,Londra,Лондон,ロンドン", "51.50853", "-0.12574",
+                      "P", "PPLC", "GB", "", "ENG", "", "", "", "8961989", "", "25", "Europe/London", "2024-01-01"])
+    (row,) = tool.rows(line)
+    assert row[:6] == (2643743, "London", 51.509, -0.126, "GB", 8961989)
+    assert row[6] == ["london", "londra", "londres"], "Cyrillic and Japanese names left out"
+    out = tmp_path / "w.sqlite"
+    assert tool.write(line + "\n", out, source="test") == 1
+    import sqlite3
+    db = sqlite3.connect(out)
+    assert sorted(k for (k,) in db.execute("SELECT key FROM names")) == ["london", "londra", "londres"]
+    assert "GeoNames" in db.execute("SELECT value FROM meta WHERE key = 'credit'").fetchone()[0]
+
+
 def test_coordinates_need_no_place_list():
     p = maps.resolve("42.42308, -3.68008", [])
     assert (p["lat"], p["lon"]) == (42.42308, -3.68008)
@@ -309,14 +256,10 @@ def test_coordinates_need_no_place_list():
         maps.resolve("Burgos", [])
 
 
-def test_region_for_names_the_region_to_pull(region, monkeypatch):
+def test_region_for_names_the_region_to_build(region, monkeypatch):
     a, b = maps.resolve("Burgos", region), maps.resolve("Vivar del Cid", region)
     assert maps.region_for(a, b, region)["id"] == "castilla-y-leon"
     outside = maps.resolve("Fuera", region)
-    monkeypatch.setattr(maps, "catalog_regions_for", lambda lat, lon: [{"id": "provence", "name": "Provence"}])
-    with pytest.raises(maps.MapError, match="ai-2 maps pull provence"):
-        maps.region_for(a, outside, region)
-    monkeypatch.setattr(maps, "catalog_regions_for", lambda lat, lon: [])
     monkeypatch.setattr(maps, "geofabrik_region_for", lambda lat, lon: {"path": "europe/somewhere"})
     with pytest.raises(maps.MapError, match="can be built on this computer: ai-2 maps build europe/somewhere"):
         maps.region_for(a, outside, region)
@@ -357,15 +300,16 @@ def test_gpx_is_saved_where_the_routes_go(tmp_path, monkeypatch):
 
 def test_the_commands_are_wired(region, monkeypatch, capsys):
     from ai2 import cli
-    monkeypatch.setattr(maps, "load_catalog", lambda: [])
     assert cli.main(["maps", "list"]) == 0
     assert "castilla-y-leon" in capsys.readouterr().out
     assert cli.main(["route", "Burgos", "Nowhere-at-all", "--no-gpx"]) == 1
     assert 'No place called "Nowhere-at-all"' in capsys.readouterr().err
     monkeypatch.setattr(maps, "plan", lambda *a, **k: dict(ROUTE))
-    assert cli.main(["route", "a", "b", "--bike", "--json", "--no-gpx"]) == 0
+    assert cli.main(["route", "a", "b", "--bike", "--json", "--no-gpx", "--no-picture"]) == 0
     out = json.loads(capsys.readouterr().out)
-    assert out["km"] == 10.24 and "points" not in out and out["gpx"] is None
+    assert out["km"] == 10.24 and "points" not in out and out["gpx"] is None and out["picture"] is None
+    assert cli.main(["maps", "remove", "castilla-y-leon"]) == 0
+    assert "Removed" in capsys.readouterr().out and maps.installed() == []
 
 
 # ---------------------------------------------------- the real engine, if here

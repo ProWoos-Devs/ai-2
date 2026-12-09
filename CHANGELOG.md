@@ -7,6 +7,31 @@ All notable changes to AI-2: the `ai-2` tool (semantic versions, matching the `a
 ### Added
 - **Maintainers also get a pull request when Valhalla, the routing engine, publishes a newer stable release.** engine-watch now reads `ai2-valhalla`'s pin too. Its checklist adds what a Valhalla update needs beyond the build: the map builder moved to the same version, the bindings patch and the protobuf and abseil pins, and whether map regions built with the old version still route or must be rebuilt.
 
+## [0.37.0] - 2026-12-09
+
+### Added
+- **Chat says which maps there are.** "What routes are available?" in AI-2 Chat was answered by the AI model from memory, which took "routes" for network routes and made something up. A short question about the maps or routes themselves ("Which maps do I have?", "¿Qué mapas hay?", "Welche Karten sind installiert?") is now answered by AI-2 itself, in the language of the question: the regions on this computer with the date of their data, a route question to try between two towns of one of them, and how to add a region, or that no map is installed yet. Only a question made of such words alone counts, so one about other maps or routes goes to the Knowledge Packs and the AI model as before.
+
+### Changed
+- **Two places in different regions: the answer says what that means.** "How can I go from London to Madrid?" used to end with "A route across two regions is not possible yet", which left open whether building London's map would help. The answer of `ai-2 route` and of AI-2 Chat now says that AI-2 works out a route only inside one region, that building another map does not change that, and which of the two maps the computer has.
+- **AI-2 Help knows about routes, and about AI-2 as it is today.** The Knowledge Pack that comes with AI-2 is rebuilt as revision 3 (`ai2-help 2026.12.09-3`): the manual pages as they stand now, 17 instead of 13, with three new topics on routes with no internet (how to ask for one, how to get the map of a region and see which maps are installed, what to do when a route cannot be worked out). Revision 2 dated from September and said nothing about routes, the Knowledge Pack creator, the AI-2 Gopher app or Firefox. 22 documents and 203 parts, built with ai-2 0.36.0. On the outside set of 20 questions it finds the answer first for 13 and among the first three for 18, the same as revision 2; of eight route questions written with the topics, a routes document is first for 7 and among the first three for all 8.
+
+## [0.36.0] - 2026-12-09
+
+### Added
+- **A picture of every route.** `ai-2 route` and a route in AI-2 Chat now save, beside the GPX file and under the same name, an SVG picture of the way: its line with A at the start and B at the end, a mark every few kilometers, the towns near it from the region's place list, a scale and north, with the sentence of the answer, the date of the map data and the credits. It is drawn by AI-2 itself from the route, so it needs no download and no other program, and Firefox opens it. It is a sketch of where the way runs, not a map: the roads around the route are not drawn. `--no-picture` saves none, and `--json` gives its path as `picture`.
+
+## [0.35.0] - 2026-12-05
+
+### Added
+- **A route question names the map to build, even with no map installed.** AI-2 now carries a list of the world's towns with at least 1,000 people (GeoNames, 172,239 towns, 19 MB installed). When a place is in no installed map, or no map is installed at all, `ai-2 route` and AI-2 Chat find it there and give the command for its region: "How far is it from Helsinki to Espoo?" answers `ai-2 maps build europe/finland`, where Chat used to pass the question to the AI model, which made up a way. A town counts in Chat when written with a capital. When a name fits towns in several countries, the two towns nearest each other are taken, leaving out any less than a tenth the size of the largest of that name ("from Toledo to Madrid" is Toledo in Spain, not in Ohio). Two towns in different regions get the answer that a route across two regions is not possible yet. A name an installed map knows only as a building or a spot is taken as the town elsewhere ("from Paris to London" with Spain's regions installed is Paris in France, not a building called Paris in Madrid). Villages under 1,000 people are not in the list.
+
+### Changed
+- **`ai-2 maps available` says what a build takes.** Under the list it now says that each region is built on this computer from Geofabrik's OpenStreetMap data, with two measured builds on a 2011 laptop with 4 GB of memory: Madrid (81 MB of map data) in four and a half minutes at most 805 MiB, and Andalucía (199 MB) in 15 minutes at 1,258 MiB. The Offline Routes page of the manual gives the same figures.
+
+### Removed
+- **`ai-2 maps pull` and the Castilla y León download.** AI-2 publishes no map data: every region, wherever it is, is built on the user's own computer with `ai-2 maps build`, from Geofabrik's list that `ai-2 maps available` shows. `ai-2 maps list` now shows only the regions on this computer, and a region already installed with `pull` keeps working. The publishing tool `tools/build-map-region.py` and the catalog `ai2/data/maps.yml` are gone with it.
+
 ## [0.34.0] - 2026-12-04
 
 ### Added

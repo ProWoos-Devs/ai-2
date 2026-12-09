@@ -1,5 +1,5 @@
-"""Building the map data of one region for offline routing: the steps
-shared by `ai-2 maps build` and tools/build-map-region.py.
+"""Building the map data of one region for offline routing, the steps
+`ai-2 maps build` runs.
 
 From a region's path on Geofabrik's download server (europe/spain/madrid)
 and its country: the OpenStreetMap extract, Geofabrik's outline, the
@@ -429,7 +429,7 @@ Place names (places.sqlite)
 From GeoNames (https://www.geonames.org/), licensed under Creative Commons Attribution 4.0: https://creativecommons.org/licenses/by/4.0/
 Source files: {geonames_url} (last modified {geonames_date}), and for the names of regions and provinces in {language}, {alt_url} (last modified {alt_date}) and {info_url}. Changed by AI-2: converted to SQLite, some columns left out, regions and provinces named in {language}, a search key added for every name, and each place marked as inside or outside the region outline.
 
-Built with https://github.com/ProWoos-Devs/ai-2 tools/build-map-region.py.
+Built on this computer by ai-2 maps build (https://github.com/ProWoos-Devs/ai-2).
 """
 
 
