@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Watch the stable releases of the two engines AI-2 packages and propose a pin
-bump as a pull request, one branch and one PR per engine.
+"""Watch the stable releases of the engines AI-2 packages (llama.cpp, whisper.cpp,
+Valhalla) and propose a pin bump as a pull request, one branch and one PR per engine.
 
     engine-watch.py check            which engine has a newer stable release (read-only)
     engine-watch.py update [--dry-run] [--run-tests]
@@ -13,6 +13,10 @@ published by hand, as for every engine bump so far.
 
 Stable means the release GitHub marks as latest (/releases/latest). For
 llama.cpp that skips the nightly b-tags, which are prereleases since v1.0.0.
+
+Two pin forms are understood. The ggml engines pin `_tag=` with
+`pkgver=${_tag#v}` or `${_tag#b}`; Valhalla's tags have no prefix (3.9.3), so its
+PKGBUILD pins `pkgver=` itself and the source line takes `#tag=$pkgver`.
 """
 import argparse
 import json
@@ -30,6 +34,7 @@ BASE = "main"
 BODY_LIMIT = 60000                                     # GitHub refuses PR bodies over 65536 characters
 NOTES_LIMIT = 30000
 HINT_LINES = 60
+GGML_VM = "KVM guest without SSSE3, SSE4 or AVX: the engine runs and loads `libggml-cpu-x64.so`."
 
 ENGINES = {
     "llama-cpp": {
@@ -39,6 +44,7 @@ ENGINES = {
         "branch": "engine/llama-cpp",
         # files whose engine command-line flags the release notes are searched for
         "flag_sources": ["ai2/runtime.py", "ai2/persona.py"],
+        "vm_check": GGML_VM,
         "checks": [
             "Search quality: replay the 270 questions on the x64 (plain SSE2) variant, the one RMM-PC runs, and compare the decisions with the pinned build.",
             "Search cutoffs: `CHAT_MATCH` (0.45) in `ai2/gopher.py` and `ROUNDING_MARGIN` (0.0035) in `ai2/packsig.py` still hold on the new vectors.",
@@ -52,14 +58,36 @@ ENGINES = {
         "pkgbuild": "packaging/ai2-whisper-cpp/PKGBUILD",
         "branch": "engine/whisper-cpp",
         "flag_sources": ["ai2/speech.py"],
+        "vm_check": GGML_VM,
         "checks": [
             "Transcription: `ai-2 transcribe` of the same recording on RMM-PC, text and time against the pinned build.",
             "The whisper-cli flags in `ai2/speech.py` are still accepted.",
         ],
     },
+    "valhalla": {
+        "package": "ai2-valhalla",
+        "repo": "valhalla/valhalla",
+        "pkgbuild": "packaging/ai2-valhalla/PKGBUILD",
+        "branch": "engine/valhalla",
+        # the map builder calls valhalla_build_tiles from the pyvalhalla wheel
+        "flag_sources": ["ai2/mapbuild.py"],
+        "checks": [
+            "The map builder moves to the same version: `VALHALLA`, `WHEEL`, `WHEEL_URL` and `WHEEL_SHA256` in "
+            "`ai2/mapbuild.py` name this release's pyvalhalla wheel, its sha256 checked against PyPI's. "
+            "The router and the tiles it reads must come from one Valhalla version.",
+            "`routing-only-bindings.patch` still applies, and the Python module needs only zlib, lz4, "
+            "libstdc++ and glibc (`readelf -d`, NEEDED).",
+            "The protobuf and abseil pins (`_protobuf`, `_absl`) still build with this release.",
+            "Map regions carry the Valhalla version that built them (`valhalla` in `ai2/data/maps.yml` and in "
+            "each region's manifest): either regions built with the pinned version still route on the new engine, "
+            "or every published region is rebuilt and its entry raised in the same release.",
+            "RMM-PC: a region built with the new builder routes on foot, by bike and by car, distances against "
+            "the pinned build, and `ai-2 maps build` of a small region completes.",
+        ],
+    },
 }
 
-TAG_RE = re.compile(r"^([vb])(\d+(?:\.\d+)*)$")
+TAG_RE = re.compile(r"^([vb]?)(\d+(?:\.\d+)*)$")
 HINT_RE = re.compile(r"\b(avx\w*|sse\w*|ssse3|f16c|fma|x86\w*|x64|cpu\w*|ggml-cpu\w*|remov\w*|deprecat\w*|"
                      r"break\w*|drop\w*|renam\w*|gguf)\b", re.I)
 FLAG_LITERAL_RE = re.compile(r"""["'](-{1,2}[A-Za-z][A-Za-z0-9-]*)(?=["'=])""")
@@ -73,34 +101,44 @@ class WatchError(Exception):
 # ---------------------------------------------------------------- versions
 
 def parse_tag(tag):
-    """'v1.0.0' -> ('v', (1, 0, 0)); 'b10398' -> ('b', (10398,)). Anything else is refused."""
+    """'v1.0.0' -> ('v', (1, 0, 0)); 'b10398' -> ('b', (10398,)); '3.9.3' -> ('', (3, 9, 3)).
+    Anything else is refused."""
     m = TAG_RE.match(tag or "")
     if not m:
-        raise WatchError(f"unexpected tag format {tag!r} (expected v1.2.3 or b12345)")
+        raise WatchError(f"unexpected tag format {tag!r} (expected v1.2.3, b12345 or 1.2.3)")
     return m.group(1), tuple(int(x) for x in m.group(2).split("."))
 
 
 def read_pins(text):
-    """The pin of an engine PKGBUILD: _tag, the prefix pkgver strips, pkgrel, epoch."""
+    """The pin of an engine PKGBUILD: the tag, the prefix pkgver strips, which line holds
+    the tag (`_tag` or `pkgver`), pkgrel, epoch."""
     def one(pattern, what):
         found = re.findall(pattern, text, re.M)
         if len(found) != 1:
             raise WatchError(f"PKGBUILD: expected one {what} line, found {len(found)}")
         return found[0]
-    tag = one(r"^_tag=(\S+)$", "_tag=")
-    strip = one(r"^pkgver=\$\{_tag#([vb])\}$", "pkgver=${_tag#v} or ${_tag#b}")
-    if not tag.startswith(strip):
-        raise WatchError(f"PKGBUILD: pkgver strips {strip!r} but _tag is {tag!r}")
+    if re.search(r"^_tag=", text, re.M):
+        tag = one(r"^_tag=(\S+)$", "_tag=")
+        strip = one(r"^pkgver=\$\{_tag#([vb])\}$", "pkgver=${_tag#v} or ${_tag#b}")
+        if not tag.startswith(strip):
+            raise WatchError(f"PKGBUILD: pkgver strips {strip!r} but _tag is {tag!r}")
+        line = "_tag"
+    else:                                               # Valhalla: the bare tag is pkgver
+        tag = one(r"^pkgver=(\S+)$", "pkgver=")
+        if parse_tag(tag)[0]:
+            raise WatchError(f"PKGBUILD: pkgver={tag} without a _tag= line must be a bare version")
+        one(r"^source=\(.*#tag=\$pkgver[\"']", "source=(...#tag=$pkgver")
+        strip, line = "", "pkgver"
     parse_tag(tag)
     rel = int(one(r"^pkgrel=(\d+)$", "pkgrel="))
     epochs = re.findall(r"^epoch=(\d+)$", text, re.M)
     if len(epochs) > 1:
         raise WatchError("PKGBUILD: more than one epoch= line")
-    return {"tag": tag, "strip": strip, "pkgrel": rel, "epoch": int(epochs[0]) if epochs else 0}
+    return {"tag": tag, "strip": strip, "line": line, "pkgrel": rel, "epoch": int(epochs[0]) if epochs else 0}
 
 
 def version_string(pins):
-    ver = pins["tag"][1:]
+    ver = pins["tag"][len(pins["strip"]):]
     return f"{pins['epoch']}:{ver}-{pins['pkgrel']}" if pins["epoch"] else f"{ver}-{pins['pkgrel']}"
 
 
@@ -113,14 +151,15 @@ def is_newer(old_tag, new_tag):
 
 
 def bump(text, new_tag):
-    """The PKGBUILD pinned to new_tag: _tag and pkgrel=1. Only forward and only within the
+    """The PKGBUILD pinned to new_tag: _tag (or pkgver) and pkgrel=1. Only forward and only within the
     pin's tag scheme, so pacman always reads the new version as newer and no epoch is ever
     needed. An epoch would put a colon in the package file name, which GitHub renames on
     upload, and the [ai2] repository is a set of GitHub release assets."""
     old = read_pins(text)
     if not is_newer(old["tag"], new_tag):
         raise WatchError(f"{new_tag} is not newer than the pinned {old['tag']}")
-    out = re.sub(r"^_tag=\S+$", f"_tag={new_tag}", text, count=1, flags=re.M)
+    key = old["line"]
+    out = re.sub(rf"^{key}=\S+$", f"{key}={new_tag}", text, count=1, flags=re.M)
     out = re.sub(r"^pkgrel=\d+$", "pkgrel=1", out, count=1, flags=re.M)
     new = read_pins(out)
     assert new["tag"] == new_tag and new["epoch"] == old["epoch"]
@@ -213,16 +252,17 @@ def pr_body(name, cfg, release, old, new, mentions, tests=None, run_url=None):
          "", f"Release notes: {url}", "",
          "This PR only moves the pin. Nothing reaches users until the package is built, gated and signed by hand.", "",
          "## What the commit changes", "",
-         f"`{cfg['pkgbuild']}`: `_tag={new['tag']}`, `pkgrel=1`, "
+         f"`{cfg['pkgbuild']}`: `{new['line']}={new['tag']}`, `pkgrel=1`, "
          f"version {version_string(old)} to {version_string(new)}."]
     if rel != new["tag"]:
         L += ["", f"{rel} is tag {new['tag']}, the same commit. The pin keeps the {new['strip']}-tags, so pacman "
                   f"reads {version_string(new)} as newer than {version_string(old)} with no epoch. An epoch would "
                   "put a colon in the file name, which GitHub release assets do not keep."]
     L += ["", "## Before merging", "",
-          f"- [ ] Build in the Artix container (`packaging/build-packages.sh {cfg['package']}`), with `isa-check.sh` passing in `check()`.",
-          "- [ ] KVM guest without SSSE3, SSE4 or AVX: the engine runs and loads `libggml-cpu-x64.so`.",
-          "- [ ] RMM-PC: install the unsigned candidate with `pacman -U` and compare with the pinned build."]
+          f"- [ ] Build in the Artix container (`packaging/build-packages.sh {cfg['package']}`), with `isa-check.sh` passing in `check()`."]
+    if cfg.get("vm_check"):
+        L.append(f"- [ ] {cfg['vm_check']}")
+    L += ["- [ ] RMM-PC: install the unsigned candidate with `pacman -U` and compare with the pinned build."]
     L += [f"- [ ] {c}" for c in cfg["checks"]]
     L += ["- [ ] Comments and docs that name the old tag are updated or still true (list below).",
           "- [ ] CHANGELOG entry."]
