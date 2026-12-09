@@ -159,13 +159,11 @@ Which machine can be the server is a question for the AI Score, not the tier. On
 
 ## Status
 
-AI-2 0.19.0. Tested on two older AMD laptops and through complete QEMU installs. The ISO boots and installs in
-BIOS/MBR and UEFI/GPT modes, a setup wizard runs at the first login, and three Knowledge Packs answer offline from
-the moment it is installed. Hardware detection, tier tuning, AI Score benchmarking, model recommendations, health
-reports, speech to text and the workflow profiles are implemented; `ai-2 workflow install` downloads a profile's
-models and prints its packages as a pacman line rather than installing them. Validation details live in the
-[Wiki](https://github.com/ProWoos-Devs/ai-2/wiki/Validated-Hardware); bugs and ideas belong in
-[Issues](https://github.com/ProWoos-Devs/ai-2/issues).
+AI-2 is a rolling release. The current version and what changed in each one are in the [CHANGELOG](CHANGELOG.md), the current image is on the [Releases page](https://github.com/ProWoos-Devs/ai-2/releases), and an installed system gets every new version with `ai-2 update`.
+
+Validated on two older AMD laptops, from 2011 and 2016, and through complete QEMU installs of every image. The ISO boots and installs in BIOS/MBR and UEFI/GPT modes, a setup wizard runs at the first login, and three Knowledge Packs answer offline from the moment it is installed, with more in the community catalog that install by name.
+
+Hardware detection, tier tuning, AI Score benchmarking, model recommendations, health reports, chat in the AI-2 Gopher app, speech to text, offline routes and the workflow profiles are implemented; `ai-2 workflow install` downloads a profile's models and prints its packages as a pacman line rather than installing them. Validation details live in the [Wiki](https://github.com/ProWoos-Devs/ai-2/wiki/Validated-Hardware); bugs and ideas belong in [Issues](https://github.com/ProWoos-Devs/ai-2/issues).
 
 ## For people who clone the repo
 
