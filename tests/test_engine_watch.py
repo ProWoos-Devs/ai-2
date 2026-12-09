@@ -153,3 +153,4 @@ def test_valhalla_body_names_pkgver_and_its_own_checks():
     assert ew.pr_title(cfg, "3.10.0", "3.10.0", "3.9.3") == "ai2-valhalla: 3.10.0 is out (pinned 3.9.3)"
     llama = ew.pr_body("llama-cpp", ew.ENGINES["llama-cpp"], {"tag_name": "b12000"}, *ew.bump(PKG, "b12000")[1:], [])
     assert "libggml-cpu-x64.so" in llama and "`_tag=b12000`" in llama
+    assert "build-ui.sh" in llama and "build-ui.sh" not in body, "the chat page step is llama.cpp's alone"
