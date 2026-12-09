@@ -332,6 +332,8 @@
   "No route found on foot from {origin} to {destination}: {why}": "Keine Route zu Fuß von {origin} nach {destination} gefunden: {why}",
   "Ready: ai-2 route \"from\" \"to\"   (--bike, --car; on foot by default)": "Fertig: ai-2 route \"von\" \"nach\"   (--bike Fahrrad, --car Auto; sonst zu Fuß)",
   "Saved as GPX (for a GPS or a map app): {path}": "Als GPX gespeichert (für ein GPS-Gerät oder eine Karten-App): {path}",
+  "Picture of the route: {path}": "Bild der Route: {path}",
+  "the picture of the route could not be saved: {why}": "das Bild der Route konnte nicht gespeichert werden: {why}",
   "The map holds only {region}; a way that has to leave it cannot be found.": "Die Karte enthält nur {region}; ein Weg, der sie verlassen muss, kann nicht gefunden werden.",
   "The route could not be worked out (exit {code}).": "Die Route konnte nicht berechnet werden (Exit {code}).",
   "The route took longer than {minutes} minutes and was stopped.": "Die Route hat länger als {minutes} Minuten gedauert und wurde abgebrochen.",

@@ -332,6 +332,8 @@ def text_of(route: dict) -> str:
     out = [header(), "", maps.render(route)]
     if route.get("gpx"):
         out.append(tr("Saved as GPX (for a GPS or a map app): {path}").format(path=route["gpx"]))
+    if route.get("picture"):
+        out.append(tr("Picture of the route: {path}").format(path=route["picture"]))
     return "\n".join(out)
 
 

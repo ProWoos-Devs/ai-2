@@ -45,6 +45,8 @@ Every answer ends with the date of the map data and the credits. Roads change, s
 
 Each route is also saved as a GPX file, which a GPS or a map app on a phone can open. The files go into `~/.local/share/ai2/routes/`. In the terminal, `--gpx FILE` chooses the file and `--no-gpx` saves none.
 
+Beside it, under the same name, goes a picture of the route, an SVG file that Firefox opens. It shows the line of the way with A at the start and B at the end, a mark every few kilometers, the towns near the way, a scale and north. It is drawn from the route and the region's place list, so it needs no internet. It is a sketch of where the way runs, not a map: the roads around the route are not on it. `--no-picture` saves none.
+
 ## Place names
 
 Places come from the region's own list of towns, villages, mountains and other named places (GeoNames). The name you type is matched without regard to accents or capitals, so "leon" finds León. Older or local names work too, such as "Bivar" for Vivar del Cid. A point can also be given as `lat,lon`, for example `42.3408,-3.7040`.

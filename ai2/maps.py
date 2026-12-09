@@ -751,17 +751,34 @@ def plan(origin: str, destination: str, mode: str = "foot", ask=None,
         "km": round(summary["length"], 2), "seconds": round(summary["time"]),
         "turns": [{"instruction": m["instruction"], "km": round(m.get("length", 0), 2)}
                   for m in leg["maneuvers"]],
-        "points": decode_shape(leg["shape"]),
+        "points": (points := decode_shape(leg["shape"])),
+        "towns": _towns(region, points),
         "region": man["name"], "map_date": man["osm_data_current_to"][:10],
         "credit": tr("Map data (c) OpenStreetMap contributors, ODbL 1.0. Place names: GeoNames, CC BY 4.0."),
     }
 
 
+def _towns(region: dict, points) -> list[dict]:
+    """The towns the picture of the route names; none when the place list
+    cannot be read, because a route without them is still a route."""
+    from . import routepicture
+    try:
+        return routepicture.towns_near(region, points)
+    except (sqlite3.Error, OSError, ValueError):
+        return []
+
+
+def route_file(route: dict, ending: str) -> str:
+    """Where a route's file goes when no place was given: the routes folder,
+    named by the minute, the two places and the way of travel."""
+    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M")
+    slug = "-".join(fold(route[k].split(",")[0]).replace(" ", "-")[:30] for k in ("from", "to"))
+    return os.path.join(routes_dir(), f"{stamp}-{slug}-{route['mode']}.{ending}")
+
+
 def save_gpx(route: dict, path: str | None = None) -> str:
     if path is None:
-        stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M")
-        slug = "-".join(fold(route[k].split(",")[0]).replace(" ", "-")[:30] for k in ("from", "to"))
-        path = os.path.join(routes_dir(), f"{stamp}-{slug}-{route['mode']}.gpx")
+        path = route_file(route, "gpx")
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     name = f"{route['from']} - {route['to']} ({MODE_WORDS[route['mode']].lower()})"
     desc = (f"Calculated by AI-2 offline, {route['km']} km, map data of {route['map_date']}. "

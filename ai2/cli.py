@@ -1416,14 +1416,27 @@ def cmd_route(args) -> int:
             saved = maps.save_gpx(route, args.gpx)
         except OSError as exc:
             print("warning: " + tr("the GPX file could not be saved: {why}").format(why=exc), file=sys.stderr)
+    picture = None
+    if not args.no_picture:
+        from . import routepicture
+        try:
+            # beside the GPX file and under its name, so the two are found together
+            picture = routepicture.save(route, os.path.splitext(saved)[0] + ".svg" if saved
+                                        else maps.route_file(route, "svg"))
+        except (OSError, ValueError) as exc:
+            print("warning: " + tr("the picture of the route could not be saved: {why}").format(why=exc),
+                  file=sys.stderr)
     if args.json:
-        out = {k: v for k, v in route.items() if k != "points"}
+        out = {k: v for k, v in route.items() if k not in ("points", "towns")}
         out["gpx"] = saved
+        out["picture"] = picture
         print(json.dumps(out, ensure_ascii=False, indent=1))
         return 0
     print(maps.render(route))
     if saved:
         print(tr("Saved as GPX (for a GPS or a map app): {path}").format(path=saved))
+    if picture:
+        print(tr("Picture of the route: {path}").format(path=picture))
     return 0
 
 
@@ -1774,6 +1787,7 @@ def main(argv: list[str] | None = None) -> int:
     p_route.set_defaults(mode="foot")
     p_route.add_argument("--gpx", metavar="FILE", help="where to save the route (default: ~/.local/share/ai2/routes/)")
     p_route.add_argument("--no-gpx", action="store_true", help="do not save a GPX file")
+    p_route.add_argument("--no-picture", action="store_true", help="do not save a picture of the route")
     p_route.add_argument("--json", action="store_true", help="print the route as JSON")
     p_route.set_defaults(func=cmd_route)
 

@@ -294,9 +294,9 @@ def test_the_commands_are_wired(region, monkeypatch, capsys):
     assert cli.main(["route", "Burgos", "Nowhere-at-all", "--no-gpx"]) == 1
     assert 'No place called "Nowhere-at-all"' in capsys.readouterr().err
     monkeypatch.setattr(maps, "plan", lambda *a, **k: dict(ROUTE))
-    assert cli.main(["route", "a", "b", "--bike", "--json", "--no-gpx"]) == 0
+    assert cli.main(["route", "a", "b", "--bike", "--json", "--no-gpx", "--no-picture"]) == 0
     out = json.loads(capsys.readouterr().out)
-    assert out["km"] == 10.24 and "points" not in out and out["gpx"] is None
+    assert out["km"] == 10.24 and "points" not in out and out["gpx"] is None and out["picture"] is None
     assert cli.main(["maps", "remove", "castilla-y-leon"]) == 0
     assert "Removed" in capsys.readouterr().out and maps.installed() == []
 
