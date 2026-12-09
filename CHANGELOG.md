@@ -4,6 +4,8 @@ All notable changes to AI-2: the `ai-2` tool (semantic versions, matching the `a
 
 ## [Unreleased]
 
+## [0.36.0] - 2026-12-09
+
 ### Added
 - **A picture of every route.** `ai-2 route` and a route in AI-2 Chat now save, beside the GPX file and under the same name, an SVG picture of the way: its line with A at the start and B at the end, a mark every few kilometers, the towns near it from the region's place list, a scale and north, with the sentence of the answer, the date of the map data and the credits. It is drawn by AI-2 itself from the route, so it needs no download and no other program, and Firefox opens it. It is a sketch of where the way runs, not a map: the roads around the route are not drawn. `--no-picture` saves none, and `--json` gives its path as `picture`.
 

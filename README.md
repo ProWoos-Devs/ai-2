@@ -81,7 +81,7 @@ ai-2 maps build europe/finland   # build one and install it; needs the internet 
 ai-2 route "FROM" "TO"           # on foot; --bike or --car otherwise
 ```
 
-In **AI-2 Chat**, ask the way you would ask a person, in English, Spanish, German or Polish, with "from ... to ..." and a word about going there. Chat answers a route question with the routing engine and the map, never with the AI model, and when the place lies outside every region on the computer the answer names the region to build. Each route is also saved as a GPX file, which a GPS or a map app on a phone can open, and every answer ends with the date of the map data.
+In **AI-2 Chat**, ask the way you would ask a person, in English, Spanish, German or Polish, with "from ... to ..." and a word about going there. Chat answers a route question with the routing engine and the map, never with the AI model, and when the place lies outside every region on the computer the answer names the region to build. Each route is also saved as a GPX file, which a GPS or a map app on a phone can open, and as a picture of the way with the towns near it, which Firefox opens. Every answer ends with the date of the map data.
 
 Building takes a while and grows with the size of the map data: on the 2011 reference laptop a region with 81 MB of map data took four and a half minutes, and one with 199 MB took 15 minutes. Both places of a route must be on the same region. Routes came with ai-2 0.33.0, and on a system installed from an older image `ai-2 update` brings them.
 
