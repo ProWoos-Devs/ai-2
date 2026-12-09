@@ -4,6 +4,9 @@ All notable changes to AI-2: the `ai-2` tool (semantic versions, matching the `a
 
 ## [Unreleased]
 
+### Added
+- **Chat says which maps there are.** "What routes are available?" in AI-2 Chat was answered by the AI model from memory, which took "routes" for network routes and made something up. A short question about the maps or routes themselves ("Which maps do I have?", "¿Qué mapas hay?", "Welche Karten sind installiert?") is now answered by AI-2 itself, in the language of the question: the regions on this computer with the date of their data, a route question to try between two towns of one of them, and how to add a region, or that no map is installed yet. Only a question made of such words alone counts, so one about other maps or routes goes to the Knowledge Packs and the AI model as before.
+
 ### Changed
 - **Two places in different regions: the answer says what that means.** "How can I go from London to Madrid?" used to end with "A route across two regions is not possible yet", which left open whether building London's map would help. The answer of `ai-2 route` and of AI-2 Chat now says that AI-2 works out a route only inside one region, that building another map does not change that, and which of the two maps the computer has.
 

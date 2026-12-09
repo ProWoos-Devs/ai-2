@@ -37,6 +37,8 @@ Chat answers a route question with the same engine and the same map, never with 
 
 A question about anything else lets the route go, and Chat goes back to the Knowledge Packs and the AI model.
 
+Chat also answers which maps there are: "What routes are available?", "Which maps do I have?", "¿Qué mapas hay?" or "Welche Karten sind installiert?" gets the regions on this computer with the date of their data, a route question to try between two towns of one of them, and how to add a region. That answer comes from AI-2 itself too, not from the AI model. It is given only to a short question made of such words alone, so "what maps are there of Middle Earth?" goes to the Knowledge Packs and the AI model as before.
+
 ## What the answer says
 
 The first line gives the distance and the time. Then come the turns, in the language of the desktop: English, Spanish, German or Polish. The lines AI-2 adds around them are in English, Spanish or German.
