@@ -15,19 +15,19 @@ packs:
 - id: ai2-help
   title: AI-2 Help
   description: AI-2's own documentation, the wiki pages plus topics written for the questions people ask
-  version: '2026-09-18'
-  revision: 2
+  version: '2026-12-09'
+  revision: 3
   languages:
   - en
   license: MIT
   attribution: AI-2's own documentation, by Rafael Minuesa. MIT licensed, like the rest of the project.
   embedder: nomic-embed-text-v1.5
-  url: https://raw.githubusercontent.com/ProWoos-Devs/ai2-knowledge/main/packs/ai2-help/ai2-help-r2.ai2pack
-  size_bytes: 346022
-  sha256: b32036ce6b41587afe54fa24402d11fb9c3c30491c77a29c5de98b571fca71df
-  documents: 16
-  parts: 107
-  built_with: ai-2 0.16.0
+  url: https://raw.githubusercontent.com/ProWoos-Devs/ai2-knowledge/main/packs/ai2-help/ai2-help-r3.ai2pack
+  size_bytes: 651727
+  sha256: c67abf9fb1dca2045ba1da480881a4ef0f4b877dd79afab425c3865b945d8540
+  documents: 22
+  parts: 203
+  built_with: ai-2 0.36.0
   contact: ProWoos-Devs
   categories:
   - 01.04.04

@@ -11,6 +11,7 @@ All notable changes to AI-2: the `ai-2` tool (semantic versions, matching the `a
 
 ### Changed
 - **Two places in different regions: the answer says what that means.** "How can I go from London to Madrid?" used to end with "A route across two regions is not possible yet", which left open whether building London's map would help. The answer of `ai-2 route` and of AI-2 Chat now says that AI-2 works out a route only inside one region, that building another map does not change that, and which of the two maps the computer has.
+- **AI-2 Help knows about routes, and about AI-2 as it is today.** The Knowledge Pack that comes with AI-2 is rebuilt as revision 3 (`ai2-help 2026.12.09-3`): the manual pages as they stand now, 17 instead of 13, with three new topics on routes with no internet (how to ask for one, how to get the map of a region and see which maps are installed, what to do when a route cannot be worked out). Revision 2 dated from September and said nothing about routes, the Knowledge Pack creator, the AI-2 Gopher app or Firefox. 22 documents and 203 parts, built with ai-2 0.36.0. On the outside set of 20 questions it finds the answer first for 13 and among the first three for 18, the same as revision 2; of eight route questions written with the topics, a routes document is first for 7 and among the first three for all 8.
 
 ## [0.36.0] - 2026-12-09
 
