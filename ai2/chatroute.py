@@ -98,6 +98,106 @@ NOT_A_NAME_EDGE = {
 }
 
 
+# "What routes are available?", "¿Qué mapas hay?", "Welche Karten sind
+# installiert?": a question about the maps themselves. It counts only when
+# every word of it is one of these, so that "what maps are there of Middle
+# Earth?" or "which route do nerve signals take?" stay with the Knowledge
+# Packs and the AI model.
+MAPS_SUBJECT = {"route", "routes", "map", "maps", "region", "regions", "ruta", "rutas", "mapa", "mapas",
+                "region", "regiones", "routen", "karte", "karten", "regionen", "trasy", "mapy", "regiony"}
+MAPS_ASKING = {"what", "which", "available", "installed", "have", "got", "list", "show", "any",
+               "que", "cuales", "disponible", "disponibles", "instalado", "instalada", "instalados",
+               "instaladas", "tengo", "tienes", "hay", "lista", "muestra",
+               "welche", "verfugbar", "installiert", "habe", "hast", "gibt", "vorhanden", "zeig", "liste",
+               "jakie", "dostepne", "zainstalowane", "mam", "masz", "pokaz"}
+MAPS_FILLER = {"are", "is", "the", "do", "does", "you", "i", "we", "can", "could", "use", "ask", "for", "on",
+               "in", "of", "this", "computer", "here", "there", "me", "my", "your", "ai", "2", "offline",
+               "now", "currently", "please",
+               "estan", "esta", "son", "el", "la", "los", "las", "en", "este", "ordenador", "aqui", "puedo",
+               "usar", "pedir", "tiene", "tienen", "me", "mis", "tus", "sin", "conexion", "ahora", "por", "favor",
+               "sind", "ist", "es", "die", "der", "das", "auf", "diesem", "computer", "hier", "kann", "ich",
+               "du", "nutzen", "mir", "meine", "deine", "bitte", "jetzt",
+               "sa", "jest", "na", "tym", "komputerze", "tu", "moge", "prosze"}
+MAPS_QUESTION_WORDS = 10
+# The words of such a question that tell its language, where the small
+# words language_of counts do not ("Welche Karten sind installiert?").
+MAPS_LANGUAGE = {
+    "en": {"what", "which", "maps", "map", "routes", "available", "installed", "have", "show", "list", "are"},
+    "es": {"que", "cuales", "mapas", "rutas", "hay", "estan", "disponibles", "instalados", "instaladas",
+           "tengo", "tienes", "ordenador", "muestra"},
+    "de": {"welche", "karten", "karte", "routen", "sind", "gibt", "installiert", "verfugbar", "vorhanden",
+           "habe", "diesem", "zeig"},
+}
+
+
+def _maps_language(question: str) -> str | None:
+    lang = language_of(question)
+    if lang is None:
+        words = {w for t in _tokens(question) for w in maps.fold(t).split()}
+        counts = {code: len(words & known) for code, known in MAPS_LANGUAGE.items()}
+        best = max(counts.values())
+        if best and list(counts.values()).count(best) == 1:
+            lang = max(counts, key=counts.get)
+    return lang if lang in ("en",) + i18n.LANGUAGES else None
+
+
+def maps_question(question: str) -> bool:
+    """Whether the question asks which maps or routes there are."""
+    words = [w for t in _tokens(question) for w in maps.fold(t).split()]
+    if not words or len(words) > MAPS_QUESTION_WORDS:
+        return False
+    if not (set(words) & MAPS_SUBJECT and set(words) & MAPS_ASKING):
+        return False
+    return all(w in MAPS_SUBJECT or w in MAPS_ASKING or w in MAPS_FILLER for w in words)
+
+
+def _example(regions: list[dict]) -> str | None:
+    """A route question that this computer can answer: between the two
+    largest towns of its first region, in the words Chat itself takes as a
+    route question. None when the region's list gives no such pair."""
+    for region in regions:
+        try:
+            # Seats of government first (PPLC, PPLA...), which are towns of their
+            # own; the plain list also holds the districts of a city, and "from
+            # Madrid to Ciudad Lineal" is no trip worth an example.
+            towns = maps._query(region, "SELECT * FROM places WHERE class = 'P' AND code != 'PPLX' "
+                                        "AND in_region = 1 AND population > 0 "
+                                        "ORDER BY (code = 'PPLC' OR code LIKE 'PPLA%') DESC, "
+                                        "population DESC, name LIMIT 2", ())
+        except (sqlite3.Error, OSError):
+            continue
+        if len(towns) < 2 or maps.fold(towns[0]["name"]) == maps.fold(towns[1]["name"]):
+            continue
+        asked = tr("How far is it from {origin} to {destination} by car?").format(
+            origin=towns[0]["name"], destination=towns[1]["name"])
+        if parse(asked, regions):
+            return asked
+    return None
+
+
+def about_maps(regions: list[dict]) -> str:
+    """The answer to a question about the maps: the regions on this
+    computer, a question to try, and how to add a region."""
+    out = [tr("This is what AI-2 has on this computer. The AI model wrote none of this."), ""]
+    if not regions:
+        out.append(tr("No map region is installed, so places cannot be looked up by name (ai-2 maps "
+                      "available shows the regions that can be built)."))
+        return "\n".join(out)
+    out.append(tr("Map regions on this computer:"))
+    for r in regions:
+        out.append("  " + tr("{name}, data of {date}").format(
+            name=r["manifest"].get("name", r["id"]), date=r["manifest"].get("osm_data_current_to", "?")[:10]))
+    example = _example(regions)
+    out.append("")
+    if example:
+        out.append(tr("Ask for a route between two places of one region, on foot, by bicycle or by car. "
+                      "For example: {example}").format(example=example))
+    else:
+        out.append(tr("Ask for a route between two places of one region, on foot, by bicycle or by car."))
+    out.append(tr("To add one, find it with ai-2 maps available <name> and build it with ai-2 maps build <path>."))
+    return "\n".join(out)
+
+
 def _tokens(question: str) -> list[str]:
     """The words as typed, with the punctuation around them gone; a comma
     inside a name ("Treviño, Burgos") is kept by the join of the words."""
@@ -156,7 +256,13 @@ class _Names:
     Grande, and `ai-2 route` then lists them to choose from. Without that
     the question went to the model, which made up an answer. Towns only,
     because the lists also hold hotels and sites ("Hotel ...", "Berlin
-    ..."), and a capital, because "casa" starts names too."""
+    ..."), and a capital, because "casa" starts names too.
+
+    A town of the world list (ai2/data/maps/world-places.sqlite) counts
+    too, typed with a capital, so a route question is known as one when no
+    installed region has the place, or no region is installed at all; the
+    answer then names the region to build instead of the model making up a
+    way. The capital keeps everyday words that are also some town's name out."""
 
     def __init__(self, regions: list[dict]):
         self.regions = regions
@@ -196,6 +302,9 @@ class _Names:
                 pass
             finally:
                 db.close()
+        unknown = [k for k in keys if not self.known[k]]
+        for k in maps.world_known(unknown):
+            self.known[k] = "world"
 
     def place(self, text: str, then: str = "") -> bool:
         """Whether `text` names a place. `then` is the word after it in the
@@ -206,6 +315,8 @@ class _Names:
             return False
         known = self.known.get(self.key(text), False)
         if known == "start" and (not text[:1].isupper() or then[:1].isupper()):
+            return False
+        if known == "world" and not text[:1].isupper():
             return False
         return bool(known)
 
@@ -321,6 +432,8 @@ def text_of(route: dict) -> str:
     out = [header(), "", maps.render(route)]
     if route.get("gpx"):
         out.append(tr("Saved as GPX (for a GPS or a map app): {path}").format(path=route["gpx"]))
+    if route.get("picture"):
+        out.append(tr("Picture of the route: {path}").format(path=route["picture"]))
     return "\n".join(out)
 
 
@@ -332,8 +445,6 @@ def answer(question: str, history: list[dict], regions: list[dict] | None = None
     keeps it: the answer lists them, and "and from Alhaurín el Grande?"
     names one."""
     regions = maps.installed() if regions is None else regions
-    if not regions:
-        return None
     last = _last_route(history)
     asked = parse(question, regions)
     if asked:
@@ -343,6 +454,9 @@ def answer(question: str, history: list[dict], regions: list[dict] | None = None
     else:
         asked = follow_up(question, last, regions) if last else None
         if not asked:
+            if maps_question(question):
+                with i18n.speaking(_maps_language(question)):
+                    return {"text": about_maps(regions), "route": None}
             return None
         origin, destination, mode = asked
     lang = language_of(question, (origin, destination)) or (last or {}).get("lang")
@@ -365,7 +479,8 @@ def answer(question: str, history: list[dict], regions: list[dict] | None = None
 def _unclear(name: str, regions: list[dict]) -> bool:
     """Whether `ai-2 route` lists choices for `name` instead of taking one."""
     places, exact = maps.find_places(name, regions)
-    return bool(places) and maps.pick(places, exact) is None
+    return bool(places) and maps.pick(places, exact) is None \
+        and not maps.town_elsewhere(name, places, exact, regions)
 
 
 def _last_route(history: list[dict]) -> dict | None:

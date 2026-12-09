@@ -86,7 +86,7 @@ def build(index: dict) -> dict:
                     rings.append([[x, y] for x, y in ring])
         if rings:
             # The index gives europe/spain/madrid/madrid-latest.osm.pbf; the
-            # path tools/build-map-region.py takes is europe/spain/madrid.
+            # path ai-2 maps build takes is europe/spain/madrid.
             path = pbf[len(SERVER):].rsplit("/", 1)[0]
             out.append({"path": path, "name": props["name"],
                         "country": country_of(props["id"], regions), "rings": rings})

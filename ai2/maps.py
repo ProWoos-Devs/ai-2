@@ -1,9 +1,8 @@
 """Offline routes between places: map regions and the route itself.
 
-A map region is one file built by tools/build-map-region.py (000/Maps plan,
-step 3) and listed in ai2/data/maps.yml. `ai-2 maps pull` downloads it, checks
-its sha256 against the catalog, unpacks it and checks every file inside against
-the region's own manifest. Installed, a region is a folder:
+A map region is built on this computer by `ai-2 maps build` (ai2/mapbuild.py)
+from one of the regions Geofabrik offers, whose list and outlines ship in
+ai2/data/maps/geofabrik-regions.json.gz. Installed, a region is a folder:
 
     manifest.json   sources, dates, hashes
     NOTICE.txt      OpenStreetMap (ODbL 1.0) and GeoNames (CC BY 4.0) credits
@@ -17,7 +16,7 @@ package, routing only) for the route with its default options: no judgment of
 busy or unsafe roads (Rafael, 2026-12-02: "This is not Google Maps"). The answer
 says it is calculated, with the date of the map data, and credits OpenStreetMap.
 
-Nothing here touches the network except `pull` and `build`.
+Nothing here touches the network except `build`.
 """
 
 from __future__ import annotations
@@ -26,7 +25,6 @@ import contextlib
 import datetime
 import functools
 import gzip
-import hashlib
 import importlib.resources
 import json
 import os
@@ -36,10 +34,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
-import tarfile
 import unicodedata
-
-import yaml
 
 from .i18n import tr
 
@@ -50,7 +45,6 @@ MODES = {"foot": "pedestrian", "bike": "bicycle", "car": "auto"}
 MODE_WORDS = {"foot": "On foot", "bike": "By bicycle", "car": "By car"}   # in English: GPX names, --json
 # Valhalla's own narrative languages for AI-2's four (its locales/ folder).
 NARRATIVE = {"en": "en-US", "es": "es-ES", "de": "de-DE", "pl": "pl-PL"}
-DISK_MARGIN = 200 * 1024 * 1024
 ASK_MAX = 9
 
 
@@ -58,19 +52,9 @@ class MapError(Exception):
     """Something the person can act on; the message says what."""
 
 
-# ------------------------------------------------------------------ catalog
-
-def load_catalog() -> list[dict]:
-    text = importlib.resources.files("ai2").joinpath("data/maps.yml").read_text(encoding="utf-8")
-    return yaml.safe_load(text)["regions"]
-
-
-def catalog_entry(region_id: str) -> dict | None:
-    return next((r for r in load_catalog() if r["id"] == region_id), None)
-
-
-def outline_text(entry: dict) -> str:
-    return importlib.resources.files("ai2").joinpath(f"data/maps/{entry['outline']}").read_text()
+class PlaceUnknown(MapError):
+    """A name that no installed map region's place list has, or no region at
+    all: the world town list may still say which region to build."""
 
 
 # ----------------------------------------------------------------- folders
@@ -90,7 +74,7 @@ def map_dirs() -> list[str]:
 
 
 def map_dir() -> str:
-    """Where `pull` installs: the system folder when writable (root), else the user's."""
+    """Where `build` installs: the system folder when writable (root), else the user's."""
     env = os.environ.get("AI2_MAP_DIR")
     if env:
         return env
@@ -127,7 +111,6 @@ def installed() -> list[dict]:
                 pass
             seen.add(name)
             out.append({"id": name, "path": path, "manifest": manifest,
-                        "archive_sha256": info.get("archive_sha256"),
                         "built_from": info.get("from"),
                         "bytes": sum(os.path.getsize(os.path.join(path, m)) for m in MEMBERS
                                      if os.path.isfile(os.path.join(path, m)))})
@@ -142,102 +125,7 @@ def _valhalla_py() -> str:
     return os.environ.get("AI2_VALHALLA_PY") or VALHALLA_PY
 
 
-# ------------------------------------------------------------- pull, remove
-
-def _sha256(path: str) -> str:
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
-def pull_preflight(entry: dict, dest: str) -> str | None:
-    """Why there is no room for the region, or None. The download and the
-    unpacked files exist together for a moment, so both count."""
-    os.makedirs(dest, exist_ok=True)
-    st = os.statvfs(dest)
-    free = st.f_bavail * st.f_frsize
-    part = os.path.join(dest, entry["file"] + ".part")
-    have = os.path.getsize(part) if os.path.isfile(part) else 0
-    need = entry["size_bytes"] - have + entry["unpacked_bytes"] + DISK_MARGIN
-    if free < need:
-        return tr("Not enough disk space in {folder}: {free} MB free, about {need} MB needed while the "
-                  "map is unpacked ({installed} MB once installed).").format(
-                      folder=dest, free=free // 2**20, need=need // 2**20,
-                      installed=entry["unpacked_bytes"] // 2**20)
-    return None
-
-
-@contextlib.contextmanager
-def _zstd_stream(path: str):
-    """The decompressed bytes of a .zst file, as a stream. Python's own zstd
-    module is new in 3.14; before that the `zstd` program does it, which
-    every Arch and Artix system has because pacman needs it."""
-    try:
-        from compression import zstd
-    except ImportError:
-        zstd = None
-    if zstd is not None:
-        with zstd.open(path, "rb") as z:
-            yield z
-        return
-    if not shutil.which("zstd"):
-        raise MapError(tr("Unpacking a map region needs Python 3.14 or the zstd program (pacman -S zstd)."))
-    proc = subprocess.Popen(["zstd", "-dcq", "--", path], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    try:
-        yield proc.stdout
-        proc.stdout.read()                 # tar stops at its end marker; let zstd finish
-    except BaseException:
-        proc.kill()
-        proc.wait()
-        raise
-    finally:
-        proc.stdout.close()
-    if proc.wait() != 0:
-        raise MapError(tr("{file} could not be decompressed: {why}").format(
-            file=os.path.basename(path), why=proc.stderr.read().decode(errors="replace").strip()))
-
-
-def unpack(archive: str, entry: dict, dest: str) -> str:
-    """Unpack a downloaded region into dest/<id>, checking every file against
-    its manifest. The old copy, if any, is replaced only once the new one has
-    passed, so a failure leaves the region as it was."""
-    work = os.path.join(dest, entry["id"] + ".new")
-    shutil.rmtree(work, ignore_errors=True)
-    os.makedirs(work)
-    try:
-        try:
-            with _zstd_stream(archive) as z, tarfile.open(fileobj=z, mode="r|") as tar:
-                for member in tar:
-                    if member.name not in MEMBERS or not member.isfile():
-                        raise MapError(tr('{file} holds "{member}", which a map region never has. '
-                                          "Nothing was installed.").format(file=entry["file"], member=member.name))
-                    tar.extract(member, work, filter="data")
-        except tarfile.TarError as exc:
-            raise MapError(tr("{file} could not be unpacked ({why}). Nothing was installed.").format(
-                file=entry["file"], why=exc)) from None
-        missing = [m for m in MEMBERS if not os.path.isfile(os.path.join(work, m))]
-        if missing:
-            raise MapError(tr("{file} lacks {missing}. Nothing was installed.").format(
-                file=entry["file"], missing=", ".join(missing)))
-        manifest = json.load(open(os.path.join(work, "manifest.json"), encoding="utf-8"))
-        if manifest.get("region") != entry["id"]:
-            raise MapError(tr('{file} is the map of "{other}", not "{region}". Nothing was installed.').format(
-                file=entry["file"], other=manifest.get("region"), region=entry["id"]))
-        for name, info in manifest["files"].items():
-            if _sha256(os.path.join(work, name)) != info["sha256"]:
-                raise MapError(tr("{member} inside {file} does not match its manifest. Nothing was "
-                                  "installed.").format(member=name, file=entry["file"]))
-        os.makedirs(os.path.join(work, "no-tiles"))   # Valhalla's config wants a tile folder
-        with open(os.path.join(work, "installed.json"), "w", encoding="utf-8") as f:
-            json.dump({"archive": entry["file"], "archive_sha256": entry["sha256"],
-                       "installed": datetime.date.today().isoformat()}, f, indent=1)
-    except BaseException:
-        shutil.rmtree(work, ignore_errors=True)
-        raise
-    return _swap_in(work, dest, entry["id"])
-
+# ---------------------------------------------------------- install, remove
 
 def _swap_in(work: str, dest: str, region_id: str) -> str:
     """Put a checked region folder in place of the old one, if any."""
@@ -249,32 +137,6 @@ def _swap_in(work: str, dest: str, region_id: str) -> str:
     os.replace(work, final)
     shutil.rmtree(old, ignore_errors=True)
     return final
-
-
-def pull(entry: dict, progress=None, dest: str | None = None) -> str:
-    """Download, check and install one region. The downloaded file is removed
-    once unpacked; an interrupted download resumes on the next run."""
-    from .runtime import download_url
-    from .safefetch import is_safe_url
-    if not is_safe_url(entry["url"]):
-        raise MapError(tr("Refusing to download {file}: a map download must use https.").format(file=entry["file"]))
-    dest = dest or map_dir()
-    problem = pull_preflight(entry, dest)
-    if problem:
-        raise MapError(problem)
-    archive = os.path.join(dest, entry["file"])
-    download_url(entry["url"], archive, entry["sha256"], progress)
-    if _sha256(archive) != entry["sha256"]:   # a file left from an older catalog
-        os.remove(archive)
-        raise MapError(tr("{file} on disk is not the one the catalog names. It was removed; run the same "
-                          "command again.").format(file=entry["file"]))
-    try:
-        path = unpack(archive, entry, dest)
-    finally:
-        # also when the contents fail their checks: kept, the same file would
-        # be taken again by every later pull and fail the same way
-        os.remove(archive)
-    return path
 
 
 def remove(region_id: str) -> str:
@@ -339,8 +201,8 @@ def build_target(path: str, country: str | None = None) -> tuple[dict, str]:
 
 def build(path: str, country: str | None = None, name: str | None = None, dest: str | None = None,
           say=print, min_free_mib: int = 700) -> str:
-    """Build one of Geofabrik's regions on this computer and install it, as
-    `pull` installs a downloaded one. The work files sit in the maps folder
+    """Build one of Geofabrik's regions on this computer and install it.
+    The work files sit in the maps folder
     under .build/<id> and are removed when the region is installed; after a
     failure they stay, so the same command goes on from the downloads."""
     import urllib.error
@@ -438,10 +300,6 @@ def region_rings(region: dict) -> list:
     return region["_rings"]
 
 
-def catalog_regions_for(lat: float, lon: float) -> list[dict]:
-    return [e for e in load_catalog() if inside(lat, lon, read_poly(outline_text(e)))]
-
-
 @functools.cache
 def _geofabrik_regions() -> list[dict]:
     raw = importlib.resources.files("ai2").joinpath("data/maps/geofabrik-regions.json.gz").read_bytes()
@@ -458,7 +316,7 @@ def _geofabrik_regions() -> list[dict]:
 def geofabrik_region_for(lat: float, lon: float) -> dict | None:
     """The smallest region Geofabrik offers as a download that holds the
     point, from the outlines shipped in ai2/data/maps/ (tools/geofabrik-regions.py),
-    or None out at sea. Its "path" is what tools/build-map-region.py takes."""
+    or None out at sea. Its "path" is what `ai-2 maps build` takes."""
     hits = [r for r in _geofabrik_regions()
             if r["box"][0] <= lon <= r["box"][1] and r["box"][2] <= lat <= r["box"][3]
             and inside(lat, lon, r["rings"])]
@@ -597,11 +455,11 @@ def resolve(text: str, regions: list[dict], ask=None) -> Place:
             return Place(id=None, name=f"{lat:.5f}, {lon:.5f}", lat=lat, lon=lon, cls="", code="",
                          population=0, area="")
     if not regions:
-        raise MapError(tr("No map region is installed, so places cannot be looked up by name "
-                          "(ai-2 maps list shows what can be downloaded)."))
+        raise PlaceUnknown(tr("No map region is installed, so places cannot be looked up by name "
+                          "(ai-2 maps available shows the regions that can be built)."))
     places, exact = find_places(text, regions)
-    if not places:
-        raise MapError(tr('No place called "{name}" in the place lists of the installed map regions.').format(
+    if not places or town_elsewhere(text, places, exact, regions):
+        raise PlaceUnknown(tr('No place called "{name}" in the place lists of the installed map regions.').format(
             name=text))
     chosen = pick(places, exact)
     if chosen:
@@ -620,11 +478,155 @@ def resolve(text: str, regions: list[dict], ask=None) -> Place:
     raise MapError("\n".join(lines))
 
 
+# ------------------------------------------------------------- world towns
+# The towns of the world with at least 1,000 people (GeoNames cities1000,
+# written by tools/world-places.py), for naming the region to build when no
+# installed region knows a place. Read in place, never loaded whole.
+
+WORLD_PLACES = "data/maps/world-places.sqlite"
+WORLD_CHOICES = 50
+
+
+@contextlib.contextmanager
+def _world_db():
+    path = importlib.resources.files("ai2").joinpath(WORLD_PLACES)
+    db = sqlite3.connect(f"file:{path}?mode=ro&immutable=1", uri=True)
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+def world_known(keys) -> set[str]:
+    """Which of these folded names are towns of the world list."""
+    keys = sorted({k for k in keys if k})
+    if not keys:
+        return set()
+    with _world_db() as db:
+        marks = ",".join("?" * len(keys))
+        return {k for (k,) in db.execute(f"SELECT DISTINCT key FROM names WHERE key IN ({marks})", keys)}
+
+
+def world_places(text: str) -> list[dict]:
+    """Towns of the world list named `text` (before any comma), largest first."""
+    key = fold(text.partition(",")[0])
+    if not key:
+        return []
+    with _world_db() as db:
+        rows = db.execute("SELECT p.name, p.lat, p.lon, p.population FROM names n JOIN places p USING(id) "
+                          "WHERE n.key = ? ORDER BY p.population DESC, p.id LIMIT ?", (key, WORLD_CHOICES))
+        return [{"name": n, "lat": lat, "lon": lon, "population": pop} for n, lat, lon, pop in rows]
+
+
+def _large_enough(places: list[dict]) -> list[dict]:
+    """The towns of one name worth taking: at least a tenth of the largest
+    (DOMINANT_FACTOR), so "Paris" is never a hamlet in Arkansas just because
+    a "London" lies next to it."""
+    if not places:
+        return []
+    top = places[0]["population"]
+    return [p for p in places if p["population"] * DOMINANT_FACTOR >= top]
+
+
+def town_elsewhere(text: str, places: list[Place], exact: bool, regions: list[dict]) -> bool:
+    """Whether `text` means a town outside the installed regions, although
+    their place lists know the name: none of the places found is a town, the
+    world list has a town of that name, and no such town lies inside an
+    installed region. "Paris" with Spain's regions installed is the French
+    capital, not a building called Paris in Madrid. A name narrowed by area
+    ("Paris, Madrid", as an answer writes it) keeps the installed place."""
+    if not exact or "," in text or any(p["cls"] == "P" for p in places):
+        return False
+    towns = _large_enough(world_places(text))
+    if not towns:
+        return False
+    rings = [region_rings(r) for r in regions]
+    return not any(inside(t["lat"], t["lon"], ring) for t in towns for ring in rings)
+
+
+def region_name(region: dict) -> str:
+    """Geofabrik's name of a region, without the second line some carry
+    ("Województwo małopolskie<br />(Lesser Poland Voivodeship)")."""
+    return re.split(r"<br\s*/?>", region["name"])[0].strip()
+
+
+def _km(a: dict, b: dict) -> float:
+    """Distance, near enough to tell which of two same-named towns is meant."""
+    import math
+    x = math.radians(b["lon"] - a["lon"]) * math.cos(math.radians((a["lat"] + b["lat"]) / 2))
+    y = math.radians(b["lat"] - a["lat"])
+    return 6371 * math.hypot(x, y)
+
+
+def two_regions(origin: str, destination: str, first: tuple[str, bool], second: tuple[str, bool]) -> str:
+    """What is said when the two ends lie in different regions; `first` and
+    `second` are (the region's name, whether its map is on this computer).
+    It says that no map to build would help, because the next thing a
+    person tries is building the missing one, and which of the two maps
+    the computer has."""
+    said = tr("{origin} and {destination} lie in different map regions ({first}, {second}). AI-2 works out "
+              "a route only inside one region, so it cannot work out this one, and building another map "
+              "does not change that.").format(origin=origin, destination=destination,
+                                               first=first[0], second=second[0])
+    held = [name for name, here in (first, second) if here]
+    if len(held) == 2:
+        return said + " " + tr("This computer has both maps.")
+    if held:
+        return said + " " + tr("Of the two, this computer has the map of {region}.").format(region=held[0])
+    return said + " " + tr("This computer has neither of the two maps.")
+
+
+def world_hint(origin: str, destination: str, found: dict, regions: list[dict]) -> str | None:
+    """The region to build, from the world town list, for the ends of a route
+    that no installed region knows; `found` holds the ends that were found
+    ("origin", "destination": Place). When a name fits towns in several
+    countries, the pair of towns nearest each other is taken ("from Toledo to
+    Madrid" is Toledo in Spain, not in Ohio). None when the list does not
+    help, so the caller keeps its own message."""
+    ends = {"origin": origin, "destination": destination}
+    choices = {side: [found[side]] if side in found else _large_enough(world_places(text))
+               for side, text in ends.items()}
+    if not any(choices[side] for side in ends if side not in found):
+        return None
+    if choices["origin"] and choices["destination"]:
+        pair = min(((a, b) for a in choices["origin"] for b in choices["destination"]),
+                   key=lambda ab: (round(_km(*ab)), -ab[0].get("population", 0) - ab[1].get("population", 0)))
+        chosen = dict(zip(("origin", "destination"), pair))
+    else:
+        chosen = {side: c[0] for side, c in choices.items() if c}
+    where = {side: geofabrik_region_for(p["lat"], p["lon"]) for side, p in chosen.items()}
+    if any(r is None for r in where.values()):
+        return None
+
+    def label(side):
+        name, area = chosen[side]["name"], region_name(where[side])
+        return name if fold(name) == fold(area) else f"{name}, {area}"
+
+    have = {r["id"] for r in regions} | {r.get("built_from") for r in regions}
+
+    def here(region):
+        return region["path"] in have or region["path"].rsplit("/", 1)[-1] in have
+
+    if len(where) == 2 and where["origin"]["path"] != where["destination"]["path"]:
+        return two_regions(label("origin"), label("destination"),
+                           *((region_name(where[side]), here(where[side])) for side in ("origin", "destination")))
+    region = next(iter(where.values()))
+    if here(region):
+        return None
+    unknown = [side for side in ("origin", "destination") if side in chosen and side not in found]
+    if len(unknown) == 2:
+        return tr("{origin} and {destination} are outside every map region on this computer. Their region can "
+                  "be built on this computer: ai-2 maps build {path}").format(
+                      origin=label("origin"), destination=label("destination"), path=region["path"])
+    return tr("{place} is outside every map region AI-2 has. Its region can be built "
+              "on this computer: ai-2 maps build {path}").format(place=label(unknown[0]), path=region["path"])
+
+
 # ----------------------------------------------------------------- routing
 
 def region_for(a: Place, b: Place, regions: list[dict]) -> dict:
     """The installed region whose outline holds both points, or a MapError
-    that names the region to download."""
+    that names the region to build."""
     def holding(p):
         return [r for r in regions if inside(p["lat"], p["lon"], region_rings(r))]
     ra, rb = holding(a), holding(b)
@@ -633,11 +635,6 @@ def region_for(a: Place, b: Place, regions: list[dict]) -> dict:
         return both[0]
     for p, rs in ((a, ra), (b, rb)):
         if not rs:
-            cat = catalog_regions_for(p["lat"], p["lon"])
-            if cat:
-                raise MapError(tr("{place} is outside the installed map regions. Its region is {region}: "
-                                  "ai-2 maps pull {id}").format(place=p.label(), region=cat[0]["name"],
-                                                                 id=cat[0]["id"]))
             build = geofabrik_region_for(p["lat"], p["lon"])
             if build:
                 raise MapError(tr("{place} is outside every map region AI-2 has. Its region can be built "
@@ -645,10 +642,8 @@ def region_for(a: Place, b: Place, regions: list[dict]) -> dict:
                                       place=p.label(), path=build["path"]))
             raise MapError(tr("{place} is outside every map region AI-2 has. There is no region for it "
                               "yet.").format(place=p.label()))
-    raise MapError(tr("{origin} and {destination} lie in different map regions ({first}, {second}). A route "
-                      "across two regions is not possible yet.").format(
-                          origin=a.label(), destination=b.label(), first=ra[0]["manifest"]["name"],
-                          second=rb[0]["manifest"]["name"]))
+    raise MapError(two_regions(a.label(), b.label(), (ra[0]["manifest"]["name"], True),
+                               (rb[0]["manifest"]["name"], True)))
 
 
 def narrative_language() -> str:
@@ -743,8 +738,23 @@ def plan(origin: str, destination: str, mode: str = "foot", ask=None,
          language: str | None = None) -> dict:
     """Everything `ai-2 route` prints, as data (also what Chat will use)."""
     regions = installed()
-    a = resolve(origin, regions, ask)
-    b = resolve(destination, regions, ask)
+    found = {}
+    try:
+        found["origin"] = resolve(origin, regions, ask)
+        found["destination"] = resolve(destination, regions, ask)
+    except PlaceUnknown as unknown:
+        if "origin" in found:
+            hint = world_hint(origin, destination, found, regions)
+        else:
+            # the destination was not looked up yet; without asking, so a
+            # name that fits several places does not stop the hint
+            try:
+                found["destination"] = resolve(destination, regions)
+            except MapError:
+                pass
+            hint = world_hint(origin, destination, found, regions)
+        raise MapError(hint) if hint else unknown
+    a, b = found["origin"], found["destination"]
     region = region_for(a, b, regions)
     answer = valhalla_route(region, a, b, mode, language or narrative_language())
     leg = answer["trip"]["legs"][0]
@@ -759,17 +769,34 @@ def plan(origin: str, destination: str, mode: str = "foot", ask=None,
         "km": round(summary["length"], 2), "seconds": round(summary["time"]),
         "turns": [{"instruction": m["instruction"], "km": round(m.get("length", 0), 2)}
                   for m in leg["maneuvers"]],
-        "points": decode_shape(leg["shape"]),
+        "points": (points := decode_shape(leg["shape"])),
+        "towns": _towns(region, points),
         "region": man["name"], "map_date": man["osm_data_current_to"][:10],
         "credit": tr("Map data (c) OpenStreetMap contributors, ODbL 1.0. Place names: GeoNames, CC BY 4.0."),
     }
 
 
+def _towns(region: dict, points) -> list[dict]:
+    """The towns the picture of the route names; none when the place list
+    cannot be read, because a route without them is still a route."""
+    from . import routepicture
+    try:
+        return routepicture.towns_near(region, points)
+    except (sqlite3.Error, OSError, ValueError):
+        return []
+
+
+def route_file(route: dict, ending: str) -> str:
+    """Where a route's file goes when no place was given: the routes folder,
+    named by the minute, the two places and the way of travel."""
+    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M")
+    slug = "-".join(fold(route[k].split(",")[0]).replace(" ", "-")[:30] for k in ("from", "to"))
+    return os.path.join(routes_dir(), f"{stamp}-{slug}-{route['mode']}.{ending}")
+
+
 def save_gpx(route: dict, path: str | None = None) -> str:
     if path is None:
-        stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M")
-        slug = "-".join(fold(route[k].split(",")[0]).replace(" ", "-")[:30] for k in ("from", "to"))
-        path = os.path.join(routes_dir(), f"{stamp}-{slug}-{route['mode']}.gpx")
+        path = route_file(route, "gpx")
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     name = f"{route['from']} - {route['to']} ({MODE_WORDS[route['mode']].lower()})"
     desc = (f"Calculated by AI-2 offline, {route['km']} km, map data of {route['map_date']}. "
