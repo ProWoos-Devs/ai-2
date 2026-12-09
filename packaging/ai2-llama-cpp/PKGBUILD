@@ -9,7 +9,7 @@
 # executable and library is compiled for plain x86-64, and the CPU backend
 # comes as one libggml-cpu-<variant>.so per instruction-set level (x64,
 # sse42, sandybridge, ivybridge, piledriver, haswell, ..., 14 at b10398,
-# b12359 and b12774). At
+# b12359, b12774 and b12977). At
 # start, ggml dlopens every variant, asks each for a score (0 when the CPU
 # lacks a feature it was compiled for; x64 always scores 1) and keeps the
 # best. So a cloned disk or a CPU swap needs no reinstall, and the ISO ships
@@ -58,29 +58,46 @@ provides=("ai2-llama-cpp-runtime=$pkgver-$pkgrel")
 options=('!lto' '!debug')
 # The chat page llama-server serves (AI-2 Chat (Browser)). Since about b11000
 # the source no longer carries it built: cmake fetches it from a Hugging Face
-# bucket at build time, by a version taken from the commit count, and falls
-# back to "latest" when that misses. In this build tree the clone is shallow,
-# so the count was wrong, "latest" was fetched and its files did not fit, and
-# the build stopped. So the page is the file upstream attaches to the same
-# release, pinned here by its SHA-256 and unpacked where cmake looks first
-# (ui/apps/chat/dist since b12774, tools/ui/dist before; see
-# scripts/ui-assets.cmake, priority 1), and the download is switched off. A new _tag needs this
+# bucket at build time, and until 12774-1 this package took instead the file
+# upstream attaches to the same release, pinned by its SHA-256.
+#
+# From b12977 (llama.cpp v1.1.1) that official page has "Share to Hugging
+# Face", which uploads a conversation to a dataset on the Hub (upstream PR
+# 32608). AI-2 Chat says "Nothing you write leaves this computer", so that
+# page has no place here (Rafael, 2026-12-09). A page built from the sources
+# leaves the sharing out unless asked for, so the page is now AI-2's own
+# build of upstream's sources at the same tag: build-ui.sh makes
+# llama-$_tag-ui-ai2.tar.gz in a throwaway container (never in the container
+# that builds this package, see the script), the file is committed beside
+# this PKGBUILD and pinned here by SHA-256, and prepare() refuses a page that
+# can share. It is unpacked where cmake looks first (ui/apps/chat/dist since
+# b12774, tools/ui/dist before; scripts/ui-assets.cmake, priority 1) and the
+# download is switched off. A new _tag needs build-ui.sh run and this
 # checksum renewed; makepkg refuses the old one, which is the point.
 source=("llama.cpp::git+https://github.com/ggml-org/llama.cpp.git#tag=$_tag"
-        "llama-$_tag-ui.tar.gz::https://github.com/ggml-org/llama.cpp/releases/download/$_tag/llama-$_tag-ui.tar.gz"
+        "llama-$_tag-ui-ai2.tar.gz"
         'isa-check.sh')
 sha256sums=('SKIP'
-            '5808e23802e2933cee37d8ac9a38acf1c6d1163620bb254b33df088af5956bf9'
+            'cb4afe0fbd501922e9ae206cdd405272da0460a20732e5b0cd45e8f272f0c372'
             'SKIP')
-noextract=("llama-$_tag-ui.tar.gz")
+noextract=("llama-$_tag-ui-ai2.tar.gz")
 
 _rtdir=/usr/lib/ai2/runtimes/llama.cpp
 
 prepare() {
   rm -rf llama.cpp/ui/apps/chat/dist
   mkdir llama.cpp/ui/apps/chat/dist
-  bsdtar -xf "llama-$_tag-ui.tar.gz" -C llama.cpp/ui/apps/chat/dist --strip-components 1
+  bsdtar -xf "llama-$_tag-ui-ai2.tar.gz" -C llama.cpp/ui/apps/chat/dist --strip-components 1
   test -f llama.cpp/ui/apps/chat/dist/index.html
+  # The page must not be able to share a conversation to Hugging Face: the
+  # marks of that feature in upstream's official page (its menu entry, its
+  # sign-in, the three Hub calls of an upload). build-ui.sh checks the same
+  # before it writes the file; this is the second lock, on what is built in.
+  if grep -rlE 'Share to Hugging Face|Sign in with Hugging Face|repos/create|preupload|whoami-v2' \
+       llama.cpp/ui/apps/chat/dist; then
+    echo "refusing to build: the chat page has sharing to Hugging Face in it" >&2
+    return 1
+  fi
 }
 
 build() {
