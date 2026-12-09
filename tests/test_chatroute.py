@@ -235,3 +235,66 @@ def test_chat_adds_no_period_after_a_command_to_copy(region, error, ends):  # no
     got = chatroute.answer("How far is it from Burgos to Vivar del Cid on foot?", [], region,
                            lambda o, d, m, lang=None: {"error": error})
     assert got["text"].endswith(ends)
+
+
+# ------------------------------------------------ a question about the maps
+
+@pytest.mark.parametrize("question", [
+    "What routes are available?", "which maps do I have?", "What maps are installed on this computer?",
+    "list the maps", "Show me the routes", "¿Qué mapas hay?", "¿Qué rutas están disponibles?",
+    "Welche Karten sind installiert?", "Welche Routen gibt es?", "Jakie mapy są dostępne?",
+])
+def test_a_question_about_the_maps_is_known(question):
+    assert chatroute.maps_question(question)
+
+
+@pytest.mark.parametrize("question", [
+    "what maps are there of Middle Earth?",                # a word that is not about AI-2's maps
+    "which route do nerve signals take?",
+    "what are the available routes in a network router?",
+    "What is the best route to learn Python?",
+    "do you have a map of the human genome?",
+    "¿Qué mapas hay de la Tierra Media?",
+    "Welche Karten spielt man beim Skat?",
+    "what is a map?",                                      # asks what one is, not which there are
+    "what is available?",                                  # names neither maps nor routes
+    "routes", "hello", "",
+    "what maps and routes are available on this computer here for me to use now please",   # too long
+])
+def test_other_questions_are_left_to_the_packs_and_the_model(question):
+    assert not chatroute.maps_question(question)
+
+
+def test_chat_lists_the_maps_with_a_question_it_can_answer(region):  # noqa: F811
+    seen, runner = calls()
+    got = chatroute.answer("What routes are available?", [], region, runner)
+    assert seen == [] and got["route"] is None, "no route is worked out, and no follow-up is kept"
+    lines = got["text"].splitlines()
+    assert lines[0] == "This is what AI-2 has on this computer. The AI model wrote none of this."
+    assert "Map regions on this computer:" in lines and "  Castilla y León, data of 2026-12-01" in lines
+    example = "How far is it from Burgos to León by car?"
+    assert lines[-2].endswith("For example: " + example)
+    assert chatroute.parse(example, region) == ("Burgos", "León", "car"), "the example is a route question"
+    assert "ai-2 maps available <name>" in lines[-1]
+
+
+def test_with_no_map_chat_says_so(tmp_path, monkeypatch):
+    monkeypatch.setenv("AI2_MAP_DIR", str(tmp_path / "maps"))
+    text = chatroute.answer("which maps do I have?", [])["text"]
+    assert "No map region is installed" in text and "ai-2 maps available" in text
+
+
+@pytest.mark.parametrize("question, start", [
+    ("¿Qué mapas hay?", "Esto es lo que AI-2 tiene en este ordenador."),
+    ("Welche Karten sind installiert?", "Das hat AI-2 auf diesem Computer."),
+    ("What maps are installed?", "This is what AI-2 has on this computer."),
+])
+def test_the_maps_answer_is_in_the_language_of_the_question(region, monkeypatch, question, start):  # noqa: F811
+    monkeypatch.setenv("LANG", "pl_PL.UTF-8")
+    assert chatroute.answer(question, [], region)["text"].startswith(start)
+
+
+def test_a_route_question_still_wins_over_the_maps_question(region):  # noqa: F811
+    seen, runner = calls()
+    chatroute.answer("Which route from Vivar del Cid to Burgos?", [], region, runner)
+    assert seen == [("Vivar del Cid", "Burgos", "foot")]
