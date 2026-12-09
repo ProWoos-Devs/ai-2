@@ -19,7 +19,7 @@
 # AVX-class variants is clean for the pure-SSE2 machine, libggml-cpu-sse42.so
 # is clean for the no-AVX machine. What it cannot see: the AVX-class variants
 # are exempt by name, so for them the runtime score is the only guard, and
-# the score checks CPUID only, never OSXSAVE (b10398, and still at b12774;
+# the score checks CPUID only, never OSXSAVE (b10398, and still at b12977;
 # llama.cpp issue 28328, a KVM guest booted with clearcpuid=xsave picked
 # haswell and SIGILLed; bare metal is not exposed). The second gate,
 # isa-check.sh ctors, disassembles every constructor a variant runs at dlopen (the PR 11780 class: a static
