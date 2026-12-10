@@ -2,7 +2,7 @@ The recommended way to get AI-2 is the ISO, a complete system with Artix Linux (
 
 ## Requirements
 
-* A 64-bit (x86_64) PC. Very old CPUs are fine, AI-2 ships three builds of the AI engine (llama.cpp) and picks the one your CPU can run, including CPUs without AVX or SSE4.1. The oldest validated machine is a 2011 laptop, see [[Validated Hardware]].
+* A 64-bit (x86_64) PC. Very old CPUs are fine: the AI engine (llama.cpp) picks, each time it starts, the build your CPU can run, including CPUs without AVX or SSE4.1. The oldest validated machine is a 2011 laptop, see [[Validated Hardware]].
 * 2 GB of RAM minimum (4 GB recommended). More RAM unlocks larger models, see [[Capability Tiers]].
 * About 6 GB of disk for the system, plus room for models (the smallest is about 0.4 GB, the largest in the catalog about 5 GB).
 * BIOS or UEFI boot, with Secure Boot off (the image is not signed for it).
