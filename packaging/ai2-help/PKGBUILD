@@ -5,15 +5,15 @@
 # byte-for-byte the pack `ai-2 knowledge install ai2-help` would fetch.
 
 pkgname=ai2-help
-pkgver=2026.12.09
-pkgrel=3
-pkgdesc="AI-2 Help Knowledge Pack for AI-2 (203 parts, en)"
+pkgver=2026.12.10
+pkgrel=4
+pkgdesc="AI-2 Help Knowledge Pack for AI-2 (191 parts, en)"
 arch=('any')
 url="https://github.com/ProWoos-Devs/ai2-knowledge"
 license=('MIT')
 depends=('ai-2')
-source=("ai2-help-$pkgver.ai2pack::https://raw.githubusercontent.com/ProWoos-Devs/ai2-knowledge/main/packs/ai2-help/ai2-help-r3.ai2pack")
-sha256sums=('c67abf9fb1dca2045ba1da480881a4ef0f4b877dd79afab425c3865b945d8540')
+source=("ai2-help-$pkgver.ai2pack::https://raw.githubusercontent.com/ProWoos-Devs/ai2-knowledge/main/packs/ai2-help/ai2-help-r4.ai2pack")
+sha256sums=('662fe9191bf257c134ad3c9f271df8d15176a26312d1537c608943aa5a4bcf19')
 noextract=("ai2-help-$pkgver.ai2pack")
 
 package() {
@@ -23,7 +23,7 @@ package() {
   bsdtar -xf "$srcdir/ai2-help-$pkgver.ai2pack" -C "$dest" manifest.yml index.sqlite
   chmod 644 "$dest/manifest.yml" "$dest/index.sqlite"
   # the record `ai-2 knowledge list` reads to say where a pack came from
-  printf '%s\n' "from: AI-2 itself" "id: ai2-help" "version: 2026-12-09" \
-      "sha256: c67abf9fb1dca2045ba1da480881a4ef0f4b877dd79afab425c3865b945d8540" > "$dest/origin.yml"
+  printf '%s\n' "from: AI-2 itself" "id: ai2-help" "version: 2026-12-10" \
+      "sha256: 662fe9191bf257c134ad3c9f271df8d15176a26312d1537c608943aa5a4bcf19" > "$dest/origin.yml"
   chmod 644 "$dest/origin.yml"
 }
