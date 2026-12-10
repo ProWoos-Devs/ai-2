@@ -1079,6 +1079,24 @@ def test_the_chat_shows_the_knowledge_pack_passage_and_never_asks_the_model(big_
         server.shutdown()
 
 
+@pytest.mark.parametrize("standing, shown", [(0.42, True), (0.40, True), (0.3999, False)])
+def test_a_passage_from_0_40_up_is_shown(big_library, monkeypatch, standing, shown):
+    """The chat's line is 0.40 (2026-12-10). At 0.45 half of the answerable
+    questions of the design set went to the model with the right passage
+    standing between the two, among them "Can I add GPU acceleration later"
+    (0.427), which the model answered wrongly."""
+    real = doc.interleave
+
+    def at(per_group):
+        hits = [dict(h) for h in real(per_group)]
+        for h in hits:
+            h["standing"] = standing
+        return hits
+    monkeypatch.setattr(doc, "interleave", at)
+    got = menus_for().chat_passages("what is the capital, madrid?")
+    assert isinstance(got, tuple) is shown
+
+
 ROUTE_WORDS = ("vivar", "burgos", "cid", "route", "walk", "bike", "published", "sourdough", "bread", "zzz")
 
 
@@ -1091,6 +1109,11 @@ def route_library(tmp_path, monkeypatch):
     """A Knowledge Pack of one route in two topics, on foot and by road
     bike, with the two distances its publisher gives, beside enough other
     parts for a standing."""
+    # The stand-in search model knows ten words, so its standings bunch
+    # together: the follow-up stands at 0.438 in the cycling topic. These
+    # tests pin what happens on either side of the chat's line, not its
+    # value, so they keep the line they were written at.
+    monkeypatch.setattr(gopher, "CHAT_MATCH", 0.45)
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     conn = doc.open_store(doc.index_path("vivar-burgos"))
     doc.set_store_model(conn, "nomic-embed-text-v1.5", len(ROUTE_WORDS))
@@ -1474,6 +1497,11 @@ def catalog(big_library, monkeypatch):
     """big_library, and a catalog of three Knowledge Packs with their
     signatures. One is installed, one is about disks and one is about
     nothing anybody asks here."""
+    # The stand-in search model knows eight words, so its standings bunch
+    # together: the disk question stands above 0.40 in the euro passage. These
+    # tests pin what happens on either side of the chat's line, not its
+    # value, so they keep the line they were written at.
+    monkeypatch.setattr(gopher, "CHAT_MATCH", 0.45)
     from ai2 import pack, packsig
     monkeypatch.setattr(pack, "load_catalog", lambda: [EVERYDAY, RECIPES, LAPTOP])
     monkeypatch.setattr(packsig, "SIG_DIR", big_library / "sigs")
@@ -1587,6 +1615,7 @@ def test_nothing_is_recommended_when_the_search_could_not_tell(library, monkeypa
     """Too few parts for a standing, or a search model that did not start,
     gives no line at all, and the catalog is not even looked at."""
     from ai2 import pack, packsig
+    monkeypatch.setattr(gopher, "CHAT_MATCH", 0.45)    # the stand-in model's standings, see `catalog`
     monkeypatch.setattr(pack, "load_catalog", lambda: [LAPTOP])
     monkeypatch.setattr(packsig, "SIG_DIR", library / "sigs")
     write_sig(library / "sigs", LAPTOP, ["disk", "disk x", "x", "y"])
@@ -1599,7 +1628,7 @@ def test_nothing_is_recommended_when_the_search_could_not_tell(library, monkeypa
     add_pack(library, "big", "Big", {"other.txt": filler})
     assert menus.chat_passages(DISK) == {"suggest": {"id": "laptop-care", "title": "Looking After a Laptop"}}
     catalog, installed, asked, line = looked[-1]
-    assert line == gopher.CHAT_MATCH and installed == {"everyday", "big"}      # the chat's own line, no second one
+    assert line == gopher.RECOMMEND_MATCH and installed == {"everyday", "big"}  # the recommendation's own line
     assert list(asked) == ["nomic-embed-text-v1.5"] and asked["nomic-embed-text-v1.5"][2] == 2 + doc.STANDING_MIN_PARTS
     add_pack(library, "es", "Otro", {"otro.txt": [("Otro.", vec("y"))]}, model="another-model")
     looked.clear()
@@ -1614,18 +1643,28 @@ def test_nothing_is_recommended_when_the_search_could_not_tell(library, monkeypa
     assert "Hola." in reply and "may be wrong" not in reply and "knowledge install" not in reply
 
 
-def test_the_line_a_cataloged_pack_must_reach_is_the_chats_own(catalog, monkeypatch):
-    """One line and never a second. Whatever CHAT_MATCH is when the question
-    is asked is what the catalog is measured against."""
+def test_the_line_a_cataloged_pack_must_reach_is_its_own(catalog, monkeypatch):
+    """A Knowledge Pack of the catalog is measured against RECOMMEND_MATCH,
+    whatever it is when the question is asked, and never against the chat's
+    own line, which is lower."""
     from ai2 import packsig
     lines = []
     real = packsig.recommend
     monkeypatch.setattr(packsig, "recommend", lambda *a: lines.append(a[3]) or real(*a))
     menus = menus_for()
     for line in (0.61, 0.97):
-        monkeypatch.setattr(gopher, "CHAT_MATCH", line)
+        monkeypatch.setattr(gopher, "RECOMMEND_MATCH", line)
         menus.chat_passages(DISK)
         assert lines[-1] == line and len(lines) == 1 + (line == 0.97)
+
+
+def test_a_named_pack_would_show_a_passage_once_installed():
+    """The chat names a Knowledge Pack only at a standing that would also
+    show its passage once it is installed: the recommendation's line is not
+    below the chat's. The chat's line is 0.40 since 2026-12-10, measured on
+    the design set; the recommendation stays at 0.45."""
+    assert gopher.CHAT_MATCH == 0.40 and gopher.RECOMMEND_MATCH == 0.45
+    assert gopher.RECOMMEND_MATCH >= gopher.CHAT_MATCH
 
 
 def test_a_question_reads_the_installed_manifests_once(catalog, monkeypatch):

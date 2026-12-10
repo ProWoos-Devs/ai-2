@@ -4,6 +4,9 @@ All notable changes to AI-2: the `ai-2` tool (semantic versions, matching the `a
 
 ## [Unreleased]
 
+### Changed
+- **AI-2 Chat answers from the Knowledge Packs more often.** A passage is now shown in place of the AI's answer from a standing of 0.40, down from 0.45, where half of the questions a Knowledge Pack answers went to the AI model instead. Measured on the 538 questions of the design set, with each question's own Knowledge Pack installed: of the 210 answerable questions kept aside for checking, a passage from the right Knowledge Pack now comes for 143 instead of 107, while the questions in a Knowledge Pack's subject that it does not answer still get a passage 3 times out of 60, and greetings, requests and questions on other subjects stand at 0.28 or lower. "Can I add GPU acceleration later", which the AI answered wrongly, now gets the AI-2 Help topic. A Knowledge Pack from the catalog is still named only from 0.45, so one that the chat names always shows its passage once installed.
+
 ## [0.37.1] - 2026-12-10
 
 ### Added

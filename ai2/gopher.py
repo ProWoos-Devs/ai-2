@@ -60,11 +60,21 @@ CHAT_BUDGET = 4096          # characters of a conversation sent to the model, fo
 CHAT_SHOWN = 100            # exchanges a conversation shows on its page
 CHAT_STATUS = "/chat-status"   # marks a line about this answer, not part of the conversation
 # The chat asks the Knowledge Packs before the model. A passage standing this
-# high (doc.stand) is shown in place of the model's answer. Measured on the
-# 4 GB reference laptop on 2026-11-22, 45 questions in Spanish and English:
-# the right document stood at 0.40 to 0.68, and greetings, requests for a poem
-# and questions no Knowledge Pack covers at 0.44 or lower.
-CHAT_MATCH = 0.45
+# high (doc.stand) is shown in place of the model's answer. First set at 0.45
+# on 2026-11-22 from 45 questions. Measured again on 2026-12-10 with the 538
+# questions of the design set (chosen on its dev half, checked on its test
+# half), each with its own Knowledge Pack installed: at 0.45 only 107 of the
+# 210 answerable test questions got a passage from the right Knowledge Pack,
+# at 0.40 143, while the questions in a pack's subject that it does not answer
+# given a passage stayed at 3 of 60. Greetings, tasks and other subjects stood
+# at 0.28 or lower. 0.38 lets "how do I stop a nosebleed" show the choking
+# topic (0.393). Record: 000/chat-line/measurement.md.
+CHAT_MATCH = 0.40
+# A Knowledge Pack of the catalog that is not installed is named for a
+# question only when its best part would stand this high, the line the
+# catalog recommendation was measured at (2026-11-23). It is above CHAT_MATCH,
+# so a Knowledge Pack the chat names always shows a passage once installed.
+RECOMMEND_MATCH = 0.45
 # The Knowledge Pack of an earlier answer is offered for a question the model
 # answers only while the conversation is still on that subject: the earlier
 # question and this one, put together, must stand in that Knowledge Pack at
@@ -998,7 +1008,7 @@ class Menus:
     def _suggest(self, asked: dict, installed: set[str]) -> dict | None:
         """The Knowledge Pack of the catalog to name for a question no
         installed one matched, as {"id", "title"}: one that is not on this
-        computer and whose best part would stand at CHAT_MATCH or higher
+        computer and whose best part would stand at RECOMMEND_MATCH or higher
         beside the installed ones, by the rounding margin packsig.recommend
         adds for what a signature loses, so the chat would show a passage
         from it once it is installed. Only search models that
@@ -1013,7 +1023,7 @@ class Menus:
             return None
         try:
             from . import pack, packsig
-            entry = packsig.recommend(pack.load_catalog(), installed, asked, CHAT_MATCH)
+            entry = packsig.recommend(pack.load_catalog(), installed, asked, RECOMMEND_MATCH)
             if entry is None:
                 return None
             pid = entry["id"]

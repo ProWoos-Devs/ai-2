@@ -197,7 +197,7 @@ def test_the_standing_counts_the_packs_own_parts_among_the_ordinary(sigs):
 
 
 def test_a_standing_must_clear_the_line_by_the_rounding_margin(sigs):
-    """The chat shows a passage whose standing is CHAT_MATCH or higher. A
+    """The chat names a Knowledge Pack whose standing is RECOMMEND_MATCH or higher. A
     signature keeps one byte a number, which moved a standing by up to 0.00302,
     so a Knowledge Pack is named only when its standing from the signature is
     the line plus that margin or higher. Exactly there is enough, and a hair
