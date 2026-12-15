@@ -4,6 +4,8 @@ All notable changes to AI-2: the `ai-2` tool (semantic versions, matching the `a
 
 ## [Unreleased]
 
+## [0.38.1] - 2026-12-15
+
 ### Fixed
 - **`ai-2 install` works on a computer that has just been installed.** The installer needs no internet and the image carries no package lists, so until the first refresh `ai-2 install office` stopped with "target not found" and only `sudo pacman -Sy` or `ai-2 update` got past it. `ai-2 install` now looks whether a configured repository has no list on the computer and, if so, says so and downloads the lists in the same pacman run (`pacman -Sy --needed ...`, printed before it runs). A computer that has its lists runs the same command as before.
 
