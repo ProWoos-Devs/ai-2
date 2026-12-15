@@ -34,6 +34,12 @@ On an installed system, start with `ai-2 doctor`, which checks the engine, model
 
 **The AI got slower after a few minutes, or the laptop is very hot.** AI work uses the whole processor, and an old laptop's cooling often no longer keeps up. Where it can read the temperature and set the speed, AI-2 reads the processor's temperature every 5 seconds. At its ceiling, 85 °C unless the computer's own slow-down point is less than 5 °C above that, it first turns off the boost where there is one and then lowers the top speed one step at a time, waiting 30 seconds after each change and never going below half of the top speed. Once the processor is 6 °C under the ceiling (79 °C with the usual one), it raises the speed again the same way. The AI then answers more slowly, and the guard cannot promise the laptop stays cool. `ai-2 doctor` shows the temperature, the computer's own limit when it names one, and when AI-2 is holding the processor back. The cure is the cooling: check that the fan turns, clean the air vents, and keep the laptop on a hard surface. To choose another ceiling, write `ceiling = 80` (any value from 50 to 100) in `/etc/ai2/cpu-guard.conf` as administrator and restart the computer. The guard still keeps its ceiling at least 5 °C under the computer's own slow-down point, and `ceiling = off` switches it off.
 
+## Sound
+
+**There is no sound, or the volume control says it cannot connect.** Before ai-2 0.39.0 AI-2 ran no sound server. Update with `ai-2 update` and log in again: AI-2 then starts PipeWire at every login. To check, run `pactl info` in a terminal; the line "Server Name" should say PipeWire. If you installed PulseAudio yourself to get sound, it stays and nothing changes for you.
+
+**Where is the volume control?** In **Applications > Multimedia > Volume Control**. For an icon in the panel, right-click the panel, choose **Panel > Add New Items** and add **PulseAudio Plugin**.
+
 ## Updates
 
 **A bubble says updates are available, and Software Updates then has nothing to install.** Fixed in ai-2 0.19.3. In earlier versions, an update check that was running while updates were being installed could save its old count afterwards, and the bubble repeated that count at the next logins. It clears by itself within a day. To clear it at once, run `ai-2 update-check` in a terminal, which checks again and answers "The system is current."

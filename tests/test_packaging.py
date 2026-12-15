@@ -133,3 +133,23 @@ def test_each_pack_package_installs_only_its_own_read_only_files():
         assert catalog[pack_id]["sha256"] in body and catalog[pack_id]["url"] in body
         assert "install -Dm755" not in body and "chmod 755" not in body
         assert re.search(r"^depends=\('ai-2'\)$", body, re.M)
+
+
+def test_the_sound_server_is_a_dependency_and_starts_at_login():
+    """runit has no user services, so nothing started PipeWire and the volume
+    control had no server behind it. The package asks for the provider name,
+    never pipewire-pulse itself: that package conflicts with pulseaudio, and
+    an update must not stop on a computer where somebody installed it."""
+    pkgbuild = (PKG / "ai-2" / "PKGBUILD").read_text()
+    depends = pkgbuild.split("depends=(", 1)[1].split(")", 1)[0]
+    assert "'pulse-native-provider'" in depends
+    assert "'pipewire-pulse'" not in depends and "'pulseaudio'" not in depends
+    assert 'packaging/ai-2/sound-session.sh "$pkgdir/usr/lib/ai2/sound-session"' in pkgbuild
+    assert 'branding/desktop/ai2-sound.desktop "$pkgdir/etc/xdg/autostart/ai2-sound.desktop"' in pkgbuild
+    entry = pathlib.Path("branding/desktop/ai2-sound.desktop").read_text()
+    assert "Exec=/usr/lib/ai2/sound-session\n" in entry
+    assert "OnlyShowIn" not in entry          # sound is not an XFCE matter
+    script = (PKG / "ai-2" / "sound-session.sh").read_text()
+    # PipeWire first, the other two after it, and nothing where PulseAudio serves
+    assert script.index("\npipewire >") < script.index("\nwireplumber >") < script.index("\npipewire-pulse >")
+    assert "command -v pipewire-pulse" in script and "-x pulseaudio" in script

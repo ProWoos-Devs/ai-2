@@ -15,7 +15,7 @@ url="https://github.com/ProWoos-Devs/ai-2"
 license=('MIT')
 depends=('python' 'python-yaml' 'xdg-utils' 'hicolor-icon-theme' 'dconf' 'pamac' 'sqlite' 'ai-2-gopher>=1.6.2-1' 'firefox-esr'
          'firefox-esr-i18n-es-es' 'firefox-esr-i18n-de' 'firefox-esr-i18n-pl' 'smartmontools'
-         'udisks2' 'gvfs' 'gtk3' 'python-gobject' 'poppler')
+         'udisks2' 'gvfs' 'gtk3' 'python-gobject' 'poppler' 'pulse-native-provider')
 # pamac brings libpamac, whose pamac-checkupdates is the update check since 0.14.1 (pacman-contrib and
 # fakeroot were only there for checkupdates). sqlite: python only suggests it, ai-2 doc needs sqlite3.
 # ai-2-gopher: the app AI-2 Chat opens, on every AI-2 (Rafael, 2026-11-04). 1.5.0-2 brought Gopher Reader, which policies.json installs, 1.6.0-1 is what Search Knowledge Packs in the chat needs, 1.6.1-1 waits for a search without an animation, which gave the search about half a processor core back on a 2-core computer, and 1.6.2-1 reads a long document without laying all of it out.
@@ -24,6 +24,11 @@ depends=('python' 'python-yaml' 'xdg-utils' 'hicolor-icon-theme' 'dconf' 'pamac'
 # The packs are about 0.5 MiB each and match the installer's languages. Firefox ignores them where Artix puts them until branding/firefox/policies.json loads them.
 # udisks2 and gvfs: a USB stick, memory card or external disk opens and ejects in the File Manager without a password, and Thunar gets
 # its Trash (Rafael, 2026-11-18). 18 packages, 3.5 MiB to download, 23.7 MiB installed (pacman -Sp on RMM-PC, 2026-11-18).
+# pulse-native-provider: the sound server behind the panel's volume control, Sound settings and Firefox. On a computer with none it
+# installs pipewire-pulse and, through it, wireplumber (Artix's default providers); /usr/lib/ai2/sound-session starts them at login,
+# because runit has no user services. PulseAudio provides the same name, so a computer where somebody installed it keeps it and is
+# asked nothing. 22 packages, 7.72 MiB to download, 25.64 MiB installed; the three programs hold about 20 MiB of memory (PSS) at rest
+# (pacman and /proc on RMM-PC, 2026-12-15).
 checkdepends=('python-pytest')
 optdepends=('pciutils: GPU detection via lspci'
             'tesseract: OCR of scans for ai-2 doc index'
@@ -104,6 +109,10 @@ for info in json.load(open("ai2/data/languages.json")).values():
   install -Dm755 packaging/ai-2/reboot-wrapper.sh "$pkgdir/usr/local/bin/reboot"
   # a word before a hand-typed `pacman -Syu` on a machine with a Broadcom driver package
   install -Dm755 packaging/ai-2/pacman-wrapper.sh "$pkgdir/usr/local/bin/pacman"
+
+  # the sound server, started at login (runit has no user services; see the script)
+  install -Dm755 packaging/ai-2/sound-session.sh "$pkgdir/usr/lib/ai2/sound-session"
+  install -Dm644 branding/desktop/ai2-sound.desktop "$pkgdir/etc/xdg/autostart/ai2-sound.desktop"
 
   # session bus at $XDG_RUNTIME_DIR/bus (WebKit sandbox needs it; see the script)
   install -Dm755 packaging/ai-2/30-ai2-session-bus.sh "$pkgdir/etc/X11/xinit/xinitrc.d/30-ai2-session-bus.sh"

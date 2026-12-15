@@ -4,6 +4,9 @@ All notable changes to AI-2: the `ai-2` tool (semantic versions, matching the `a
 
 ## [Unreleased]
 
+### Fixed
+- **AI-2 has a sound server.** The image carried a volume control for the panel and the Sound settings window, but no sound server for them to talk to, and nothing would have started one: PipeWire runs as three programs in the user's session, and Artix has user services for dinit and openrc but none for runit. A reviewer who added the volume control to his panel was told it could not connect, and got sound by installing PulseAudio. AI-2 now requires a sound server (`pulse-native-provider`, which installs `pipewire-pulse` and `wireplumber` on a computer that has none) and starts PipeWire at every login (`/usr/lib/ai2/sound-session`, from `/etc/xdg/autostart/ai2-sound.desktop`), stopping it at logout. An update brings it: 22 packages, 7.7 MiB to download, 25.6 MiB installed, and sound is there from the next login. On a 2011 laptop the three programs hold about 20 MiB of memory at rest. A computer where somebody installed PulseAudio keeps it, and the update asks nothing. The panel still has no volume icon by itself: right-click the panel, **Panel > Add New Items**, **PulseAudio Plugin**; the same control is in **Applications > Multimedia > Volume Control**.
+
 ## [0.38.1] - 2026-12-15
 
 ### Fixed

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=AI-2 sound
+Comment=Start the sound server (PipeWire) for this login, which runit has no user services to start
+Exec=/usr/lib/ai2/sound-session
+Icon=ai2
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-Phase=Initialization
