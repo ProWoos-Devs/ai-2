@@ -6,6 +6,12 @@ import pytest
 from ai2 import software
 
 
+@pytest.fixture(autouse=True)
+def _lists_present(monkeypatch):
+    """No test asks the real pacman-conf whether this machine has its lists."""
+    monkeypatch.setattr(software, "lists_missing", lambda: False)
+
+
 class FakeProc:
     def __init__(self, returncode=0, stdout=""):
         self.returncode = returncode
@@ -64,6 +70,37 @@ def test_install_prints_the_command_before_running_it(monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "pacman -S --needed libreoffice-still" in out
     assert "LibreOffice" in out
+
+
+def test_a_new_install_downloads_the_package_lists_first(monkeypatch, capsys):
+    monkeypatch.setattr(software.os, "geteuid", lambda: 0)
+    calls = []
+    assert software.install(["office"], "runit", run=_runner(calls),
+                            missing=lambda: True) == 0
+    assert calls == [["pacman", "-Sy", "--needed", "libreoffice-still"]]
+    out = capsys.readouterr().out
+    assert "no package lists yet" in out
+    assert "pacman -Sy --needed libreoffice-still" in out
+
+
+def test_lists_missing_reads_pacman_conf(tmp_path, monkeypatch):
+    monkeypatch.undo()                      # the real function, not the fixture's
+    sync = tmp_path / "sync"
+    sync.mkdir()
+    (sync / "system.db").write_bytes(b"")
+
+    def fake(cmd, **kw):
+        out = str(tmp_path) + "/\n" if cmd[1] == "DBPath" else "system\nworld\n"
+        return FakeProc(0, out)
+    monkeypatch.setattr(software.subprocess, "run", fake)
+    assert software.lists_missing() is True           # world.db is not there
+    (sync / "world.db").write_bytes(b"")
+    assert software.lists_missing() is False
+
+    def gone(cmd, **kw):
+        raise OSError("no pacman-conf")
+    monkeypatch.setattr(software.subprocess, "run", gone)
+    assert software.lists_missing() is False
 
 
 def test_install_uses_sudo_when_not_root(monkeypatch):

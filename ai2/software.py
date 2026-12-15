@@ -214,10 +214,34 @@ def update(say=print, run=subprocess.run, preflight=None) -> int:
     return rc
 
 
+def lists_missing() -> bool:
+    """True when a repository pacman is configured for has no package list on
+    this computer. That is every new install until its first refresh: the
+    installer works with no internet and the image carries no lists, so
+    `pacman -S` knows no package and answers "target not found" (seen in a
+    public review of 2026-09-29). Read without a password, through pacman-conf;
+    where that cannot be asked, the answer is no and pacman speaks for itself."""
+    try:
+        dbpath = subprocess.run(["pacman-conf", "DBPath"], capture_output=True,
+                                text=True, timeout=10).stdout.strip()
+        repos = subprocess.run(["pacman-conf", "--repo-list"], capture_output=True,
+                               text=True, timeout=10).stdout.split()
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    if not dbpath or not repos:
+        return False
+    return any(not os.path.exists(os.path.join(dbpath, "sync", repo + ".db"))
+               for repo in repos)
+
+
 def install(names: list[str], init_system: str = "", say=print,
-            run=subprocess.run) -> int:
+            run=subprocess.run, missing=None) -> int:
     """Install software by short name or by package name, and enable the
-    service it needs (printing is useless with cupsd disabled)."""
+    service it needs (printing is useless with cupsd disabled). A computer
+    with no package lists yet gets them downloaded in the same pacman run
+    (`-Sy`); the login update check refreshes the lists on such an install
+    anyway, so this only stops the command failing before that has happened.
+    `missing` is injectable for tests."""
     if not names:
         say(render_catalog())
         return 0
@@ -228,7 +252,10 @@ def install(names: list[str], init_system: str = "", say=print,
         say(f"{name}: {item['what']}")
     if unknown:
         say("Passing straight to pacman: " + " ".join(unknown))
-    cmd = _sudo() + ["pacman", "-S", "--needed", *packages]
+    refresh = (missing if missing is not None else lists_missing)()
+    if refresh:
+        say("This computer has no package lists yet, so they are downloaded first.")
+    cmd = _sudo() + ["pacman", "-Sy" if refresh else "-S", "--needed", *packages]
     say("Running:  " + " ".join(cmd))
     if _sudo():
         say("(sudo asks for your password)")

@@ -86,7 +86,7 @@ AI-2 Chat answers routes too, from the same regions and with the same engine, ne
 | Command | What it does |
 |---|---|
 | `ai-2 update` | Update AI-2, the AI engine, the model catalog and the whole system in one step. It prints the `sudo pacman -Syu` it runs, checks a Broadcom WiFi driver first, and then finishes the update for your account (the migrations below). `--gui` opens Software Updates instead. |
-| `ai-2 install <name>` | Install software AI-2 leaves out by a short name (`office`, `pdf`, `printing`, `media`, ...) or by package name, enabling the service a daemon needs on runit. `--list` shows the short names, `--gui` opens Add/Remove Software. |
+| `ai-2 install <name>` | Install software AI-2 leaves out by a short name (`office`, `pdf`, `printing`, `media`, ...) or by package name, enabling the service a daemon needs on runit. `--list` shows the short names, `--gui` opens Add/Remove Software. On a new install that has no package lists yet, it downloads them first. |
 | `ai-2 migrate` | Finish an update for this account: run the per-user migrations still pending. `ai-2 update` and every login do this on their own; `--pending` only lists them. See Updates in [[FAQ and Troubleshooting]]. |
 | `ai-2 update-check` | Check for pending system updates without installing anything. The desktop runs `ai-2 update-check --notify --every 6` for the life of the session, which is where the "updates available" bubble and the one-line hint in a new terminal come from. |
 
