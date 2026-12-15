@@ -27,7 +27,7 @@ depends=('python' 'python-yaml' 'xdg-utils' 'hicolor-icon-theme' 'dconf' 'pamac'
 # pulse-native-provider: the sound server behind the panel's volume control, Sound settings and Firefox. On a computer with none it
 # installs pipewire-pulse and, through it, wireplumber (Artix's default providers); /usr/lib/ai2/sound-session starts them at login,
 # because runit has no user services. PulseAudio provides the same name, so a computer where somebody installed it keeps it and is
-# asked nothing. 22 packages, 7.72 MiB to download, 25.64 MiB installed; the three programs hold about 20 MiB of memory (PSS) at rest
+# asked nothing. 24 packages (two of them empty, naming the defaults), 7.72 MiB to download, 25.64 MiB installed; the three programs hold about 20 MiB of memory (PSS) at rest
 # (pacman and /proc on RMM-PC, 2026-12-15).
 checkdepends=('python-pytest')
 optdepends=('pciutils: GPU detection via lspci'
