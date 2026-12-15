@@ -48,8 +48,14 @@ pids="$pids $!"
 pipewire-pulse >/dev/null 2>&1 &
 pids="$pids $!"
 
-# until the session that started this is gone
-while kill -0 "$session" 2>/dev/null; do
-    sleep 5
+# until the session that started this is gone. /proc, not kill -0: started
+# by something that did not stay its parent, the parent is init, which an
+# ordinary account may not signal, and the sound would stop at once. With
+# init as the parent it stays until the computer is switched off, and the
+# check at the top keeps a later login from starting a second one.
+while [ -d "/proc/$session" ]; do
+    # in the background and waited for, so a signal is acted on at once
+    sleep 5 &
+    wait $!
 done
 stop
