@@ -1,5 +1,5 @@
 #!/bin/sh
-# AI-2: at login, three things, each done once per user.
+# AI-2: at login, four things, each done once per user.
 #
 # 1. Finish for this account whatever the last update left pending
 #    (migrations/README.md): silent, recorded in ~/.local/state/ai2/migrate.log.
@@ -14,6 +14,10 @@
 ai-2 migrate --quiet >/dev/null 2>&1
 
 ai-2 guide --place-desktop >/dev/null 2>&1
+
+# A volume control in the panel, once per account (ai2/panelvolume.py). In the
+# background: on a first login it waits for the panel to write its settings.
+(PYTHONPATH=/usr/lib/ai2 /usr/bin/python3 -c "from ai2 import panelvolume; panelvolume.main()" >/dev/null 2>&1 &)
 
 marker="${XDG_CONFIG_HOME:-$HOME/.config}/ai2/setup-done"
 [ -e "$marker" ] && exit 0

@@ -38,7 +38,7 @@ On an installed system, start with `ai-2 doctor`, which checks the engine, model
 
 **There is no sound, or the volume control says it cannot connect.** Before ai-2 0.39.0 AI-2 ran no sound server. Update with `ai-2 update` and log in again: AI-2 then starts PipeWire at every login. To check, run `pactl info` in a terminal; the line "Server Name" should say PipeWire. If you installed PulseAudio yourself to get sound, it stays and nothing changes for you.
 
-**Where is the volume control?** In **Applications > Multimedia > Volume Control**. For an icon in the panel, right-click the panel, choose **Panel > Add New Items** and add **PulseAudio Plugin**.
+**Where is the volume control?** In the panel at the top, right after the notification area, since ai-2 0.39.0: click the icon for the slider and the mute switch. AI-2 places it once for each account at a login. If you removed it and want it back, right-click the panel, choose **Panel > Add New Items** and add **PulseAudio Plugin**. The full settings are in **Applications > Multimedia > Volume Control**.
 
 ## Updates
 
