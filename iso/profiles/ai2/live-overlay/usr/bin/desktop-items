@@ -62,3 +62,22 @@ cp /usr/share/doc/ai2/START-HERE.txt "$xdg"/START-HERE.txt
 gsettings set org.xfce.mousepad.preferences.view word-wrap true 2>/dev/null
 gsettings set org.xfce.mousepad.state.window width 900 2>/dev/null
 gsettings set org.xfce.mousepad.state.window height 650 2>/dev/null
+
+# AI-2: the launchers above are ours, so mark them as secure. With gvfs on the
+# image (a dependency of ai-2 since 0.29.3, for USB sticks) xfdesktop asks
+# gvfs whether a launcher on the desktop was marked, and otherwise stops with
+# "Untrusted application launcher" at the first double-click on Install AI-2
+# (found in the QEMU install of the 2026-12-15 image; images up to 20261111
+# had no gvfs and no question). The mark is the file's own SHA-256.
+if command -v gio >/dev/null 2>&1; then
+    for launcher in "$xdg"/*.desktop; do
+        [ -f "$launcher" ] || continue
+        gio set -t string "$launcher" metadata::xfce-exe-checksum \
+            "$(sha256sum "$launcher" | cut -d' ' -f1)" 2>/dev/null
+    done
+fi
+
+# AI-2: the volume control in the panel. An installed system places it from
+# ai2-first-boot, which the live session hides (the first-login setup is for
+# installed systems), so the live session asks for it here.
+(PYTHONPATH=/usr/lib/ai2 /usr/bin/python3 -c "from ai2 import panelvolume; panelvolume.main()" >/dev/null 2>&1 &)

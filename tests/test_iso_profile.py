@@ -267,3 +267,18 @@ def test_start_here_names_every_installer_choice_and_chat_entry():
         for phrase in needed:
             assert phrase in text, (name, phrase)
         assert "AI-2 Chat (Gopher)" in text and "--terminal" in text and "--browser" in text
+
+
+def test_the_live_desktop_marks_its_own_launchers_as_secure():
+    """With gvfs on the image xfdesktop stops a double-click on Install AI-2
+    with "Untrusted application launcher" unless the launcher carries its own
+    SHA-256 as metadata::xfce-exe-checksum (the 2026-12-15 image, in QEMU).
+    The live session hides the first-login setup, so the volume control is
+    asked for here too."""
+    root = pathlib.Path(__file__).resolve().parent.parent
+    script = (root / "iso/profiles/ai2/live-overlay/usr/bin/desktop-items").read_text()
+    mark = script.index("metadata::xfce-exe-checksum")
+    for launcher in ("ai2-remote-help.desktop", "ai2-install-owner.desktop", "$launcher"):
+        assert script.index(f'"$xdg/{launcher}"') < mark, launcher     # copied before it is marked
+    assert "sha256sum" in script[mark - 200:mark + 200]
+    assert "panelvolume.main()" in script

@@ -4,6 +4,9 @@ All notable changes to AI-2: the `ai-2` tool (semantic versions, matching the `a
 
 ## [Unreleased]
 
+### Fixed
+- **The next ISO opens the installer at the first double-click.** An image with `gvfs` on it, which `ai-2` requires since 0.29.3, made the desktop ask about every launcher on the live desktop: "Untrusted application launcher", then "Failed to run" after a wait. The live session now marks its three launchers (Install AI-2, Install for someone else, Remote help) as secure when it puts them on the desktop. ISO 20261111 and older have no `gvfs` and never asked. The live session also gets the volume control in its panel, which until now only an installed system placed.
+
 ## [0.39.0] - 2026-12-15
 
 ### Added
