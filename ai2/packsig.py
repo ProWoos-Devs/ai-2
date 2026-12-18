@@ -158,6 +158,17 @@ def recommend(catalog: list[dict], installed_ids: set[str],
     # is named only from ROUNDING_MARGIN above it (see the constant).
     needed = line + ROUNDING_MARGIN
     chosen, chosen_standing = None, None
+    for entry, standing in _standings(catalog, installed_ids, asked):
+        if standing >= needed and (chosen_standing is None or standing > chosen_standing):
+            chosen, chosen_standing = entry, standing
+    return chosen
+
+
+def _standings(catalog: list[dict], installed_ids: set[str],
+               asked: dict[str, tuple[list[float], float, int]]):
+    """(entry, the standing its best part would have once installed) for
+    every Knowledge Pack of the catalog that is not installed and can be
+    worked out, as recommend() describes."""
     for entry in catalog:
         if not isinstance(entry, dict) or entry.get("id") in installed_ids:
             continue
@@ -174,7 +185,16 @@ def recommend(catalog: list[dict], installed_ids: set[str],
         ordinary = (total + own_total) / (count + own_count)
         if ordinary >= 1.0:
             continue
-        standing = (best - ordinary) / (1.0 - ordinary)
-        if standing >= needed and (chosen_standing is None or standing > chosen_standing):
-            chosen, chosen_standing = entry, standing
-    return chosen
+        yield entry, (best - ordinary) / (1.0 - ordinary)
+
+
+def closest(catalog: list[dict], installed_ids: set[str],
+            asked: dict[str, tuple[list[float], float, int]], skip=frozenset()) -> float | None:
+    """The highest standing any Knowledge Pack of the catalog that is not
+    installed, and whose id is not in `skip`, would have for this question
+    once installed; None when none can be worked out. How close the subject
+    of a question lies to a Knowledge Pack that is not here, with no line and
+    no margin: the caller compares it with a standing of its own."""
+    found = [standing for entry, standing in _standings(catalog, installed_ids, asked)
+             if entry.get("id") not in skip]
+    return max(found) if found else None

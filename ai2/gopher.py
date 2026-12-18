@@ -37,6 +37,7 @@ import socketserver
 import textwrap
 import threading
 import time
+import unicodedata
 
 from . import doc
 from .chatterm import ContextFull, fit_start
@@ -108,6 +109,39 @@ CHAT_PASSAGES = 2           # an answer in the chat is short; the search page sh
 # and not in the catalog until the catalog has a field for it.
 SAFETY_PACKS = frozenset({"first-aid", "water-sanitation", "food-without-power", "staying-warm-safely"})
 SAFETY_MARGIN = 0.05
+# A topic of one of these Knowledge Packs stands first for almost anything on
+# a computer that has few others. On the 4 GB reference laptop with nine
+# Knowledge Packs, the four of SAFETY_PACKS among them, 91 of 161 ordinary
+# questions of the chat's test set had one first (2026-12-18): "thanks!",
+# "write me a poem about the sea", 29 of 40 questions written for Basic
+# Physics. No standing tells them from a real one: "how do I make pancakes"
+# stood at 0.318 and "my wife can't get the steak down and can't speak" at
+# 0.187. Two things do, for part of them, and such a question goes on as if no
+# such topic had stood first:
+#   - the whole message is a greeting or thanks (GREETINGS);
+#   - a Knowledge Pack of the catalog that is not on the computer would stand
+#     this much higher than that topic once installed (packsig.closest), so
+#     the subject is that Knowledge Pack's. Knowledge Packs near the subject
+#     of safety (SAFETY_NEAR) do not count: a child who swallowed bleach is
+#     closest to Health and Hygiene for Children.
+# With both, on the same laptop and questions: 25 of 161 ordinary questions
+# still get the topics to choose from (subjects no Knowledge Pack of the
+# catalog covers, such as recipes and gardening, and some it does), and all
+# 133 questions written for the four Knowledge Packs that had one of their
+# topics first keep them. At 0.00 in place of 0.05 it is 15 and 131.
+SAFETY_RELEASE = 0.05
+SAFETY_NEAR = frozenset({"health-hygiene", "looking-after-a-laptop"})
+# Whole messages, compared without case, accents or punctuation.
+GREETINGS = frozenset(" ".join(g.split()) for g in """
+    hi|hello|hey|hi there|hello there|good morning|good afternoon|good evening|good night|bye|goodbye
+    thanks|thank you|thanks a lot|thank you very much|many thanks|ok|okay|ok thanks|how are you|who are you
+    hola|buenas|buenos dias|buenas tardes|buenas noches|adios|hasta luego|gracias|muchas gracias|vale
+    vale gracias|como estas|que tal|quien eres
+    hallo|guten morgen|guten tag|guten abend|gute nacht|tschuss|auf wiedersehen|danke|danke schon
+    vielen dank|danke sehr|wie geht es dir|wie gehts|wer bist du
+    czesc|dzien dobry|dobry wieczor|dobranoc|do widzenia|dziekuje|dzieki|dziekuje bardzo|jak sie masz
+    kim jestes
+    """.replace("\n", "|").split("|") if g.strip())
 SAFETY_CHOICES = 3
 TOPIC_TITLE = 60            # characters of a topic's first line shown as its title
 FROM_KNOWLEDGE = "knowledge"   # in a saved message's "from": Knowledge Pack passages, no model
@@ -1192,7 +1226,8 @@ class Menus:
                 matches.append(hit)
             ids = {name: str(manifest.get("id") or name) for name, manifest in packs}
             lead = ranked[0]
-            if not self.collection_view and ids.get(lead["collection"]) in SAFETY_PACKS:
+            if (not self.collection_view and ids.get(lead["collection"]) in SAFETY_PACKS
+                    and not self._another_subject(question, lead, asked, set(ids.values()))):
                 close = [hit for hit in ranked[1:SAFETY_CHOICES]
                          if ids.get(hit["collection"]) in SAFETY_PACKS
                          and lead["standing"] - (hit.get("standing") or 0.0) < SAFETY_MARGIN]
@@ -1229,6 +1264,25 @@ class Menus:
         finally:
             for conn in stores.values():
                 conn.close()
+
+    @staticmethod
+    def _plain(text: str) -> str:
+        """A message as GREETINGS holds them: no case, accents or punctuation."""
+        text = unicodedata.normalize("NFKD", text.casefold().replace("ß", "ss").replace("ł", "l"))
+        return " ".join("".join(c if c.isalnum() else " " for c in text if not unicodedata.combining(c)).split())
+
+    def _another_subject(self, question: str, lead: dict, asked: dict, installed: set[str]) -> bool:
+        """Whether a question that has a topic of SAFETY_PACKS first is plainly
+        about something else (see SAFETY_RELEASE). Any fault means it is not:
+        the care that topic gets is the safe side."""
+        if self._plain(question) in GREETINGS:
+            return True
+        try:
+            from . import pack, packsig
+            other = packsig.closest(pack.load_catalog(), installed, asked, skip=SAFETY_PACKS | SAFETY_NEAR)
+            return other is not None and other >= lead["standing"] + SAFETY_RELEASE
+        except Exception:
+            return False
 
     @staticmethod
     def _topic_title(stores: dict, titles: dict, hit: dict) -> str:
