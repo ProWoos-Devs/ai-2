@@ -1119,6 +1119,11 @@ def safety_library(big_library):
     return big_library
 
 
+def anyway_of(reply):
+    """The selector of the item that asks the model, on a page with a choice."""
+    return next(i[1] for i in items(reply, "1") if "/anyway" in i[1])
+
+
 def ranked_as(monkeypatch, order):
     """What the search finds, in this order: [(collection, document, standing)]."""
     def fixed(per_group):
@@ -1162,12 +1167,13 @@ def test_two_safety_topics_close_together_give_titles_and_no_procedure(safety_li
         links = [i[:2] for i in items(first, "1")]
         assert ["1[1] Staying Warm Safely: Frostbite", "/topic/warm/frostbite.txt"] in links
         assert ["1[2] First Aid: Burns from heat", "/topic/first-aid/thermal-burn.txt"] in links
-        assert ["1None of these topics, ask the AI model", f"/chat/{key}/anyway"] in links
+        cid = server.menus.chat.sessions[key][1]["id"]
+        assert ["1None of these topics, ask the AI model", f"/chat/{key}/anyway/{cid}"] in links
         assert "Cool the burn under cool running water." in said(talk(server, "/topic/first-aid/thermal-burn.txt"))
         saved = server.menus.chat.sessions[key]
         assert saved[1]["from"] == gopher.FROM_CHOICE and len(saved[1]["choices"]) == 3
         again = talk(server, f"/chat/{key}")                                      # the page keeps the choice
-        assert "[2] First Aid: Burns from heat" in said(again) and f"/chat/{key}/anyway" in again
+        assert "[2] First Aid: Burns from heat" in said(again) and anyway_of(again) == f"/chat/{key}/anyway/{cid}"
         assert asked == []
     finally:
         server.shutdown()
@@ -1210,7 +1216,10 @@ def test_the_model_answers_after_a_choice_only_when_the_person_asks_it_to(safety
         first = talk(server, "/chat\ttadpole to frog steps x")
         key = items(first)[0][1].split("/")[-1]
         assert asked == []
-        anyway = talk(server, f"/chat/{key}/anyway")
+        link = anyway_of(first)
+        assert "tadpole" in said(talk(server, f"/chat/{key}/anyway")) and asked == []          # no id, nothing asked
+        assert "tadpole" in said(talk(server, f"/chat/{key}/anyway/00000000")) and asked == []  # nor with another
+        anyway = talk(server, link)
         flat = said(anyway)
         assert asked == [[{"role": "user", "content": "tadpole to frog steps x"}]]
         assert "You asked the AI model after none of the topics fitted." in flat and "may be wrong" in flat
@@ -1221,7 +1230,7 @@ def test_the_model_answers_after_a_choice_only_when_the_person_asks_it_to(safety
         assert saved[1]["from"] == gopher.FROM_MEMORY and saved[1]["anyway"] is True
         page = said(talk(server, f"/chat/{key}"))
         assert page.count("You asked the AI model") == 1 and "No Knowledge Pack on this computer" not in page
-        assert "A tadpole grows legs." in said(talk(server, f"/chat/{key}/anyway")) and len(asked) == 1
+        assert "A tadpole grows legs." in said(talk(server, link)) and len(asked) == 1      # a second click
         # the model does not read a choice it never wrote
         second = talk(server, f"/chat/{key}\tanother x question")
         assert gopher.FROM_CHOICE == server.menus.chat.sessions[key][3]["from"] and len(asked) == 1
@@ -1240,10 +1249,11 @@ def test_a_choice_comes_back_when_the_model_gives_no_answer(safety_library, monk
     chat = chat_for(menus_for(), lambda history: iter([]))
     reply = ask(chat, None, "x")
     key = next(iter(chat.sessions))
+    cid = chat.sessions[key][1]["id"]
     sent = []
-    chat.answer(key, "", sent.append, 7070, anyway=True)
+    chat.answer(key, "", sent.append, 7070, anyway=cid)
     out = "".join(sent)
-    assert "The AI gave no answer to this." in said(out) and f"/chat/{key}/anyway" in out
+    assert "The AI gave no answer to this." in said(out) and f"/chat/{key}/anyway/{cid}" in out
     assert [m.get("from") for m in chat.sessions[key]] == [None, gopher.FROM_CHOICE]
 
     def gone(history):
@@ -1251,9 +1261,51 @@ def test_a_choice_comes_back_when_the_model_gives_no_answer(safety_library, monk
         yield
     chat.reply = gone
     sent = []
-    chat.answer(key, "", sent.append, 7070, anyway=True)
+    chat.answer(key, "", sent.append, 7070, anyway=cid)
     assert "The AI stopped before it finished." in said("".join(sent))
     assert [m.get("from") for m in chat.sessions[key]] == [None, gopher.FROM_CHOICE]
+    assert chat.sessions[key][1]["id"] == cid            # the item on the page still works
+
+
+def test_old_choice_cannot_ask_a_later_question(safety_library, monkeypatch):
+    """From the review of 2026-12-18: with the app on the page of an earlier
+    choice and a later question asked from elsewhere, the earlier page's item
+    put the later question to the model. The item stands for a yes to asking
+    the model about the question it was shown with, and no other."""
+    ranked_as(monkeypatch, [("first-aid", "choking.txt", 0.30)])
+    asked = []
+    server = chat_server(lambda h: asked.append(h) or iter(["Answer."]))
+    try:
+        first = talk(server, "/chat\tquestion A x")
+        chat = items(first)[0][1]
+        old = anyway_of(first)
+        second = talk(server, chat + "\tquestion B x")
+        assert "question B" in second and "/anyway" in second
+        stale = talk(server, old)
+        assert asked == [] and "question B" in said(stale) and anyway_of(stale) == anyway_of(second) != old
+        talk(server, anyway_of(second))
+        assert asked == [[{"role": "user", "content": "question B x"}]]
+        # the same question asked twice is two choices
+        third = talk(server, chat + "\tquestion B x")
+        fourth = talk(server, chat + "\tquestion B x")
+        assert anyway_of(third) != anyway_of(fourth)
+        talk(server, anyway_of(third))
+        assert len(asked) == 1
+    finally:
+        server.shutdown()
+
+
+def test_a_choice_saved_without_an_id_gets_one_when_it_is_shown(safety_library, monkeypatch, tmp_path):
+    ranked_as(monkeypatch, [("first-aid", "choking.txt", 0.30)])
+    chat = chat_for(menus_for(), lambda history: iter(["Answer."]))
+    ask(chat, None, "x")
+    key = next(iter(chat.sessions))
+    del chat.sessions[key][1]["id"]
+    page = chat.page(key, 7070)
+    cid = chat.sessions[key][1]["id"]
+    assert f"/chat/{key}/anyway/{cid}" in page and chat.page(key, 7070) == page
+    chat.sessions[key][1]["id"] = "../x"                 # nor one that could not be a selector
+    assert "/anyway/../x" not in chat.page(key, 7070)
 
 
 def test_anyway_asks_nothing_where_no_choice_was_the_last_answer(big_library):
@@ -1263,9 +1315,9 @@ def test_anyway_asks_nothing_where_no_choice_was_the_last_answer(big_library):
         first = talk(server, "/chat\twrite me a poem about a frozen program")
         key = items(first)[0][1].split("/")[-1]
         assert len(asked) == 1
-        page = talk(server, f"/chat/{key}/anyway")
+        page = talk(server, f"/chat/{key}/anyway/0123456789abcdef")
         assert len(asked) == 1 and "Hi." in said(page) and page.endswith(".\r\n")
-        assert talk(server, "/chat/nothing/anyway").endswith(".\r\n") and len(asked) == 1
+        assert talk(server, "/chat/nothing/anyway/0123456789abcdef").endswith(".\r\n") and len(asked) == 1
     finally:
         server.shutdown()
 

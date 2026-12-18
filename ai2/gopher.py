@@ -28,6 +28,7 @@ from __future__ import annotations
 import collections
 from contextlib import closing
 import os
+import re
 import struct
 import secrets
 import select
@@ -113,7 +114,7 @@ FROM_KNOWLEDGE = "knowledge"   # in a saved message's "from": Knowledge Pack pas
 FROM_MEMORY = "memory"         # the model answered after the Knowledge Packs had nothing
 FROM_ROUTE = "route"           # the route engine answered (chatroute), no model
 FROM_CHOICE = "choice"         # topics to choose from were shown (SAFETY_PACKS), no model
-ANYWAY = "anyway"              # /chat/<key>/anyway: the person asks the model after such a choice
+ANYWAY = "anyway"              # /chat/<key>/anyway/<id>: the person asks the model after such a choice
 LOOPBACK = ("127.0.0.1", "::1", "::ffff:127.0.0.1")
 LOCAL_NAMES = ("127.0.0.1", "::1", "localhost")
 CRLF = "\r\n"
@@ -277,8 +278,12 @@ class Chat:
     (chatroute.answer): {"text", "route"}, or None when it is not one.
     When the lookup returns {"choose": [{"topic", "title"}, ...]} (see
     SAFETY_PACKS), the titles are shown, each with an item that opens the
-    topic, and the model is not asked. The last item asks it all the same
-    (`anyway` in answer), which is then the person's own choice."""
+    topic, and the model is not asked. One more item asks it all the same
+    (`anyway` in answer), which is then the person's own choice. That item
+    carries the id of the choice it was shown with, and asks nothing once
+    that choice is no longer the last answer: a page still open from an
+    earlier question of the conversation must not put a later question to
+    the model (found with the app and a second client, 2026-12-18)."""
 
     def __init__(self, reply, store=None, budget: int = CHAT_BUDGET, lookup=None, installed=None,
                  pack_title=None, follows=None, route=None):
@@ -357,6 +362,13 @@ class Chat:
                 continue
             out.append({"topic": topic, "title": " ".join(title.split()) or document})
         return out[:SAFETY_CHOICES]
+
+    @staticmethod
+    def _choice_id(m: dict) -> str:
+        """The id a saved choice carries, "" when it has none that can go
+        into a selector."""
+        cid = m.get("id") if isinstance(m, dict) else None
+        return cid if isinstance(cid, str) and re.fullmatch(r"[0-9a-f]{8,32}", cid) else ""
 
     @staticmethod
     def _choice_text(choices: list[dict]) -> str:
@@ -559,8 +571,12 @@ class Chat:
         for i, choice in enumerate(choices, 1):
             out += line("1", f"[{i}] {choice['title']}", f"{TOPIC_SELECTOR}/{choice['topic']}", "127.0.0.1", port)
         if choices:
-            out += line("1", tr("None of these topics, ask the AI model"), f"{CHAT_SELECTOR}/{key}/{ANYWAY}",
-                        "127.0.0.1", port)
+            if not self._choice_id(last):  # saved without one: it gets its own now
+                last["id"] = secrets.token_hex(8)
+                if self.store and key in self.store.keys():
+                    self.store.save(key, self.sessions[key])
+            out += line("1", tr("None of these topics, ask the AI model"),
+                        f"{CHAT_SELECTOR}/{key}/{ANYWAY}/{last['id']}", "127.0.0.1", port)
         out += line("1", tr("Search Knowledge Packs"), KNOWLEDGE_SELECTOR, "127.0.0.1", port)
         out += line("1", tr("Ask this collection"), "/collections", "127.0.0.1", port)
         if self.store and self.store.keys():
@@ -614,14 +630,16 @@ class Chat:
         return self.conversations(port, tr("Deleted."))
 
     def answer(self, wanted: str | None, question: str, write, port: int,
-               watch: ClientWatch | None = None, anyway: bool = False) -> None:
+               watch: ClientWatch | None = None, anyway: str | None = None) -> None:
         """Write the whole Gopher reply through `write`, a line at a time. An
         OSError from it means the client left, and ends the answer, and so does
         `watch` noticing the same while the model says nothing. An OSError from
         the model is not the client's doing: the client is told.
-        `anyway` puts the last question of the conversation `wanted` to the
-        model, when what it got was topics to choose from: that exchange is
-        replaced by the model's answer, and comes back if the model gives none."""
+        `anyway` is the id of a choice of topics: the question that choice
+        was shown for is put to the model, only while it is the last answer
+        of the conversation `wanted`. That exchange is replaced by the
+        model's answer, and comes back, id and all, if the model gives none.
+        Any other id, or none, shows the conversation and asks nothing."""
         wrote_to_nobody = []
 
         def out(text: str) -> None:
@@ -632,7 +650,7 @@ class Chat:
                 raise
 
         question = question.strip()
-        if not question and not anyway:
+        if not question and anyway is None:
             out(self.page(wanted, port))
             return
         if not self.lane.acquire(timeout=BUSY_WAIT):
@@ -641,9 +659,10 @@ class Chat:
         undo: list[dict] = []              # the exchange `anyway` replaces, until the model has answered
         history: list[dict] = []
         try:
-            if anyway:
+            if anyway is not None:
                 known = self._known(wanted) or []
                 if (len(known) < 2 or known[-1].get("from") != FROM_CHOICE or known[-2].get("role") != "user"
+                        or not anyway or self._choice_id(known[-1]) != anyway
                         or not str(known[-2].get("content") or "").strip()):
                     out(self.page(wanted, port))
                     return
@@ -658,7 +677,7 @@ class Chat:
             # before the model is asked: it says nothing until it has read everything
             out(line("i", tr("Processing ..."), CHAT_STATUS))
             out(line("i", "", CHAT_STATUS))
-            routed = None if anyway else self._routed(question, history)
+            routed = None if anyway is not None else self._routed(question, history)
             if routed:
                 wrap = LineWrap()
                 out("".join(info(text) for text in wrap.feed(routed["text"] + "\n") + wrap.tail()))
@@ -670,14 +689,15 @@ class Chat:
                 out(info())
                 out(self._items(key, port) + "." + CRLF)
                 return
-            found = None if anyway else self._look_up(question)
+            found = None if anyway is not None else self._look_up(question)
             choices = self._choices(found) if isinstance(found, dict) and "choose" in found else []
             if choices:
                 text = self._choice_text(choices)
                 wrap = LineWrap()
                 out("".join(info(row) for row in wrap.feed(text) + wrap.tail()))
                 history.append({"role": "user", "content": question})
-                history.append({"role": "assistant", "content": text, "from": FROM_CHOICE, "choices": choices})
+                history.append({"role": "assistant", "content": text, "from": FROM_CHOICE, "choices": choices,
+                                "id": secrets.token_hex(8)})
                 if self.store:
                     self.store.save(key, history)
                 out(info())
@@ -698,7 +718,7 @@ class Chat:
             # get it while the model reads the question.
             suggest = self._suggested(found)
             unsourced = found is False or suggest is not None     # asked, and the Knowledge Packs hold nothing on it
-            if anyway:
+            if anyway is not None:
                 out(self._asked_anyway())
                 unsourced = True
             elif unsourced:
@@ -752,7 +772,7 @@ class Chat:
             elif "".join(parts).strip():
                 history.append({"role": "assistant", "content": "".join(parts),
                                 **({"from": FROM_MEMORY} if unsourced else {}),
-                                **({ANYWAY: True} if anyway else {}),
+                                **({ANYWAY: True} if anyway is not None else {}),
                                 **({"suggest": suggest} if suggest else {}),
                                 **({"offer": offer} if offer else {})})
                 undo = []
@@ -1392,9 +1412,11 @@ class Handler(socketserver.StreamRequestHandler):
                     send(self._conversations(chat, selector, port))
                     return
                 wanted = selector[len(CHAT_SELECTOR) + 1:] or None
-                anyway = bool(wanted) and wanted.endswith("/" + ANYWAY)
-                if anyway:
-                    wanted, query = wanted[:-len(ANYWAY) - 1], ""
+                anyway = None
+                parts = (wanted or "").split("/")
+                if len(parts) in (2, 3) and parts[1] == ANYWAY:
+                    # with no id, or one that is not the last choice's, the page is shown and nothing asked
+                    wanted, query, anyway = parts[0], "", parts[2] if len(parts) == 3 else ""
                 watch = ClientWatch(self.connection)
                 chat.answer(wanted, query, send, port, watch, anyway=anyway)
         except OSError:
