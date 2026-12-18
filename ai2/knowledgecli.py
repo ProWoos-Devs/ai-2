@@ -70,6 +70,16 @@ def cmd_doc(args) -> int:
     return 0
 
 
+def _say_kept(kept: list, pack_name: str) -> None:
+    """After a pack replaced a copy that held documents of the person's own."""
+    for collection, names in kept:
+        n = len(names)
+        print(f"{pack_name} held {n} document{'s' if n != 1 else ''} of your own ({', '.join(names)}), which "
+              f"{'are' if n != 1 else 'is'} not part of the Knowledge Pack. "
+              f"{'They are' if n != 1 else 'It is'} now in a collection of yours, {collection}, and "
+              f"still searched:  ai-2 doc list --in {collection}")
+
+
 def _doc_forget(args, docmod) -> int:
     from . import pack as packmod
     """One document by name (wherever it is, unless that is ambiguous), or
@@ -111,6 +121,13 @@ def _doc_forget(args, docmod) -> int:
         print(f"{where[0]} comes with AI-2 itself and cannot be changed; forgetting a document of it "
               f"would only leave an empty copy of your own on top of it.\n"
               f"To stop searching it at all:  sudo pacman -R {packmod.package_of(where[0])}", file=sys.stderr)
+        return 1
+    if packmod.manifest_of(where[0]) is not None and args.name not in packmod.local_documents(where[0]) \
+            and args.name not in {u["name"] for u in docmod.unfinished_imports(
+                docmod.open_store(docmod.read_index_path(where[0])))}:
+        print(f"{where[0]} is a Knowledge Pack, and {args.name} is part of it; a Knowledge Pack is kept whole, "
+              f"so that it stays what its makers published.\n"
+              f"To remove all of it:  ai-2 knowledge remove {where[0]}", file=sys.stderr)
         return 1
     n = docmod.forget(docmod.open_store(docmod.index_path(where[0])), name=args.name)
     print(("Forgot 1 document." if n else f"Dropped the stopped import of {args.name}.")
@@ -242,8 +259,9 @@ def cmd_knowledge(args) -> int:
                 source = _fetch_cataloged_pack(entry, packmod, docmod)
                 origin = {"from": packmod.CATALOG_ORIGIN, "id": entry["id"], "url": entry["url"],
                           "sha256": entry["sha256"], "version": entry.get("version")}
+            kept: list = []
             collection, m, previous = packmod.install_pack(source, name=args.as_name, force=args.force,
-                                                          origin=origin)
+                                                          origin=origin, kept=kept)
             model = runner._catalog_entry(m["embedder"]["id"])
             here, incoming = packmod.revision_of(previous or {}), packmod.revision_of(m)
             if previous is None:
@@ -258,6 +276,7 @@ def cmd_knowledge(args) -> int:
                   f"{m['index']['parts']} parts. License {m['license']}.")
             if m.get("attribution"):
                 print(m["attribution"])
+            _say_kept(kept, collection)
             if model and runtime.find_model_file(model["file"]) is None:
                 print(f"The pack is searched with {model['label']} ({model['file_mb']} MB); downloading it now.")
                 if runner._pull_model(model) != 0:
@@ -400,6 +419,11 @@ def _doc_index(args, docmod) -> int:
         print(f"{collection} is a Knowledge Pack that comes with AI-2, and its documents are not yours to "
               f"change. Index into a collection of your own instead:  ai-2 doc index --in mynotes FILE",
               file=sys.stderr)
+        return 1
+    if packmod.manifest_of(collection) is not None:
+        print(f"{collection} is a Knowledge Pack. A document added to it would be shown as part of the "
+              f"Knowledge Pack and would not survive its next update. Index into a collection of your own "
+              f"instead:  ai-2 doc index --in {collection}-mine FILE", file=sys.stderr)
         return 1
     conn = docmod.open_store(None if collection == docmod.DEFAULT_COLLECTION
                              else docmod.index_path(collection))
@@ -830,7 +854,8 @@ def _install_cataloged_pack(entry: dict, packmod, docmod) -> int:
     path = _fetch_cataloged_pack(entry, packmod, docmod)
     origin = {"from": packmod.CATALOG_ORIGIN, "id": entry["id"], "url": entry["url"],
               "sha256": entry["sha256"], "version": entry.get("version")}
-    collection, m, previous = packmod.install_pack(path, origin=origin)
+    kept: list = []
+    collection, m, previous = packmod.install_pack(path, origin=origin, kept=kept)
     if previous is not None and packmod.revision_of(m) > packmod.revision_of(previous):
         what = f"Updated {collection} from version {previous.get('version')} to {m['version']}:"
     else:
@@ -838,6 +863,7 @@ def _install_cataloged_pack(entry: dict, packmod, docmod) -> int:
     print(f"{what} {m['index']['documents']} document(s), {m['index']['parts']} parts. License {m['license']}.")
     if m.get("attribution"):
         print(m["attribution"])
+    _say_kept(kept, collection)
     model = runner._catalog_entry(m["embedder"]["id"])
     if model and runtime.find_model_file(model["file"]) is None:
         print(f"The pack is searched with {model['label']} ({model['file_mb']} MB); downloading it now.")
