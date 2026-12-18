@@ -164,8 +164,8 @@ def cmd_knowledge(args) -> int:
                       "ai-2 knowledge install FILE.ai2pack")
                 print(f"The community catalog, to get packs and to share one you made:  {packmod.CATALOG_URL}")
                 return 0
-            installed = {m.get("id"): m for _, m in packmod.installed_packs()}
             from . import packbrowse
+            installed = packbrowse.installed_by_id()
             cats = packmod.load_categories()
             entries = packbrowse.ordered(entries, cats["categories"])
             grouped = bool(cats["categories"]) and any(packbrowse.main_code(e) for e in entries)
@@ -179,7 +179,9 @@ def cmd_knowledge(args) -> int:
                 if here is None:
                     state = ""
                 elif packmod.revision_of(e) > packmod.revision_of(here):
-                    state = f"  [installed {here.get('version')}, newer available]"
+                    state = (f"  [installed {here.get('version')}"
+                             + ("" if here["_collection"] == e["id"] else f" as {here['_collection']}")
+                             + ", newer available]")
                 else:
                     state = "  [installed]"
                 by = f", by {e['contact']}" if e.get("contact") else ""
@@ -826,16 +828,23 @@ def _fetch_cataloged_pack(entry: dict, packmod, docmod) -> str:
 def _install_cataloged_pack(entry: dict, packmod, docmod) -> int:
     """Fetch, install and report one pack from the catalog, and pull the model
     it is searched with if this machine does not have it yet. 0 when the pack
-    is installed and searchable."""
+    is installed and searchable. Every copy of it on this computer that is
+    at an older revision is updated where it is, under the name it was
+    installed as (`--as`); only a pack that is not here yet, or has no older
+    copy, goes to the collection named after its id."""
+    from . import packbrowse
+    older = packbrowse.older_copies(entry)
     path = _fetch_cataloged_pack(entry, packmod, docmod)
     origin = {"from": packmod.CATALOG_ORIGIN, "id": entry["id"], "url": entry["url"],
               "sha256": entry["sha256"], "version": entry.get("version")}
-    collection, m, previous = packmod.install_pack(path, origin=origin)
-    if previous is not None and packmod.revision_of(m) > packmod.revision_of(previous):
-        what = f"Updated {collection} from version {previous.get('version')} to {m['version']}:"
-    else:
-        what = f"Installed {collection}: {m['title']} version {m['version']},"
-    print(f"{what} {m['index']['documents']} document(s), {m['index']['parts']} parts. License {m['license']}.")
+    for name in older or [None]:
+        collection, m, previous = packmod.install_pack(path, name=name, origin=origin)
+        if previous is not None and packmod.revision_of(m) > packmod.revision_of(previous):
+            what = f"Updated {collection} from version {previous.get('version')} to {m['version']}:"
+        else:
+            what = f"Installed {collection}: {m['title']} version {m['version']},"
+        print(f"{what} {m['index']['documents']} document(s), {m['index']['parts']} parts. "
+              f"License {m['license']}.")
     if m.get("attribution"):
         print(m["attribution"])
     model = runner._catalog_entry(m["embedder"]["id"])

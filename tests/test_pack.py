@@ -432,6 +432,74 @@ def test_where_a_pack_came_from_is_recorded_on_this_machine(home):
         assert sorted(z.namelist()) == ["index.sqlite", "manifest.yml"]
 
 
+@pytest.fixture
+def two_revisions(home, monkeypatch):
+    """my-notes revision 1 and revision 3 as files, and a catalog that names
+    revision 3, with the download replaced by the file."""
+    from ai2 import packbrowse
+    make_collection("src", {"c.pdf": ["La capital es Madrid."]})
+    old, new = str(home / "r1.ai2pack"), str(home / "r3.ai2pack")
+    pack.export_pack("src", old, dict(TEMPLATE, id="my-notes", version="2026-08-01", revision=1))
+    make_collection("src", {"d.pdf": ["El castellano."]})
+    m = pack.export_pack("src", new, dict(TEMPLATE, id="my-notes", version="2026-09-16", revision=3))
+    doc.remove_collection("src")
+    entry = {"id": "my-notes", "title": m["title"], "version": "2026-09-16", "revision": 3, "languages": ["es"],
+             "license": m["license"], "embedder": V2, "url": "https://example.org/n.ai2pack",
+             "size_bytes": os.path.getsize(new), "sha256": pack.sha256_file(new), "documents": 2, "parts": 2}
+    monkeypatch.setattr(pack, "load_catalog", lambda: [entry])
+    monkeypatch.setattr(pack, "download_pack", lambda e, dest, progress=None: new)
+    monkeypatch.setattr(runtime, "find_model_file", lambda f: "/m/" + f)
+    by_catalog = {"from": pack.CATALOG_ORIGIN, "id": "my-notes"}
+    return {"old": old, "new": new, "origin": by_catalog, "outdated": lambda: [e["id"] for e in packbrowse.outdated()]}
+
+
+def _revisions():
+    return {name: pack.revision_of(m) for name, m in pack.installed_packs()}
+
+
+@pytest.mark.parametrize("alias", ["aaa", "travel"])        # sorts before and after my-notes
+def test_update_brings_a_pack_installed_under_another_name_up_to_date_where_it_is(two_revisions, capsys, alias):
+    """`knowledge install ID --as NAME` made the collection NAME. An update
+    must replace that one, not leave it old and make a second copy under the
+    id, which then also hid that an update was still owed."""
+    from ai2 import cli
+    pack.install_pack(two_revisions["old"], name=alias, origin=two_revisions["origin"], force=True)
+    assert _revisions() == {alias: 1} and two_revisions["outdated"]() == ["my-notes"]
+    assert cli.main(["knowledge", "available"]) == 0
+    assert f"[installed 2026-08-01 as {alias}, newer available]" in capsys.readouterr().out
+    assert cli.main(["knowledge", "update", "my-notes"]) == 0
+    assert f"Updated {alias} from version 2026-08-01 to 2026-09-16" in capsys.readouterr().out
+    assert _revisions() == {alias: 3} and two_revisions["outdated"]() == []
+    assert pack.origin_of(alias)["from"] == pack.CATALOG_ORIGIN
+    assert cli.main(["knowledge", "update"]) == 0
+    assert "Every installed Knowledge Pack is the newest version" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("alias", ["aaa", "travel"])
+def test_an_old_copy_beside_a_current_one_still_counts_as_an_update_owed(two_revisions, capsys, alias):
+    from ai2 import cli
+    pack.install_pack(two_revisions["old"], name=alias, origin=two_revisions["origin"], force=True)
+    pack.install_pack(two_revisions["new"], origin=two_revisions["origin"])
+    assert _revisions() == {alias: 1, "my-notes": 3}
+    assert two_revisions["outdated"]() == ["my-notes"]
+    before = pack.origin_of("my-notes")
+    assert cli.main(["knowledge", "update"]) == 0
+    said = capsys.readouterr().out
+    assert f"Updated {alias} from" in said and "Installed my-notes" not in said and "Updated my-notes" not in said
+    assert _revisions() == {alias: 3, "my-notes": 3} and two_revisions["outdated"]() == []
+    assert pack.origin_of("my-notes") == before             # the current copy was left as it was
+
+
+def test_every_old_copy_of_a_pack_is_updated(two_revisions, capsys):
+    from ai2 import cli
+    for name in (None, "aaa", "travel"):
+        pack.install_pack(two_revisions["old"], name=name, origin=two_revisions["origin"], force=True)
+    assert cli.main(["knowledge", "update"]) == 0
+    said = capsys.readouterr().out
+    assert all(f"Updated {n} from" in said for n in ("aaa", "my-notes", "travel"))
+    assert _revisions() == {"aaa": 3, "my-notes": 3, "travel": 3}
+
+
 def test_a_download_stops_when_it_outgrows_the_catalog_and_never_leaves_https(home, monkeypatch):
     """Two cheap rules: stop reading once the response passes the size the
     catalog declares, and refuse a redirect that drops out of HTTPS."""
