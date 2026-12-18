@@ -512,7 +512,7 @@ def _doc_index(args, docmod) -> int:
                 raise ValueError("file changed while indexing; run the command again")
             chunks, spans, vectors = docmod.checkpoint_parts(conn, cp)
             docmod.add_document(conn, name, os.path.abspath(path), chunks, vectors, cp["words"],
-                                pages=spans, fingerprint=fingerprint, model=model, checkpoint=cp["id"])
+                                pages=spans, fingerprint=fingerprint, model=model, checkpoint=cp)
         except (OSError, ValueError, sqlite3.OperationalError) as exc:
             print(f"  skipped {name}: {exc}", file=sys.stderr)
             rc = 1

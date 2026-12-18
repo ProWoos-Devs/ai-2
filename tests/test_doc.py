@@ -1740,6 +1740,117 @@ def test_a_stopped_import_finished_by_another_run_is_left_as_that_run_wrote_it(r
     assert cli.main(["doc", "index", str(f)]) == 0 and "unchanged" in capsys.readouterr().out
 
 
+def _other_file(resume, name, word):
+    """A second file of the same number of parts as ley.txt, of other words."""
+    g = resume["file"].with_name(name)
+    g.write_text(resume["file"].read_text(encoding="utf-8").replace("Madrid", word), encoding="utf-8")
+    return g
+
+
+def _texts(name, collection=None):
+    conn = doc.open_store(None if collection is None else doc.index_path(collection))
+    rows = [r[0] for r in conn.execute("SELECT chunks.text FROM chunks JOIN docs ON docs.id = chunks.doc_id "
+                                       "WHERE docs.name = ? ORDER BY chunks.ord", (name,))]
+    conn.close()
+    return rows
+
+
+def test_a_forgotten_import_never_writes_into_the_import_that_took_its_id(resume, capsys):
+    """SQLite gives the id of the forgotten import to the next one. The run
+    still waiting for its vectors must stop, write nothing into the other
+    document's import, and leave that import to finish as its own."""
+    cli, f = resume["cli"], resume["file"]
+    g = _other_file(resume, "otra.txt", "Sevilla")
+    embed = resume["client"].embed_documents
+    state = {"inside": False}
+
+    def swap_in_first_batch(texts, progress=None):
+        if not state["inside"]:
+            state["inside"] = True
+            assert cli.main(["doc", "forget", "ley.txt"]) == 0
+            resume["stop_at"] = len(resume["batches"]) + 1          # otra.txt starts and is stopped
+            assert cli.main(["doc", "index", str(g)]) == 130
+            resume["stop_at"] = None
+            conn = doc.open_store()
+            assert conn.execute("SELECT id, name FROM index_checkpoints").fetchall() == [(1, "otra.txt")]
+            state["before"] = conn.execute("SELECT ord, text, vec FROM checkpoint_parts ORDER BY ord").fetchall()
+            conn.close()
+        return embed(texts, progress)
+
+    resume["client"].embed_documents = swap_in_first_batch
+    assert cli.main(["doc", "index", str(f)]) == 1
+    assert "dropped or finished by another run" in capsys.readouterr().err
+    conn = doc.open_store()
+    assert conn.execute("SELECT ord, text, vec FROM checkpoint_parts ORDER BY ord").fetchall() == state["before"]
+    conn.close()
+    assert _docs() == []
+    resume["client"].embed_documents = embed
+    assert cli.main(["doc", "index", str(g)]) == 0
+    assert [d[0] for d in _docs()] == ["otra.txt"]
+    texts = _texts("otra.txt")
+    assert "Sevilla" in " ".join(texts) and "Madrid" not in " ".join(texts)
+    assert _rows()[1] == 0
+
+
+@pytest.mark.parametrize("clear", [["doc", "forget", "ley.txt"], ["doc", "forget", "--all"]])
+def test_a_forgotten_import_started_again_is_not_finished_by_the_old_run(resume, capsys, clear):
+    """The same name and the same file again, so id, name and fingerprint all
+    match: only the token tells the old run that this import is not its own.
+    (`forget --all` removes the store's file, and the old run then has nothing
+    to write to.)"""
+    cli, f = resume["cli"], resume["file"]
+    embed = resume["client"].embed_documents
+    state = {"inside": False}
+
+    def again_in_first_batch(texts, progress=None):
+        if not state["inside"]:
+            state["inside"] = True
+            assert cli.main(clear) == 0
+            resume["stop_at"] = len(resume["batches"]) + 1
+            assert cli.main(["doc", "index", str(f)]) == 130
+            resume["stop_at"] = None
+        return embed(texts, progress)
+
+    resume["client"].embed_documents = again_in_first_batch
+    assert cli.main(["doc", "index", str(f)]) == 1
+    err = capsys.readouterr().err
+    # --all removes the store's file, so the old run cannot write at all
+    assert "dropped or finished by another run" in err or ("--all" in clear and "could not be saved" in err)
+    assert _docs() == []                                # the forgotten document is not back
+    conn = doc.open_store()
+    assert conn.execute("SELECT COUNT(*) FROM index_checkpoints").fetchone()[0] == 1    # the new import is whole
+    conn.close()
+    resume["client"].embed_documents = embed
+    assert cli.main(["doc", "index", str(f)]) == 0
+    assert "resuming" in capsys.readouterr().out and len(_docs()) == 1
+
+
+def test_finished_parts_are_not_written_under_another_name_or_fingerprint(tmp_path):
+    conn = doc.open_store(str(tmp_path / "i.sqlite"))
+    cp = doc.start_checkpoint(conn, "a.txt", "/a.txt", "fpA", ["Apples"], None, 1)
+    doc.embed_pending(conn, cp, type("C", (), {"embed_documents": lambda self, t: [[1.0, 0.0]]})())
+    chunks, spans, vectors = doc.checkpoint_parts(conn, cp)
+    for name, fp in (("b.txt", "fpA"), ("a.txt", "fpB")):
+        with pytest.raises(ValueError, match="dropped or finished"):
+            doc.add_document(conn, name, "/x", chunks, vectors, 1, fingerprint=fp, checkpoint=cp)
+    assert doc.list_documents(conn) == [] and len(doc.unfinished_imports(conn)) == 1
+    doc.add_document(conn, "a.txt", "/a.txt", chunks, vectors, 1, fingerprint="fpA", checkpoint=cp)
+    assert [d["name"] for d in doc.list_documents(conn)] == ["a.txt"] and doc.unfinished_imports(conn) == []
+
+
+def test_a_stopped_import_saved_before_tokens_gets_one_and_resumes(resume, capsys):
+    cli, f = resume["cli"], resume["file"]
+    resume["stop_at"] = 1
+    assert cli.main(["doc", "index", str(f)]) == 130
+    resume["stop_at"] = None
+    conn = sqlite3.connect(doc.index_path())
+    conn.execute("ALTER TABLE index_checkpoints DROP COLUMN token")     # as an earlier AI-2 left it
+    conn.commit()
+    conn.close()
+    assert cli.main(["doc", "index", str(f)]) == 0
+    assert "resuming, 4 of" in capsys.readouterr().out and len(_docs()) == 1 and _rows()[1] == 0
+
+
 def test_a_file_saved_while_it_is_read_leaves_no_stopped_import(resume, capsys, monkeypatch):
     """The parts saved for a resume must be the text the fingerprint was taken
     from; an editor saving the file between the two would otherwise store the
