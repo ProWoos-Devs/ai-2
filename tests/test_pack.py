@@ -116,6 +116,96 @@ def test_install_roundtrip_update_and_name_clashes(home):
         pack.install_pack(out, name="../evil")
 
 
+def _names(collection):
+    conn = doc.open_store_readonly(doc.index_path(collection))
+    rows = conn.execute("SELECT docs.name, docs.path, COUNT(chunks.id) FROM docs LEFT JOIN chunks "
+                        "ON chunks.doc_id = docs.id GROUP BY docs.id ORDER BY docs.name").fetchall()
+    conn.close()
+    return rows
+
+
+def _installed_notes(home):
+    make_collection("src", {"c.pdf": ["La capital es Madrid.", "El castellano."]})
+    out = str(home / "notes.ai2pack")
+    pack.export_pack("src", out, dict(TEMPLATE, id="my-notes"))
+    assert pack.install_pack(out)[0] == "my-notes"
+    return out
+
+
+def test_documents_of_ones_own_in_a_pack_are_kept_when_it_is_replaced(home, capsys):
+    """AI-2 0.39.0 and earlier indexed into a pack in the home. Replacing the
+    pack must not drop those documents from the index: they move to a
+    collection of the person's own, which is no pack."""
+    out = _installed_notes(home)
+    assert pack.local_documents("my-notes") == []
+    make_collection("my-notes", {"classroom.txt": ["Bring your own cup.", "Friday at nine."]})
+    assert pack.local_documents("my-notes") == ["classroom.txt"]
+    kept = []
+    assert pack.install_pack(out, kept=kept)[2] is not None
+    assert kept == [("my-notes-mine", ["classroom.txt"])]
+    assert _names("my-notes") == [("c.pdf", "c.pdf", 2)]
+    assert _names("my-notes-mine") == [("classroom.txt", "/home/someone/private/classroom.txt", 2)]
+    assert pack.manifest_of("my-notes-mine") is None and pack.manifest_of("my-notes") is not None
+    assert doc.store_model(doc.open_store(doc.index_path("my-notes-mine"))) == V2
+    hits = doc.search(doc.open_store(doc.index_path("my-notes-mine")), vec("cup"), top=1)
+    assert hits[0]["doc"] == "classroom.txt"
+    # nothing of one's own left: nothing kept, and no empty collection made
+    kept = []
+    pack.install_pack(out, kept=kept)
+    assert kept == [] and "my-notes-mine-2" not in doc.list_collections()
+    # a second time the name is taken, so the next one is used
+    make_collection("my-notes", {"later.txt": ["Another note."]})
+    pack.install_pack(out, kept=kept)
+    assert kept == [("my-notes-mine-2", ["later.txt"])]
+    assert _names("my-notes-mine")[0][0] == "classroom.txt"
+    assert not [n for n in os.listdir(doc.doc_root()) if n.startswith(".")]
+    from ai2 import knowledgecli
+    knowledgecli._say_kept(kept, "my-notes")
+    said = capsys.readouterr().out
+    assert "1 document of your own (later.txt)" in said and "ai-2 doc list --in my-notes-mine-2" in said
+
+
+def test_a_file_indexed_over_a_packs_document_is_kept_and_the_packs_comes_back(home):
+    out = _installed_notes(home)
+    make_collection("my-notes", {"c.pdf": ["My own text under the same name."]})
+    assert pack.local_documents("my-notes") == ["c.pdf"]
+    kept = []
+    pack.install_pack(out, kept=kept)
+    assert kept == [("my-notes-mine", ["c.pdf"])]
+    assert _names("my-notes") == [("c.pdf", "c.pdf", 2)]
+    assert _names("my-notes-mine") == [("c.pdf", "/home/someone/private/c.pdf", 1)]
+
+
+def test_documents_that_cannot_be_kept_stop_the_install(home, monkeypatch):
+    out = _installed_notes(home)
+    make_collection("my-notes", {"classroom.txt": ["Bring your own cup."]})
+    monkeypatch.setattr(doc, "valid_collection", lambda name: not name.endswith("-mine"))
+    with pytest.raises(pack.PackError, match="nothing was changed"):
+        pack.install_pack(out)
+    assert [r[0] for r in _names("my-notes")] == ["c.pdf", "classroom.txt"]
+
+
+def test_an_installed_pack_cannot_be_indexed_into_or_lose_a_document(home, capsys):
+    """A pack in the home passes every write check a system pack fails, so it
+    is refused by what it is: a collection with a manifest."""
+    from ai2 import cli
+    _installed_notes(home)
+    f = home / "classroom.txt"
+    f.write_text("Bring your own cup.", encoding="utf-8")
+    assert cli.main(["doc", "index", "--in", "my-notes", str(f)]) == 1
+    err = capsys.readouterr().err
+    assert "my-notes is a Knowledge Pack" in err and "ai-2 doc index --in my-notes-mine FILE" in err
+    assert cli.main(["doc", "forget", "--in", "my-notes", "c.pdf"]) == 1
+    err = capsys.readouterr().err
+    assert "c.pdf is part of it" in err and "ai-2 knowledge remove my-notes" in err
+    assert _names("my-notes") == [("c.pdf", "c.pdf", 2)]
+    # a document added by an earlier AI-2 is the person's own, and may go
+    make_collection("my-notes", {"classroom.txt": ["Bring your own cup."]})
+    assert cli.main(["doc", "forget", "--in", "my-notes", "classroom.txt"]) == 0
+    assert "Forgot 1 document." in capsys.readouterr().out
+    assert _names("my-notes") == [("c.pdf", "c.pdf", 2)]
+
+
 def _rewrite(src, dst, manifest=None, index_bytes=None, extra=None):
     with zipfile.ZipFile(src) as z:
         m = yaml.safe_load(z.read("manifest.yml"))
@@ -498,6 +588,17 @@ def test_every_old_copy_of_a_pack_is_updated(two_revisions, capsys):
     said = capsys.readouterr().out
     assert all(f"Updated {n} from" in said for n in ("aaa", "my-notes", "travel"))
     assert _revisions() == {"aaa": 3, "my-notes": 3, "travel": 3}
+
+
+def test_an_update_under_another_name_keeps_documents_of_ones_own(two_revisions, capsys):
+    from ai2 import cli
+    pack.install_pack(two_revisions["old"], name="travel", origin=two_revisions["origin"], force=True)
+    make_collection("travel", {"classroom.txt": ["Bring your own cup."]})
+    assert cli.main(["knowledge", "update"]) == 0
+    said = capsys.readouterr().out
+    assert "Updated travel from" in said and "travel held 1 document of your own (classroom.txt)" in said
+    assert _revisions() == {"travel": 3} and pack.local_documents("travel") == []
+    assert [d["name"] for d in doc.list_documents(doc.open_store(doc.index_path("travel-mine")))] == ["classroom.txt"]
 
 
 def test_a_download_stops_when_it_outgrows_the_catalog_and_never_leaves_https(home, monkeypatch):
