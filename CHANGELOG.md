@@ -4,6 +4,10 @@ All notable changes to AI-2: the `ai-2` tool (semantic versions, matching the `a
 
 ## [Unreleased]
 
+## [0.40.0] - 2026-12-18
+
+From an audit of 0.39.0 with all 19 Knowledge Packs installed (363 questions in English and Spanish).
+
 ### Changed
 - **AI-2 Chat (Gopher) takes more care with questions about safety and health.** With many Knowledge Packs installed, a hand blistered by a hot pan was shown the frostbite topic (it stood at 0.4018, the burn topic at 0.3988, just under the line), and 8 of 20 First Aid questions had the right topic first, under the line, and were answered by the AI model from memory. When the closest topic belongs to First Aid, Water and Sanitation, Food Without Power or Staying Warm Safely, the model no longer answers by itself and no Knowledge Pack is suggested for installing. The chat shows that topic's passage alone when it stands at 0.40 or higher with no other topic of those four within 0.05 of it. Otherwise it shows the titles of the three closest topics, each an item that opens the whole topic, and the item **None of these topics, ask the AI model**, which is the only way to the model there. That item belongs to the question it was shown with: opened from a page of an earlier question, it shows the conversation and asks nothing. Replayed on the 323 English questions of the audit of 2026-12-18 from its saved rankings: 105 have such a topic first, 10 of them written for another Knowledge Pack; a passage is shown for 37 (the expected topic for 34) and titles for 68 (the expected topic among them for 57). Before, the expected topic was shown for 63 of those 105, so about 29 questions now need one more click to reach it. The review of the same day reports the same counts from a new run of all 363 questions with the 19 Knowledge Packs and both search models, and the items working in the AI-2 Gopher app on a virtual desktop. Not yet tried on the reference laptop.
 
