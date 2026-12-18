@@ -5,6 +5,7 @@ All notable changes to AI-2: the `ai-2` tool (semantic versions, matching the `a
 ## [Unreleased]
 
 ### Fixed
+- **A stopped import can no longer end up under another document's name.** With `ai-2 doc forget` run in a second terminal while `ai-2 doc index` was waiting for the search model, and another import started right after, the first run found the new import under its own number: it wrote its vector there, read the other document's text and saved it under its own name. Each import now has a token of its own, checked in every write and in the final read, together with the document's name and fingerprint. The run that lost its import stops with "its stopped import was dropped or finished by another run" and changes nothing. A stopped import saved by an earlier AI-2 gets its token the first time the collection is opened and carries on as before.
 - **The next ISO opens the installer at the first double-click.** An image with `gvfs` on it, which `ai-2` requires since 0.29.3, made the desktop ask about every launcher on the live desktop: "Untrusted application launcher", then "Failed to run" after a wait. The live session now marks its three launchers (Install AI-2, Install for someone else, Remote help) as secure when it puts them on the desktop. ISO 20261111 and older have no `gvfs` and never asked. The live session also gets the volume control in its panel, which until now only an installed system placed.
 
 ## [0.39.0] - 2026-12-15

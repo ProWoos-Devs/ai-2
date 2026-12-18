@@ -32,6 +32,7 @@ import math
 import os
 import pathlib
 import re
+import secrets
 import shutil
 import sqlite3
 import subprocess
@@ -223,7 +224,8 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
         CREATE INDEX IF NOT EXISTS chunks_doc ON chunks(doc_id);
         CREATE TABLE IF NOT EXISTS index_checkpoints (
             id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL, path TEXT NOT NULL,
-            fingerprint TEXT NOT NULL, words INTEGER NOT NULL, paged INTEGER NOT NULL, started TEXT);
+            fingerprint TEXT NOT NULL, words INTEGER NOT NULL, paged INTEGER NOT NULL, started TEXT,
+            token TEXT);
         CREATE TABLE IF NOT EXISTS checkpoint_parts (
             checkpoint_id INTEGER NOT NULL REFERENCES index_checkpoints(id) ON DELETE CASCADE,
             ord INTEGER NOT NULL, text TEXT NOT NULL, vec BLOB, page INTEGER, page_end INTEGER,
@@ -234,6 +236,10 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
     for col in ("page", "page_end"):
         if col not in have:
             conn.execute(f"ALTER TABLE chunks ADD COLUMN {col} INTEGER")
+    # stores made before import tokens have none; a stopped import in one gets its own here
+    if "token" not in {row[1] for row in conn.execute("PRAGMA table_info(index_checkpoints)")}:
+        conn.execute("ALTER TABLE index_checkpoints ADD COLUMN token TEXT")
+    conn.execute("UPDATE index_checkpoints SET token = lower(hex(randomblob(16))) WHERE token IS NULL")
     conn.commit()
 
 
@@ -276,11 +282,13 @@ def already_indexed(conn: sqlite3.Connection, path: str, fingerprint: str) -> bo
 def add_document(conn: sqlite3.Connection, name: str, path: str, chunks: list[str],
                  vectors: list, words: int, pages: list | None = None, *,
                  fingerprint: str | None = None, model: dict | None = None,
-                 checkpoint: int | None = None) -> int:
+                 checkpoint: dict | None = None) -> int:
     """Replace any document of the same name; returns its id. `pages` holds a
     (first, last) page pair per chunk, or None for a document without pages.
-    `checkpoint` is the id of the unfinished import these parts come from; when
-    it is gone (forgotten, or finished by another run), nothing is replaced."""
+    `checkpoint` is the unfinished import these parts come from (as
+    start_checkpoint or checkpoint_for gave it); when it is gone (forgotten,
+    or finished by another run), or its place was taken by another import,
+    nothing is replaced."""
     if len(chunks) != len(vectors):
         raise ValueError("the embedding server returned an incomplete batch")
     with conn:
@@ -291,9 +299,13 @@ def add_document(conn: sqlite3.Connection, name: str, path: str, chunks: list[st
             conn.execute("INSERT OR IGNORE INTO meta VALUES ('dims', ?)", (str(model["dims"]),))
         # The import is complete, so its checkpoint goes in the same transaction,
         # first, so that the parts written next can take the pages it frees.
-        if checkpoint is not None and not conn.execute(
-                "DELETE FROM index_checkpoints WHERE id = ?", (checkpoint,)).rowcount:
-            raise ValueError(DROPPED)
+        if checkpoint is not None:
+            if checkpoint["name"] != name or (fingerprint is not None and checkpoint["fingerprint"] != fingerprint):
+                raise ValueError(DROPPED)
+            if not conn.execute("DELETE FROM index_checkpoints WHERE id = ? AND token = ? AND name = ? "
+                                "AND fingerprint = ?", (checkpoint["id"], checkpoint["token"], name,
+                                                        checkpoint["fingerprint"])).rowcount:
+                raise ValueError(DROPPED)
         conn.execute("DELETE FROM index_checkpoints WHERE name = ?", (name,))
         conn.execute("DELETE FROM docs WHERE name = ?", (name,))
         cur = conn.execute("INSERT INTO docs (name, path, added, words, chunks) VALUES (?, ?, ?, ?, ?)",
@@ -319,6 +331,12 @@ def add_document(conn: sqlite3.Connection, name: str, path: str, chunks: list[st
 # one document name and one fingerprint (the file's contents and the indexing
 # recipe, as for the skip of an unchanged document); any other fingerprint
 # discards it.
+#
+# SQLite gives the id of a deleted checkpoint to the next one, so an id alone
+# does not say whose parts they are: a run still waiting for its vectors when
+# its import is forgotten would find another document's import under its own
+# id. Each import therefore has a token of its own, made when it starts, and
+# every write and the final read ask for it in the same statement.
 
 EMBED_BATCH = 4     # see EmbedClient.embed_documents
 DROPPED = "its stopped import was dropped or finished by another run, so nothing was changed"
@@ -326,16 +344,21 @@ DROPPED = "its stopped import was dropped or finished by another run, so nothing
 
 def _checkpoint_row(conn: sqlite3.Connection, name: str):
     try:
-        return conn.execute("SELECT id, fingerprint, words, paged FROM index_checkpoints WHERE name = ?",
+        return conn.execute("SELECT id, fingerprint, words, paged, token FROM index_checkpoints WHERE name = ?",
                             (name,)).fetchone()
     except sqlite3.OperationalError:        # a read-only store from before checkpoints
         return None
 
 
-def _checkpoint(conn: sqlite3.Connection, cp_id: int, words: int, paged: int) -> dict:
+def _checkpoint(conn: sqlite3.Connection, cp_id: int, words: int, paged: int, token: str,
+                name: str, fingerprint: str) -> dict:
     done, total = conn.execute("SELECT COUNT(vec), COUNT(*) FROM checkpoint_parts WHERE checkpoint_id = ?",
                                (cp_id,)).fetchone()
-    return {"id": cp_id, "words": words, "paged": bool(paged), "done": done, "total": total}
+    return {"id": cp_id, "words": words, "paged": bool(paged), "done": done, "total": total,
+            "token": token, "name": name, "fingerprint": fingerprint}
+
+
+OWNED = "EXISTS (SELECT 1 FROM index_checkpoints WHERE id = ? AND token = ?)"
 
 
 def discard_checkpoint(conn: sqlite3.Connection, name: str) -> int:
@@ -359,7 +382,7 @@ def checkpoint_for(conn: sqlite3.Connection, name: str, fingerprint: str) -> tup
     if row[1] != fingerprint:
         discard_checkpoint(conn, name)
         return None, True
-    return _checkpoint(conn, row[0], row[2], row[3]), False
+    return _checkpoint(conn, row[0], row[2], row[3], row[4], name, fingerprint), False
 
 
 def start_checkpoint(conn: sqlite3.Connection, name: str, path: str, fingerprint: str,
@@ -371,22 +394,25 @@ def start_checkpoint(conn: sqlite3.Connection, name: str, path: str, fingerprint
     spans = pages or [None] * len(chunks)
     with conn:
         conn.execute("DELETE FROM index_checkpoints WHERE name = ?", (name,))
-        cur = conn.execute("INSERT INTO index_checkpoints (name, path, fingerprint, words, paged, started) "
-                           "VALUES (?, ?, ?, ?, ?, ?)",
-                           (name, path, fingerprint, words, int(pages is not None), time.strftime("%Y-%m-%d %H:%M")))
+        token = secrets.token_hex(16)
+        cur = conn.execute("INSERT INTO index_checkpoints (name, path, fingerprint, words, paged, started, token) "
+                           "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                           (name, path, fingerprint, words, int(pages is not None), time.strftime("%Y-%m-%d %H:%M"),
+                            token))
         cp_id = cur.lastrowid
         conn.executemany("INSERT INTO checkpoint_parts (checkpoint_id, ord, text, page, page_end) "
                          "VALUES (?, ?, ?, ?, ?)",
                          [(cp_id, i, text, *(span or (None, None))) for i, (text, span) in enumerate(zip(chunks, spans))])
-    return _checkpoint(conn, cp_id, words, int(pages is not None))
+    return _checkpoint(conn, cp_id, words, int(pages is not None), token, name, fingerprint)
 
 
 def embed_pending(conn: sqlite3.Connection, cp: dict, client, progress=None) -> None:
     """Embed the parts of a checkpoint that have no vector yet, EMBED_BATCH at
     a time, committing each batch on its own. progress(done, total) counts the
     parts done before this run too."""
+    owner = (cp["id"], cp["token"])
     pending = conn.execute("SELECT ord, text FROM checkpoint_parts WHERE checkpoint_id = ? AND vec IS NULL "
-                           "ORDER BY ord", (cp["id"],)).fetchall()
+                           f"AND {OWNED} ORDER BY ord", (cp["id"], *owner)).fetchall()
     done = cp["total"] - len(pending)
     for i in range(0, len(pending), EMBED_BATCH):
         batch = pending[i:i + EMBED_BATCH]
@@ -394,8 +420,9 @@ def embed_pending(conn: sqlite3.Connection, cp: dict, client, progress=None) -> 
         if len(vectors) != len(batch):
             raise ValueError("the embedding server returned an incomplete batch")
         with conn:
-            cur = conn.executemany("UPDATE checkpoint_parts SET vec = ? WHERE checkpoint_id = ? AND ord = ?",
-                                   [(to_blob(vec), cp["id"], ord_) for (ord_, _), vec in zip(batch, vectors)])
+            cur = conn.executemany("UPDATE checkpoint_parts SET vec = ? WHERE checkpoint_id = ? AND ord = ? "
+                                   f"AND {OWNED}",
+                                   [(to_blob(vec), cp["id"], ord_, *owner) for (ord_, _), vec in zip(batch, vectors)])
             if cur.rowcount != len(batch):
                 raise ValueError(DROPPED)
         done += len(batch)
@@ -408,7 +435,7 @@ def checkpoint_parts(conn: sqlite3.Connection, cp: dict) -> tuple[list[str], lis
     """The texts, page spans (None for a document without pages) and vectors
     of a finished checkpoint, ready for add_document."""
     rows = conn.execute("SELECT text, vec, page, page_end FROM checkpoint_parts WHERE checkpoint_id = ? "
-                        "ORDER BY ord", (cp["id"],)).fetchall()
+                        f"AND {OWNED} ORDER BY ord", (cp["id"], cp["id"], cp["token"])).fetchall()
     if len(rows) != cp["total"]:
         raise ValueError(DROPPED)
     if any(vec is None for _, vec, _, _ in rows):
