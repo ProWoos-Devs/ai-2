@@ -393,5 +393,8 @@
   "Removed {folder}. Build it again any time: ai-2 maps build {path}": "Borrado {folder}. Para construirlo de nuevo cuando quieras: ai-2 maps build {path}",
   "Removed {folder}.": "Borrado {folder}.",
   "To add one, find it with ai-2 maps available <name> and build it with ai-2 maps build <path>.": "Para añadir una, búscala con ai-2 maps available <nombre> y constrúyela con ai-2 maps build <ruta>.",
-  "{origin} and {destination} are outside every map region on this computer. Their region can be built on this computer: ai-2 maps build {path}": "{origin} y {destination} están fuera de todas las regiones de mapa de este ordenador. Su región se puede construir en este ordenador: ai-2 maps build {path}"
+  "{origin} and {destination} are outside every map region on this computer. Their region can be built on this computer: ai-2 maps build {path}": "{origin} y {destination} están fuera de todas las regiones de mapa de este ordenador. Su región se puede construir en este ordenador: ai-2 maps build {path}",
+  "This looks like a question about safety or health. The answer of the AI model is not shown, because a wrong one could do harm. These are the closest topics on this computer. Choose one under this message.": "Esto parece una pregunta sobre seguridad o salud. No se muestra la respuesta del modelo de IA, porque una respuesta equivocada podría hacer daño. Estos son los temas más cercanos de este ordenador. Elige uno debajo de este mensaje.",
+  "None of these topics, ask the AI model": "Ninguno de estos temas, preguntar al modelo de IA",
+  "You asked the AI model after none of the topics fitted. What follows comes from the memory of the AI model, has no source and may be wrong.": "Has preguntado al modelo de IA porque ninguno de los temas servía. Lo que sigue sale de la memoria del modelo de IA, no tiene fuente y puede ser incorrecto."
 }

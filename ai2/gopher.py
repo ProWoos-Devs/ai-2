@@ -89,9 +89,31 @@ RECOMMEND_MATCH = 0.45
 # before it was tried on them. All 94 were written by the one who measured.
 OFFER_KEEPS = 0.87
 CHAT_PASSAGES = 2           # an answer in the chat is short; the search page shows more
+# Knowledge Packs whose subject is safety or health, by the id in their
+# manifest. When a topic of one of them stands first for a question, the chat
+# shows no answer of the model and names no Knowledge Pack to install: a wrong
+# procedure is worse than none. It shows one passage when that topic stands at
+# CHAT_MATCH or higher with no other topic of these Knowledge Packs within
+# SAFETY_MARGIN of it, and otherwise the titles of the closest topics to choose
+# from, with an item that asks the model all the same. Decided 2026-12-18 after
+# an audit of 363 questions with 19 Knowledge Packs installed: a blistered hand
+# from a hot pan was shown the frostbite topic (0.4018, the burn topic at
+# 0.3988), and 8 of 20 First Aid questions had the right topic first, under
+# the line, and went to the model. Replayed on the 323 English questions of
+# that audit: 105 have such a topic first, 10 of them written for another
+# Knowledge Pack; at 0.05 a passage is shown for 37 (34 the expected topic)
+# and titles for 68 (57 with the expected topic among them), from the
+# rankings the audit saved, not from a new run. The list is here
+# and not in the catalog until the catalog has a field for it.
+SAFETY_PACKS = frozenset({"first-aid", "water-sanitation", "food-without-power", "staying-warm-safely"})
+SAFETY_MARGIN = 0.05
+SAFETY_CHOICES = 3
+TOPIC_TITLE = 60            # characters of a topic's first line shown as its title
 FROM_KNOWLEDGE = "knowledge"   # in a saved message's "from": Knowledge Pack passages, no model
 FROM_MEMORY = "memory"         # the model answered after the Knowledge Packs had nothing
 FROM_ROUTE = "route"           # the route engine answered (chatroute), no model
+FROM_CHOICE = "choice"         # topics to choose from were shown (SAFETY_PACKS), no model
+ANYWAY = "anyway"              # /chat/<key>/anyway: the person asks the model after such a choice
 LOOPBACK = ("127.0.0.1", "::1", "::ffff:127.0.0.1")
 LOCAL_NAMES = ("127.0.0.1", "::1", "localhost")
 CRLF = "\r\n"
@@ -252,7 +274,11 @@ class Chat:
     offered to it and got the entries of Djibouti and Haiti (same day).
     `route(question, history)` answers a question about the way between two
     places from the installed map regions before anything else is asked
-    (chatroute.answer): {"text", "route"}, or None when it is not one."""
+    (chatroute.answer): {"text", "route"}, or None when it is not one.
+    When the lookup returns {"choose": [{"topic", "title"}, ...]} (see
+    SAFETY_PACKS), the titles are shown, each with an item that opens the
+    topic, and the model is not asked. The last item asks it all the same
+    (`anyway` in answer), which is then the person's own choice."""
 
     def __init__(self, reply, store=None, budget: int = CHAT_BUDGET, lookup=None, installed=None,
                  pack_title=None, follows=None, route=None):
@@ -312,6 +338,39 @@ class Chat:
             return None
         title = " ".join(title.split()) if isinstance(title, str) else ""
         return {"id": pid, "title": title or pid}
+
+    @staticmethod
+    def _choices(found) -> list[dict]:
+        """The topics a lookup or a saved message gives to choose from, as
+        [{"topic": "collection/document", "title"}], checked, since each
+        names a selector. Empty for anything else."""
+        rows = found.get("choose") if isinstance(found, dict) else None
+        if not isinstance(rows, list):
+            rows = found.get("choices") if isinstance(found, dict) else None
+        out = []
+        for row in rows if isinstance(rows, list) else []:
+            topic, title = (row.get("topic"), row.get("title")) if isinstance(row, dict) else (None, None)
+            if not isinstance(topic, str) or not isinstance(title, str):
+                continue
+            name, _, document = topic.partition("/")
+            if not doc.valid_collection(name) or not document or any(c in topic for c in "\t\r\n"):
+                continue
+            out.append({"topic": topic, "title": " ".join(title.split()) or document})
+        return out[:SAFETY_CHOICES]
+
+    @staticmethod
+    def _choice_text(choices: list[dict]) -> str:
+        """What a conversation keeps and shows for topics to choose from."""
+        return (tr("This looks like a question about safety or health. The answer of the AI model is not "
+                   "shown, because a wrong one could do harm. These are the closest topics on this "
+                   "computer. Choose one under this message.")
+                + "\n\n" + "\n".join(f"[{i}] {c['title']}" for i, c in enumerate(choices, 1)) + "\n")
+
+    @staticmethod
+    def _asked_anyway() -> str:
+        return "".join(info(text) for text in textwrap.wrap(
+            tr("You asked the AI model after none of the topics fitted. What follows comes from the "
+               "memory of the AI model, has no source and may be wrong."), width=WRAP)) + info()
 
     @staticmethod
     def _from_memory(suggest: dict | None = None, prompt: bool = True) -> str:
@@ -423,7 +482,7 @@ class Chat:
         minutes to read again with every later question."""
         out: list[dict] = []
         for m in history:
-            if m.get("from") in (FROM_KNOWLEDGE, FROM_ROUTE):
+            if m.get("from") in (FROM_KNOWLEDGE, FROM_ROUTE, FROM_CHOICE):
                 if out and out[-1]["role"] == "user":
                     out.pop()
                 continue
@@ -455,7 +514,9 @@ class Chat:
             if m["role"] == "user":
                 out.append(self._asked(m["content"]))
             else:
-                if m.get("from") == FROM_MEMORY:
+                if m.get("from") == FROM_MEMORY and m.get(ANYWAY):
+                    out.append(self._asked_anyway())
+                elif m.get("from") == FROM_MEMORY:
                     suggest = self._suggested(m)
                     if suggest is not None and have is None:
                         have = self._have()
@@ -492,6 +553,14 @@ class Chat:
         last = (self.sessions.get(key) or [{}])[-1] if key else {}
         for i, topic in enumerate(last.get("topics") or [], 1):
             out += line("1", f"{tr('Read the complete topic')} [{i}]", f"{TOPIC_SELECTOR}/{topic}", "127.0.0.1", port)
+        # After topics to choose from: each one, then the way to the model,
+        # which is asked only when the person says so.
+        choices = self._choices(last) if last.get("from") == FROM_CHOICE else []
+        for i, choice in enumerate(choices, 1):
+            out += line("1", f"[{i}] {choice['title']}", f"{TOPIC_SELECTOR}/{choice['topic']}", "127.0.0.1", port)
+        if choices:
+            out += line("1", tr("None of these topics, ask the AI model"), f"{CHAT_SELECTOR}/{key}/{ANYWAY}",
+                        "127.0.0.1", port)
         out += line("1", tr("Search Knowledge Packs"), KNOWLEDGE_SELECTOR, "127.0.0.1", port)
         out += line("1", tr("Ask this collection"), "/collections", "127.0.0.1", port)
         if self.store and self.store.keys():
@@ -545,11 +614,14 @@ class Chat:
         return self.conversations(port, tr("Deleted."))
 
     def answer(self, wanted: str | None, question: str, write, port: int,
-               watch: ClientWatch | None = None) -> None:
+               watch: ClientWatch | None = None, anyway: bool = False) -> None:
         """Write the whole Gopher reply through `write`, a line at a time. An
         OSError from it means the client left, and ends the answer, and so does
         `watch` noticing the same while the model says nothing. An OSError from
-        the model is not the client's doing: the client is told."""
+        the model is not the client's doing: the client is told.
+        `anyway` puts the last question of the conversation `wanted` to the
+        model, when what it got was topics to choose from: that exchange is
+        replaced by the model's answer, and comes back if the model gives none."""
         wrote_to_nobody = []
 
         def out(text: str) -> None:
@@ -560,20 +632,33 @@ class Chat:
                 raise
 
         question = question.strip()
-        if not question:
+        if not question and not anyway:
             out(self.page(wanted, port))
             return
         if not self.lane.acquire(timeout=BUSY_WAIT):
             out(error(tr("The AI is still answering another question, try again in a moment")))
             return
+        undo: list[dict] = []              # the exchange `anyway` replaces, until the model has answered
+        history: list[dict] = []
         try:
-            key, history = self._session(wanted)
+            if anyway:
+                known = self._known(wanted) or []
+                if (len(known) < 2 or known[-1].get("from") != FROM_CHOICE or known[-2].get("role") != "user"
+                        or not str(known[-2].get("content") or "").strip()):
+                    out(self.page(wanted, port))
+                    return
+                key, history = wanted, self._remember(wanted, known)
+                undo = history[-2:]
+                question = str(undo[0]["content"]).strip()
+                del history[-2:]
+            else:
+                key, history = self._session(wanted)
             # the conversation first, in one piece: a client draws each write it gets
             out(self._shown(history) + self._asked(question))
             # before the model is asked: it says nothing until it has read everything
             out(line("i", tr("Processing ..."), CHAT_STATUS))
             out(line("i", "", CHAT_STATUS))
-            routed = self._routed(question, history)
+            routed = None if anyway else self._routed(question, history)
             if routed:
                 wrap = LineWrap()
                 out("".join(info(text) for text in wrap.feed(routed["text"] + "\n") + wrap.tail()))
@@ -585,7 +670,19 @@ class Chat:
                 out(info())
                 out(self._items(key, port) + "." + CRLF)
                 return
-            found = self._look_up(question)
+            found = None if anyway else self._look_up(question)
+            choices = self._choices(found) if isinstance(found, dict) and "choose" in found else []
+            if choices:
+                text = self._choice_text(choices)
+                wrap = LineWrap()
+                out("".join(info(row) for row in wrap.feed(text) + wrap.tail()))
+                history.append({"role": "user", "content": question})
+                history.append({"role": "assistant", "content": text, "from": FROM_CHOICE, "choices": choices})
+                if self.store:
+                    self.store.save(key, history)
+                out(info())
+                out(self._items(key, port) + "." + CRLF)
+                return
             if found and isinstance(found, tuple):
                 shown, text, topics = found
                 out(shown)
@@ -601,7 +698,10 @@ class Chat:
             # get it while the model reads the question.
             suggest = self._suggested(found)
             unsourced = found is False or suggest is not None     # asked, and the Knowledge Packs hold nothing on it
-            if unsourced:
+            if anyway:
+                out(self._asked_anyway())
+                unsourced = True
+            elif unsourced:
                 out(self._from_memory(suggest))
             offer = self._offer(history, question)
             if offer:
@@ -652,17 +752,24 @@ class Chat:
             elif "".join(parts).strip():
                 history.append({"role": "assistant", "content": "".join(parts),
                                 **({"from": FROM_MEMORY} if unsourced else {}),
+                                **({ANYWAY: True} if anyway else {}),
                                 **({"suggest": suggest} if suggest else {}),
                                 **({"offer": offer} if offer else {})})
+                undo = []
                 if self.store:
                     self.store.save(key, history)
             else:
                 history.pop()              # no answer must not poison the conversation
                 if pieces is not None and not told:
                     out(info(tr("The AI gave no answer to this. Try asking in other words.")))
+            if undo:                       # no answer of the model: the topics are back
+                history.extend(undo)
+                undo = []
             out(info())
             out(self._items(key if history else None, port) + "." + CRLF)
         finally:
+            if undo:                       # the client left, or the model failed, before an answer
+                history.extend(undo)
             self.lane.release()
 
 
@@ -1041,7 +1148,11 @@ class Menus:
         when none does and a Knowledge Pack of the catalog that is not on
         this computer would (see _suggest); None when that cannot be said
         (nothing installed, a search model that did not start, or too few
-        parts for a standing)."""
+        parts for a standing); {"choose": [{"topic", "title"}, ...]} when a
+        topic of a Knowledge Pack about safety or health stands first and is
+        not plainly the one (see SAFETY_PACKS): the closest topics to choose
+        from, for which the chat asks no model and names no Knowledge Pack.
+        When such a topic is plainly the one, it alone is the passage."""
         packs = self.lib.knowledge_packs()
         titles = {name: self.lib.title(name, manifest) for name, manifest in packs}
         stores = {name: doc.open_store(doc.read_index_path(name)) for name in titles}
@@ -1050,7 +1161,8 @@ class Menus:
             if closest is None:
                 return None
             per_group, omitted, _, asked = closest
-            hits = doc.interleave(per_group)[:CHAT_PASSAGES]
+            ranked = doc.interleave(per_group)
+            hits = ranked[:CHAT_PASSAGES]
             if not hits or hits[0].get("standing") is None:
                 return None
             matches = []
@@ -1058,6 +1170,17 @@ class Menus:
                 if hit.get("standing", 0.0) < CHAT_MATCH:
                     break
                 matches.append(hit)
+            ids = {name: str(manifest.get("id") or name) for name, manifest in packs}
+            lead = ranked[0]
+            if not self.collection_view and ids.get(lead["collection"]) in SAFETY_PACKS:
+                close = [hit for hit in ranked[1:SAFETY_CHOICES]
+                         if ids.get(hit["collection"]) in SAFETY_PACKS
+                         and lead["standing"] - (hit.get("standing") or 0.0) < SAFETY_MARGIN]
+                if lead["standing"] < CHAT_MATCH or close:
+                    return {"choose": [{"topic": f"{hit['collection']}/{hit['doc']}",
+                                        "title": self._topic_title(stores, titles, hit)}
+                                       for hit in ranked[:SAFETY_CHOICES]]}
+                matches = [lead]
             if not matches:
                 if omitted:
                     return None
@@ -1086,6 +1209,22 @@ class Menus:
         finally:
             for conn in stores.values():
                 conn.close()
+
+    @staticmethod
+    def _topic_title(stores: dict, titles: dict, hit: dict) -> str:
+        """"<Knowledge Pack>: <the topic's first line>", for a list of topics
+        to choose from. The first line of a topic is its title in every
+        Knowledge Pack of the catalog; the name of the file stands in for a
+        document that begins with none."""
+        row = stores[hit["collection"]].execute(
+            "SELECT chunks.text FROM chunks JOIN docs ON docs.id = chunks.doc_id "
+            "WHERE docs.name = ? ORDER BY chunks.ord LIMIT 1", (hit["doc"],)).fetchone()
+        first = next((" ".join(text.split()) for text in str(row[0] if row else "").split("\n") if text.strip()), "")
+        if not first:
+            first = os.path.splitext(hit["doc"])[0].replace("-", " ")
+        elif len(first) > TOPIC_TITLE:
+            first = first[:TOPIC_TITLE - 1].rstrip() + "…"
+        return f"{titles.get(hit['collection'], hit['collection'])}: {first}"
 
     def search_all(self, query: str, local: bool = False) -> str:
         """One question across every installed Knowledge Pack. Asks only the
@@ -1253,8 +1392,11 @@ class Handler(socketserver.StreamRequestHandler):
                     send(self._conversations(chat, selector, port))
                     return
                 wanted = selector[len(CHAT_SELECTOR) + 1:] or None
+                anyway = bool(wanted) and wanted.endswith("/" + ANYWAY)
+                if anyway:
+                    wanted, query = wanted[:-len(ANYWAY) - 1], ""
                 watch = ClientWatch(self.connection)
-                chat.answer(wanted, query, send, port, watch)
+                chat.answer(wanted, query, send, port, watch, anyway=anyway)
         except OSError:
             pass                           # the client left; nothing more to say to it
         finally:
