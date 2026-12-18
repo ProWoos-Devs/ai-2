@@ -162,7 +162,11 @@ def test_documents_of_ones_own_in_a_pack_are_kept_when_it_is_replaced(home, caps
     from ai2 import knowledgecli
     knowledgecli._say_kept(kept, "my-notes")
     said = capsys.readouterr().out
-    assert "1 document of your own (later.txt)" in said and "ai-2 doc list --in my-notes-mine-2" in said
+    assert "1 document of your own (later.txt)" in said and "collection of yours, my-notes-mine-2" in said
+    # the command it names must be one that exists (`doc list` takes no --in: found on RMM-PC, 2026-12-18)
+    assert said.rstrip().endswith("ai-2 doc list")
+    from ai2 import cli
+    assert cli.main(["doc", "list"]) == 0 and "my-notes-mine-2" in capsys.readouterr().out
 
 
 def test_a_file_indexed_over_a_packs_document_is_kept_and_the_packs_comes_back(home):

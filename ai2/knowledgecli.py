@@ -77,7 +77,7 @@ def _say_kept(kept: list, pack_name: str) -> None:
         print(f"{pack_name} held {n} document{'s' if n != 1 else ''} of your own ({', '.join(names)}), which "
               f"{'are' if n != 1 else 'is'} not part of the Knowledge Pack. "
               f"{'They are' if n != 1 else 'It is'} now in a collection of yours, {collection}, and "
-              f"still searched:  ai-2 doc list --in {collection}")
+              f"still searched. To see it:  ai-2 doc list")
 
 
 def _doc_forget(args, docmod) -> int:
