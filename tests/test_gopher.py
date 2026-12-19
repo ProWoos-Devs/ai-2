@@ -2318,3 +2318,42 @@ def test_ask_this_collection_names_no_knowledge_pack(catalog):
     finally:
         server.shutdown()
         server.server_close()
+
+
+# ------------------- how sure the chat is of a passage: the second one, the line, the topics to choose from
+
+@pytest.fixture
+def two_topics(big_library):
+    """Everyday Reference with a second topic that answers to "x" too."""
+    conn = doc.open_store(doc.index_path("everyday"))
+    doc.add_document(conn, "france.txt", "france.txt", ["France\n\nThe capital of France is Paris."],
+                     [vec("x")], words=8)
+    conn.close()
+    return big_library
+
+
+def test_the_second_passage_is_shown_only_close_to_the_first(two_topics, monkeypatch):
+    """Two readers, 2026-12-19: of 204 second passages shown on five
+    libraries, 120 were on another subject than the question."""
+    assert gopher.PASSAGE_NEAR == 0.05
+    ranked_as(monkeypatch, [("everyday", "spain.txt", 0.50), ("everyday", "france.txt", 0.4501)])
+    shown, text, topics = menus_for().chat_passages("x")
+    assert topics == ["everyday/spain.txt", "everyday/france.txt"]
+    assert "[2] Everyday Reference: france.txt" in text
+    # 0.4499 reads as 0.45 too when rounded: the standing itself decides
+    ranked_as(monkeypatch, [("everyday", "spain.txt", 0.50), ("everyday", "france.txt", 0.4499)])
+    shown, text, topics = menus_for().chat_passages("x")
+    assert topics == ["everyday/spain.txt"]
+    assert "Madrid" in text and "Paris" not in text and "Paris" not in said(shown)
+
+
+def test_a_far_second_passage_does_not_cost_the_first(two_topics, monkeypatch):
+    ranked_as(monkeypatch, [("everyday", "spain.txt", 0.66), ("everyday", "france.txt", 0.46)])
+    server = chat_server(lambda history: iter(["Invented."]))
+    try:
+        first = talk(server, "/chat\tx")
+        assert "The capital of Spain is Madrid." in first and "Paris" not in first and "Invented" not in first
+        topics = [i[1] for i in items(first, "1") if i[1].startswith("/topic/")]
+        assert topics == ["/topic/everyday/spain.txt"]
+    finally:
+        server.shutdown()

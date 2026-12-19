@@ -91,6 +91,17 @@ RECOMMEND_MATCH = 0.45
 # before it was tried on them. All 94 were written by the one who measured.
 OFFER_KEEPS = 0.87
 CHAT_PASSAGES = 2           # an answer in the chat is short; the search page shows more
+# The second passage is shown only when it stands within this of the first.
+# Measured 2026-12-19 on 846 questions and libraries of 3, 7, 12, 15 and 16
+# Knowledge Packs, each shown passage judged by two readers who did not see
+# the standings (they agreed on 336 of 353): summed over the five libraries,
+# 204 second passages were shown, 120 of them on another subject than the
+# question and 26 that answered it. With this rule 117 are shown, 65 on
+# another subject and the same 26 that answer; no question lost its only
+# answering passage. A fixed line for the second passage (0.45) left 34 on
+# another subject and took the only answering passage from 16 questions.
+# Record: 000/Chat/20261219-wrong-passages-lever-results.txt.
+PASSAGE_NEAR = 0.05
 # Knowledge Packs whose subject is safety or health, by the id in their
 # manifest. When a topic of one of them stands first for a question, the chat
 # shows no answer of the model and names no Knowledge Pack to install: a wrong
@@ -1346,6 +1357,9 @@ class Menus:
                 if hit.get("standing", 0.0) < CHAT_MATCH:
                     break
                 matches.append(hit)
+            if len(matches) > 1:
+                first = matches[0]["standing"]
+                matches = [hit for hit in matches if first - hit["standing"] < PASSAGE_NEAR]
             ids = {name: str(manifest.get("id") or name) for name, manifest in packs}
             lead = ranked[0]
             if (not self.collection_view and ids.get(lead["collection"]) in SAFETY_PACKS
