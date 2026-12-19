@@ -186,11 +186,21 @@ ANYWAY = "anyway"              # /chat/<key>/anyway/<id>: the person asks the mo
 # (review of the pull request, 2026-12-19). Left out, as first written, every
 # Knowledge Pack installed took a competitor away: with the 12 in English that
 # are not about safety installed, 67 of the 67 ordinary questions with no
-# passage, greetings aside, got the warning. Counted, the same 350 questions in
-# English on libraries of 3, 7, 12 and 15 Knowledge Packs: 25, 25, 24 and 6 of
-# 185 ordinary ones held, and 5, 5, 4 and 4 of 158 about safety to the model.
-# The installed side is read from the closest topics the search returns
-# (KNOWLEDGE_HITS), which is enough here and costs no second pass.
+# passage, greetings aside, got the warning. Counted, 343 questions in English
+# (185 ordinary, 158 about safety) on libraries of 3, 7, 12 and 15 Knowledge
+# Packs: the warning for 25, 25, 24 and 6 ordinary ones, and 5, 5, 4 and 4
+# about safety to the model. With 15, another 20 ordinary ones get the list of
+# safety topics, so 26 are interrupted there (85 before).
+# The installed side is read only from the closest topics the search returns
+# (KNOWLEDGE_HITS for each search model). When all of them are safety or near
+# topics, a higher installed subject is not seen. Second review, 15 Knowledge
+# Packs, three questions warned that way: "why does my car engine overheat"
+# (First Aid 0.158, Basic Physics 0.273, sixth), "I spilled boiling water on
+# my hand" (0.241, Using a Computer 0.289) and "my toddler drank the stuff we
+# clean the toilet with" (0.194, Living Things 0.209). Seeing every installed
+# subject would drop one false warning and lose two useful ones: left as it is.
+# One question can also gain a warning as Knowledge Packs are added ("what is
+# this help for and what age is it for", from 3 to 15).
 # Not held on any of them: "I think my little boy swallowed the round battery
 # from a toy" (Basic Physics 0.29, the closest of the four 0.19). A margin in
 # favor of the four would hold it only at 0.10, with 62 ordinary questions
