@@ -62,7 +62,8 @@ CHAT_BUDGET = 4096          # characters of a conversation sent to the model, fo
 CHAT_SHOWN = 100            # exchanges a conversation shows on its page
 CHAT_STATUS = "/chat-status"   # marks a line about this answer, not part of the conversation
 # The chat asks the Knowledge Packs before the model. A passage standing this
-# high (doc.stand) is shown in place of the model's answer. First set at 0.45
+# high (doc.stand) kept the model from answering by itself; since 2026-12-19
+# it is shown by itself only from SHOW_MATCH up. First set at 0.45
 # on 2026-11-22 from 45 questions. Measured again on 2026-12-10 with the 538
 # questions of the design set (chosen on its dev half, checked on its test
 # half), each with its own Knowledge Pack installed: at 0.45 only 107 of the
@@ -74,9 +75,24 @@ CHAT_STATUS = "/chat-status"   # marks a line about this answer, not part of the
 CHAT_MATCH = 0.40
 # A Knowledge Pack of the catalog that is not installed is named for a
 # question only when its best part would stand this high, the line the
-# catalog recommendation was measured at (2026-11-23). It is above CHAT_MATCH,
-# so a Knowledge Pack the chat names always shows a passage once installed.
+# catalog recommendation was measured at (2026-11-23). It is not under
+# SHOW_MATCH, so a Knowledge Pack the chat names shows a passage once installed.
 RECOMMEND_MATCH = 0.45
+# A passage is shown by itself only from this standing up. CHAT_MATCH stays
+# the line of everything else: the care for Knowledge Packs about safety
+# (SAFETY_PACKS, _another_subject) reads it as before. Measured 2026-12-19 on
+# 846 questions and libraries of 3, 7, 12, 15 and 16 Knowledge Packs, every
+# shown passage judged by two readers who did not see the standings (the same
+# verdict on 336 of 353 passages; the stricter one counts). The first passage
+# was on another subject than the question for 48 of 105 questions standing at
+# 0.40 to 0.45, for 9 of 70 at 0.45 to 0.50 and for 1 of 98 above. Questions
+# shown a passage on another subject, per library, at 0.40: 1 of 10, 12 of
+# 129, 37 of 182, 26 of 194, 23 of 196; at 0.45: 0 of 7, 3 of 93, 5 of 120,
+# 4 of 147, 4 of 152; at 0.50: 0, 0, 1, 3, 3, with 2, 23, 26, 24 and 23
+# questions losing a passage that answered, against 1, 10, 10, 9 and 9 at
+# 0.45. The readers were AI agents and many questions are about batteries.
+# Record: 000/Chat/20261219-wrong-passages-results.txt and -lever-results.txt.
+SHOW_MATCH = 0.45
 # The Knowledge Pack of an earlier answer is offered for a question the model
 # answers only while the conversation is still on that subject: the earlier
 # question and this one, put together, must stand in that Knowledge Pack at
@@ -1354,7 +1370,7 @@ class Menus:
                 return None
             matches = []
             for hit in hits:
-                if hit.get("standing", 0.0) < CHAT_MATCH:
+                if hit.get("standing", 0.0) < SHOW_MATCH:
                     break
                 matches.append(hit)
             if len(matches) > 1:

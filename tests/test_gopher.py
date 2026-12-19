@@ -1079,12 +1079,17 @@ def test_the_chat_shows_the_knowledge_pack_passage_and_never_asks_the_model(big_
         server.shutdown()
 
 
-@pytest.mark.parametrize("standing, shown", [(0.42, True), (0.40, True), (0.3999, False)])
-def test_a_passage_from_0_40_up_is_shown(big_library, monkeypatch, standing, shown):
-    """The chat's line is 0.40 (2026-12-10). At 0.45 half of the answerable
-    questions of the design set went to the model with the right passage
-    standing between the two, among them "Can I add GPU acceleration later"
-    (0.427), which the model answered wrongly."""
+@pytest.mark.parametrize("standing, shown", [(0.52, True), (0.45, True), (0.4499, False), (0.42, False),
+                                             (0.40, False), (0.3999, False)])
+def test_a_passage_from_0_45_up_is_shown_by_itself(big_library, monkeypatch, standing, shown):
+    """The line for showing a passage by itself is 0.45 again (2026-12-19).
+    From 2026-12-10 it was 0.40, for the answerable questions standing
+    between the two. Two readers then judged what the chat showed for 846
+    questions on five libraries: the first passage was on another subject
+    than the question for 48 of 105 questions standing at 0.40 to 0.45 and
+    for 9 of 70 at 0.45 to 0.50. The standing itself decides, not what it
+    rounds to."""
+    assert gopher.CHAT_MATCH == 0.40 and gopher.SHOW_MATCH == 0.45
     real = doc.interleave
 
     def at(per_group):
@@ -1189,7 +1194,7 @@ def test_a_safety_topic_first_under_the_line_gives_titles_not_the_model(safety_l
 
 
 def test_only_a_safety_topic_in_first_place_changes_anything(safety_library, monkeypatch):
-    ranked_as(monkeypatch, [("everyday", "spain.txt", 0.45), ("first-aid", "choking.txt", 0.44),
+    ranked_as(monkeypatch, [("everyday", "spain.txt", 0.47), ("first-aid", "choking.txt", 0.46),
                             ("warm", "frostbite.txt", 0.43)])
     assert menus_for().chat_passages("x")[2] == ["everyday/spain.txt", "first-aid/choking.txt"]
     ranked_as(monkeypatch, [("everyday", "spain.txt", 0.30), ("first-aid", "choking.txt", 0.29)])
@@ -2141,7 +2146,7 @@ def test_a_named_pack_would_show_a_passage_once_installed():
     below the chat's. The chat's line is 0.40 since 2026-12-10, measured on
     the design set; the recommendation stays at 0.45."""
     assert gopher.CHAT_MATCH == 0.40 and gopher.RECOMMEND_MATCH == 0.45
-    assert gopher.RECOMMEND_MATCH >= gopher.CHAT_MATCH
+    assert gopher.RECOMMEND_MATCH >= gopher.SHOW_MATCH >= gopher.CHAT_MATCH
 
 
 def test_a_question_reads_the_installed_manifests_once(catalog, monkeypatch):
@@ -2357,3 +2362,16 @@ def test_a_far_second_passage_does_not_cost_the_first(two_topics, monkeypatch):
         assert topics == ["/topic/everyday/spain.txt"]
     finally:
         server.shutdown()
+
+
+def test_the_line_for_a_passage_leaves_the_care_for_safety_as_it_was(safety_library, monkeypatch):
+    """A safety topic plainly first is still the one passage from 0.40 up,
+    and two close together still give titles: SHOW_MATCH moves neither."""
+    ranked_as(monkeypatch, [("first-aid", "thermal-burn.txt", 0.42), ("everyday", "spain.txt", 0.41),
+                            ("warm", "frostbite.txt", 0.33)])
+    assert menus_for().chat_passages("x")[2] == ["first-aid/thermal-burn.txt"]
+    ranked_as(monkeypatch, [("first-aid", "thermal-burn.txt", 0.42), ("warm", "frostbite.txt", 0.41),
+                            ("everyday", "spain.txt", 0.33)])
+    assert "choose" in menus_for().chat_passages("x")
+    ranked_as(monkeypatch, [("first-aid", "thermal-burn.txt", 0.3999), ("everyday", "spain.txt", 0.33)])
+    assert "choose" in menus_for().chat_passages("x")
