@@ -107,16 +107,20 @@ SHOW_MATCH = 0.45
 # before it was tried on them. All 94 were written by the one who measured.
 OFFER_KEEPS = 0.87
 CHAT_PASSAGES = 2           # an answer in the chat is short; the search page shows more
-# The second passage is shown only when it stands within this of the first.
-# Measured 2026-12-19 on 846 questions and libraries of 3, 7, 12, 15 and 16
-# Knowledge Packs, each shown passage judged by two readers who did not see
-# the standings (they agreed on 336 of 353): summed over the five libraries,
-# 204 second passages were shown, 120 of them on another subject than the
-# question and 26 that answered it. With this rule 117 are shown, 65 on
-# another subject and the same 26 that answer; no question lost its only
-# answering passage. A fixed line for the second passage (0.45) left 34 on
-# another subject and took the only answering passage from 16 questions.
-# Record: 000/Chat/20261219-wrong-passages-lever-results.txt.
+# The second passage is shown only when it stands within this of the first,
+# whatever line the first one had to reach. Measured 2026-12-19 on 846
+# questions and libraries of 3, 7, 12, 15 and 16 Knowledge Packs, each shown
+# passage judged by two readers who did not see the standings (the same
+# verdict on 336 of 353 passages; the stricter one counts): summed over the
+# five libraries, 204 second passages were shown, 120 of them on another
+# subject than the question and 26 that answered it. As built, with
+# SHOW_MATCH for the first passage: 72 are shown, 34 on another subject and
+# 14 that answer. One question loses the only passage that answered it, in
+# four of the libraries: "how to put my pictures on a usb" (the first at
+# 0.500, the answering second at 0.450, with 16). A fixed line of 0.45 for
+# the second passage would also take it from "what is the tens place and the
+# ones place" (0.465, 0.448) and "how do plants drink water from the ground"
+# (0.456, 0.436). Record: 000/Chat/20261219-wrong-passages-*.
 PASSAGE_NEAR = 0.05
 # Knowledge Packs whose subject is safety or health, by the id in their
 # manifest. When a topic of one of them stands first for a question, the chat
@@ -1401,7 +1405,8 @@ class Menus:
                 return None
             matches = []
             for hit in hits:
-                if hit.get("standing", 0.0) < SHOW_MATCH:
+                # the first by SHOW_MATCH; a second one by how close it is to the first
+                if hit.get("standing", 0.0) < (CHAT_MATCH if matches else SHOW_MATCH):
                     break
                 matches.append(hit)
             if len(matches) > 1:

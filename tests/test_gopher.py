@@ -2426,7 +2426,12 @@ def test_the_topics_to_choose_from_are_the_first_and_a_close_second(two_topics, 
 
 def test_outside_the_two_lines_nothing_changes(two_topics, monkeypatch):
     ranked_as(monkeypatch, [("everyday", "spain.txt", 0.45), ("everyday", "france.txt", 0.4499)])
-    assert menus_for().chat_passages("x")[2] == ["everyday/spain.txt"]    # a passage, and no second one under the line
+    # the line is for the first passage: a second one close to it is shown from 0.40 up
+    assert menus_for().chat_passages("x")[2] == ["everyday/spain.txt", "everyday/france.txt"]
+    ranked_as(monkeypatch, [("everyday", "spain.txt", 0.4501), ("everyday", "france.txt", 0.4002)])
+    assert menus_for().chat_passages("x")[2] == ["everyday/spain.txt", "everyday/france.txt"]
+    ranked_as(monkeypatch, [("everyday", "spain.txt", 0.4501), ("everyday", "france.txt", 0.4000)])
+    assert menus_for().chat_passages("x")[2] == ["everyday/spain.txt"]    # 0.0501 apart
     ranked_as(monkeypatch, [("everyday", "spain.txt", 0.3999), ("everyday", "france.txt", 0.39)])
     assert not isinstance(menus_for().chat_passages("x"), tuple)
     assert "unsure" not in (menus_for().chat_passages("x") or {})
