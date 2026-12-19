@@ -588,7 +588,11 @@ class Chat:
                              "AI-2 > Knowledge Packs, or type its line in a terminal:")) + info()
             for n in named:
                 out += info(n["title"]) + info("    ai-2 knowledge install " + n["id"]) + info()
-        return (out + line("1", tr("Back to the conversation"), f"{CHAT_SELECTOR}/{wanted}", "127.0.0.1", port)
+        # The chat's own kind of item, like "Ask the next question": the AI-2
+        # Gopher app then opens the conversation as the chat, with the box
+        # to type in. As an ordinary menu item it opened it as a plain menu,
+        # and the next question needed one more click (review of 2026-12-19).
+        return (out + line("7", tr("Back to the conversation"), f"{CHAT_SELECTOR}/{wanted}", "127.0.0.1", port)
                 + "." + CRLF)
 
     @staticmethod

@@ -1365,7 +1365,11 @@ def test_a_safety_question_no_installed_knowledge_pack_covers_is_not_answered_by
         assert "install" not in talk(server, f"/chat/{key}/packs")                         # no id: the conversation
         packs = talk(server, f"/chat/{key}/packs/{cid}")
         assert "ai-2 knowledge install first-aid" in packs and "Applications > AI-2 > Knowledge Packs" in said(packs)
-        assert "internet" in said(packs) and [i[:2] for i in items(packs, "1")] == [["1Back to the conversation", f"/chat/{key}"]]
+        assert "internet" in said(packs) and items(packs, "1") == []
+        # the chat's own kind of item, so the app opens the conversation with the box to type in
+        assert [i[:2] for i in items(packs, "7")] == [["7Back to the conversation", f"/chat/{key}"]]
+        back = talk(server, f"/chat/{key}")                                                # what that item asks for
+        assert asked == [] and anyway_of(back) == f"/chat/{key}/anyway/{cid}"
         assert asked == []
         anyway = talk(server, anyway_of(first))
         assert "You asked the AI model anyway." in said(anyway) and "Give him water." in said(anyway)
