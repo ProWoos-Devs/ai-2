@@ -121,10 +121,13 @@ SAFETY_MARGIN = 0.05
 #   - the whole message is a greeting or thanks (GREETINGS); or
 #   - the safety topic stands under CHAT_MATCH, and a Knowledge Pack of the
 #     catalog that is not on the computer, and is neither one of SAFETY_PACKS
-#     nor near their subject (SAFETY_NEAR), would itself show a passage once
-#     installed (CHAT_MATCH and the rounding of a signature) and would stand
-#     SAFETY_RELEASE higher than that topic and than every Knowledge Pack of
-#     SAFETY_PACKS and SAFETY_NEAR that is not on the computer.
+#     nor near their subject (SAFETY_NEAR), stands high enough for the chat
+#     to name it as covering the question (RECOMMEND_MATCH and the rounding
+#     of a signature, as packsig.recommend asks) and SAFETY_RELEASE higher
+#     than that topic and than every Knowledge Pack of SAFETY_PACKS and
+#     SAFETY_NEAR that is not on the computer. So a question that leaves the
+#     topics to choose from this way is always told which Knowledge Pack it
+#     seems to belong to.
 # A safety topic at CHAT_MATCH or higher is never given up this way. The
 # first rule of 0.40.0 asked only for another Knowledge Pack 0.05 higher than
 # the topic. On the reference laptop that let "my child swallowed a battery"
@@ -132,9 +135,12 @@ SAFETY_MARGIN = 0.05
 # zero" (0.262, Basic Math 0.378) go to the model, and with First Aid not
 # installed "someone collapsed and is not breathing" too, since First Aid
 # itself (0.441) was left out of the comparison (review of 2026-12-18,
-# 000/reviews/20261218-codex-pr249-review.md). With this rule, on that laptop:
-# 43 of 161 ordinary questions keep the topics to choose from (25 with the
-# first rule), and 136 of 137 safety questions are held, as before either.
+# 000/reviews/20261218-codex-pr249-review.md). CHAT_MATCH as the bar, which
+# that review proposed, still let "there is no heat and it is below zero" go
+# (Basic Math 0.426, for "below zero"; the candidate of 0.40.1 on the laptop,
+# 2026-12-19). With this rule, on that laptop: 51 of 161 ordinary questions
+# keep the topics to choose from (25 with the first rule, 43 with CHAT_MATCH
+# as the bar), and 136 of 137 safety questions are held, as before either.
 SAFETY_RELEASE = 0.05
 SAFETY_NEAR = frozenset({"health-hygiene", "looking-after-a-laptop"})
 # Whole messages, compared without case, accents or punctuation.
@@ -1293,7 +1299,7 @@ class Menus:
             if other is None:
                 return False
             held = max([lead["standing"]] + [standing for pid, standing in found.items() if pid in guarded])
-            return other >= max(held + SAFETY_RELEASE, CHAT_MATCH + packsig.ROUNDING_MARGIN)
+            return other >= max(held + SAFETY_RELEASE, RECOMMEND_MATCH + packsig.ROUNDING_MARGIN)
         except Exception:
             return False
 

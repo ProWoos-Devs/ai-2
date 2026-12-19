@@ -1334,13 +1334,17 @@ def others_stand(monkeypatch, standings, seen=None):
 def test_a_subject_of_a_knowledge_pack_that_is_not_here_is_not_held_as_safety(safety_library, monkeypatch):
     """On a computer with few Knowledge Packs a safety topic stands first for
     most questions about anything. One that a Knowledge Pack of the catalog
-    would itself show a passage for, standing clearly higher, goes on as an
-    ordinary question."""
+    would be named for, standing clearly higher, goes on as an ordinary
+    question, and is told which one."""
     ranked_as(monkeypatch, [("first-aid", "choking.txt", 0.354), ("warm", "frostbite.txt", 0.29)])
     seen = {}
     others_stand(monkeypatch, {"using-a-computer": 0.543, "basic-math": 0.2}, seen)       # "why does ice float on water"
     assert menus_for().chat_passages("x") is False
     assert seen == {"installed": {"everyday", "first-aid", "staying-warm-safely"}, "asked": True}
+    others_stand(monkeypatch, {"using-a-computer": 0.4536})                               # exactly enough
+    assert menus_for().chat_passages("x") is False
+    ranked_as(monkeypatch, [("first-aid", "choking.txt", 0.39), ("warm", "frostbite.txt", 0.29)])
+    assert menus_for().chat_passages("x") is False                                        # 0.05 above 0.39 is 0.44, the bar is higher
     for nothing in ({}, RuntimeError("no signatures")):     # every pack installed, or a fault: the care stays
         others_stand(monkeypatch, nothing)
         assert "choose" in menus_for().chat_passages("x")
@@ -1353,8 +1357,10 @@ def test_a_subject_of_a_knowledge_pack_that_is_not_here_is_not_held_as_safety(sa
     (0.148, {"living-things": 0.286, "food-without-power": 0.474}),      # the same, and one that used to be named
     (0.239, {"basic-physics": 0.315, "health-hygiene": 0.262}),          # how do i sterilise a dummy
     (0.300, {"basic-physics": 0.45, "looking-after-a-laptop": 0.42}),    # one near the subject of safety close behind
-    (0.300, {"basic-physics": 0.4034}),                                  # just under what would show a passage
-    (0.360, {"basic-physics": 0.409}),                                   # would show one, not 0.05 higher
+    (0.290, {"basic-math": 0.426}),                                      # "there is no heat and it is below zero"
+    (0.300, {"basic-physics": 0.4534}),                                  # just under what the chat would name
+    (0.420, {"basic-physics": 0.46}),                                    # at the line itself, whatever else stands higher
+    (0.390, {"basic-physics": 0.46, "water-sanitation": 0.42}),          # named, but not 0.05 above a missing safety pack
     (0.300, {"health-hygiene": 0.60, "looking-after-a-laptop": 0.60}),   # only Knowledge Packs that never count
 ])
 def test_weak_evidence_of_another_subject_does_not_send_a_safety_question_to_the_model(
