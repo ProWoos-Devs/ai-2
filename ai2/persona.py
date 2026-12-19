@@ -32,5 +32,5 @@ def ui_config_args(prompt: str) -> list[str]:
     """llama-server arguments that make `prompt` the web UI's default system
     message (the key is SYSTEM_MESSAGE in the web UI's
     settings-keys.constants.ts; --ui-config and the key checked in the
-    llama.cpp b12359, b12774 and b12977 source)."""
+    llama.cpp b12359, b12774, b12977 and b13368 source)."""
     return ["--ui-config", json.dumps({"systemMessage": prompt})]

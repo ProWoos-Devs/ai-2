@@ -51,8 +51,9 @@ _HEADER_MAX = 4096
 # were named in the three setups, at most 2 fewer than with 0.003, and none
 # of them stood under the line once installed. llama.cpp b12774 embeds the
 # questions byte for byte as b12359 does (538 of 538 for both search models,
-# x64, 2026-11-30), and b12977 as b12774 does (the same 538, 2026-12-09), so
-# these figures hold for both unchanged.
+# x64, 2026-11-30), b12977 as b12774 does (the same 538, 2026-12-09) and
+# b13368 as b12977 does (the same 538, 2026-12-19), so these figures hold for
+# all of them unchanged.
 ROUNDING_MARGIN = 0.0035
 # math.sumprod came with Python 3.12 and halves the time of the scan.
 _sumprod = getattr(math, "sumprod", None)
