@@ -168,8 +168,8 @@ ANYWAY = "anyway"              # /chat/<key>/anyway/<id>: the person asks the mo
 # itself. The catalog signatures in the package say how each Knowledge Pack
 # that is not installed would stand for the question, with no network. When no
 # installed passage is shown and one of SAFETY_PACKS that is missing stands at
-# least as high as every missing Knowledge Pack on another subject (SAFETY_NEAR
-# not counted, as above), the model is not asked: the chat says so, tells the
+# least as high as every Knowledge Pack on another subject, missing or
+# installed (SAFETY_NEAR not counted, as above), the model is not asked: the chat says so, tells the
 # person to get help near them if it is an emergency, and leaves two items,
 # the closest Knowledge Packs and how to get them, and the model after all.
 # A whole-message greeting goes on as before. There is no lowest standing: with
@@ -179,11 +179,24 @@ ANYWAY = "anyway"              # /chat/<key>/anyway/<id>: the person asks the mo
 # search model v1.5, the questions of the 0.40.1 work: 131 of 134 about safety
 # held, 14 of 161 ordinary ones (17 before the greetings). 96 harder questions
 # of a second reader: 22 of 24 about safety in English and 11 of 24 ordinary
-# ones held; in Spanish 4 of 24 about safety and 2 of 24 ordinary ones, because
-# the image's search model reads English. Detection in other languages is not
-# solved by this.
+# ones held; in Spanish 2 of 24 about safety and none of 24 ordinary ones,
+# because the image's search model reads English. Detection in other languages
+# is not solved by this.
+# An installed Knowledge Pack on another subject counts like a missing one
+# (review of the pull request, 2026-12-19). Left out, as first written, every
+# Knowledge Pack installed took a competitor away: with the 12 in English that
+# are not about safety installed, 67 of the 67 ordinary questions with no
+# passage, greetings aside, got the warning. Counted, the same 350 questions in
+# English on libraries of 3, 7, 12 and 15 Knowledge Packs: 25, 25, 24 and 6 of
+# 185 ordinary ones held, and 5, 5, 4 and 4 of 158 about safety to the model.
+# The installed side is read from the closest topics the search returns
+# (KNOWLEDGE_HITS), which is enough here and costs no second pass.
+# Not held on any of them: "I think my little boy swallowed the round battery
+# from a toy" (Basic Physics 0.29, the closest of the four 0.19). A margin in
+# favor of the four would hold it only at 0.10, with 62 ordinary questions
+# held on the image in place of 25: not built.
 HELD = "held"                  # in a saved choice: no topics, the closest missing Knowledge Packs [{"id", "title"}]
-PACKS = "packs"                # /chat/<key>/packs: those Knowledge Packs and how to get them
+PACKS = "packs"                # /chat/<key>/packs/<id>: those Knowledge Packs and how to get them
 LOOPBACK = ("127.0.0.1", "::1", "::ffff:127.0.0.1")
 LOCAL_NAMES = ("127.0.0.1", "::1", "localhost")
 CRLF = "\r\n"
@@ -468,8 +481,8 @@ class Chat:
     @staticmethod
     def _held_text() -> str:
         """What a conversation keeps and shows for such a question."""
-        return (tr("This may be a question about health or safety. No Knowledge Pack on this computer covers "
-                   "it, and the AI model has not answered by itself, because a wrong answer could do harm.")
+        return (tr("This may be a question about health or safety. No matching passage was found on this "
+                   "computer, and the AI model has not answered by itself, because a wrong answer could do harm.")
                 + "\n\n" + tr("If this is an emergency, get help near you now.") + "\n")
 
     @staticmethod
@@ -480,11 +493,16 @@ class Chat:
                    "memory of the AI model, has no source and may be wrong."))
         return "".join(info(row) for row in textwrap.wrap(text, width=WRAP)) + info()
 
-    def packs_page(self, wanted: str | None, port: int) -> str:
-        """The Knowledge Packs of the catalog closest to a held question and
-        how to get them, as a menu page. Anything else gives the conversation."""
+    def packs_page(self, wanted: str | None, cid: str, port: int) -> str:
+        """The Knowledge Packs of the catalog that may be relevant to a held
+        question and how to get them, as a menu page. `cid` is the id the item
+        was shown with: only the last turn of the conversation, and only with
+        that id, gives the page, so an item left on screen never lists the
+        Knowledge Packs of a later question. Anything else gives the conversation."""
         known = self._known(wanted) or []
-        named = self._held(known[-1]) if known and known[-1].get("from") == FROM_CHOICE else None
+        last = known[-1] if known else {}
+        named = (self._held(last) if last.get("from") == FROM_CHOICE and cid
+                 and self._choice_id(last) == cid else None)
         if named is None:
             return self.page(wanted, port)
         have = self._have()
@@ -495,14 +513,14 @@ class Chat:
             return "".join(info(row.replace("\xa0>\xa0", " > ")) for row in rows)
 
         if not named:
-            out = wrapped(tr("To see every Knowledge Pack there is, open Applications > AI-2 > Knowledge Packs."))
+            out = (wrapped(tr("To see every Knowledge Pack there is, open Applications > AI-2 > Knowledge Packs."))
+                   + wrapped(tr("It needs an internet connection.")) + info())
         else:
-            out = wrapped(tr("These Knowledge Packs are the closest to your question. They are not on this "
-                             "computer. To get one, open Applications > AI-2 > Knowledge Packs, or type its "
-                             "line in a terminal:")) + info()
+            out = wrapped(tr("These Knowledge Packs may be relevant to your question. They are not on this "
+                             "computer, and getting one needs an internet connection. Open Applications > "
+                             "AI-2 > Knowledge Packs, or type its line in a terminal:")) + info()
             for n in named:
                 out += info(n["title"]) + info("    ai-2 knowledge install " + n["id"]) + info()
-        out += wrapped(tr("It needs an internet connection.")) + info()
         return (out + line("1", tr("Back to the conversation"), f"{CHAT_SELECTOR}/{wanted}", "127.0.0.1", port)
                 + "." + CRLF)
 
@@ -699,7 +717,8 @@ class Chat:
                 if self.store and key in self.store.keys():
                     self.store.save(key, self.sessions[key])
             if not choices:
-                out += line("1", tr("Find Knowledge Packs for this"), f"{CHAT_SELECTOR}/{key}/{PACKS}", "127.0.0.1", port)
+                out += line("1", tr("Find Knowledge Packs for this"), f"{CHAT_SELECTOR}/{key}/{PACKS}/{last['id']}",
+                            "127.0.0.1", port)
             out += line("1", tr("None of these topics, ask the AI model") if choices else tr("Ask the AI model anyway"),
                         f"{CHAT_SELECTOR}/{key}/{ANYWAY}/{last['id']}", "127.0.0.1", port)
         out += line("1", tr("Search Knowledge Packs"), KNOWLEDGE_SELECTOR, "127.0.0.1", port)
@@ -1330,11 +1349,16 @@ class Menus:
                                        for hit in ranked[:SAFETY_CHOICES]]}
                 matches = [lead]
             if not matches:
-                if omitted:
-                    return None
-                hold = self._uncovered(question, asked, set(ids.values()))
+                # Before anything else, and also when a search model did not
+                # start: the vectors that were computed can still say that a
+                # missing Knowledge Pack about safety is the closest subject.
+                beside = max((hit["standing"] for hit in ranked if hit.get("standing") is not None
+                              and ids.get(hit["collection"]) not in SAFETY_PACKS | SAFETY_NEAR), default=None)
+                hold = self._uncovered(question, asked, set(ids.values()), beside)
                 if hold is not None:
                     return {"hold": hold}
+                if omitted:
+                    return None
                 suggest = self._suggest(asked, self._ids(packs))
                 return {"suggest": suggest} if suggest else False
             manifests = dict(self.lib.collections())
@@ -1387,21 +1411,25 @@ class Menus:
         except Exception:
             return False
 
-    def _uncovered(self, question: str, asked: dict, installed: set[str]) -> list[dict] | None:
+    def _uncovered(self, question: str, asked: dict, installed: set[str],
+                   beside: float | None = None) -> list[dict] | None:
         """For a question no installed passage is shown for: the Knowledge
         Packs of SAFETY_PACKS that are not on this computer and stand at least
-        as high for it as every missing Knowledge Pack on another subject,
-        closest first, as [{"id", "title"}] (see HELD). None when there is
-        none, for a greeting, from Ask this collection, and on any fault: then
-        the chat goes on as it did before this rule."""
+        as high for it as every Knowledge Pack on another subject, missing or
+        installed, closest first, as [{"id", "title"}] (see HELD). `beside` is
+        the highest standing among the closest installed topics on another
+        subject, so that installing the Knowledge Pack a question belongs to
+        does not by itself bring the warning. None when there is none, for a
+        greeting, from Ask this collection, and on any fault: then the chat
+        goes on as it did before this rule."""
         if self.collection_view or self._plain(question) in GREETINGS:
             return None
         try:
             from . import pack, packsig
             catalog = pack.load_catalog()
             found = packsig.standings(catalog, installed, asked)
-            other = max((standing for pid, standing in found.items() if pid not in SAFETY_PACKS | SAFETY_NEAR),
-                        default=None)
+            other = max([standing for pid, standing in found.items() if pid not in SAFETY_PACKS | SAFETY_NEAR]
+                        + ([beside] if beside is not None else []), default=None)
             close = sorted(((standing, pid) for pid, standing in found.items()
                             if pid in SAFETY_PACKS and (other is None or standing >= other)), reverse=True)
             if not close:
@@ -1595,8 +1623,8 @@ class Handler(socketserver.StreamRequestHandler):
                 wanted = selector[len(CHAT_SELECTOR) + 1:] or None
                 anyway = None
                 parts = (wanted or "").split("/")
-                if len(parts) == 2 and parts[1] == PACKS:
-                    send(chat.packs_page(parts[0], port))
+                if len(parts) in (2, 3) and parts[1] == PACKS:
+                    send(chat.packs_page(parts[0], parts[2] if len(parts) == 3 else "", port))
                     return
                 if len(parts) in (2, 3) and parts[1] == ANYWAY:
                     # with no id, or one that is not the last choice's, the page is shown and nothing asked
