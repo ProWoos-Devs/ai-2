@@ -161,6 +161,28 @@ FROM_MEMORY = "memory"         # the model answered after the Knowledge Packs ha
 FROM_ROUTE = "route"           # the route engine answered (chatroute), no model
 FROM_CHOICE = "choice"         # topics to choose from were shown (SAFETY_PACKS), no model
 ANYWAY = "anyway"              # /chat/<key>/anyway/<id>: the person asks the model after such a choice
+# A question about safety or health on a computer that has no Knowledge Pack
+# for it, which is every new installation: the image carries none of
+# SAFETY_PACKS, and which ones a person needs is theirs to decide, not the
+# image's (Rafael, 2026-12-19). Until 0.40.1 the model answered all of these by
+# itself. The catalog signatures in the package say how each Knowledge Pack
+# that is not installed would stand for the question, with no network. When no
+# installed passage is shown and one of SAFETY_PACKS that is missing stands at
+# least as high as every missing Knowledge Pack on another subject (SAFETY_NEAR
+# not counted, as above), the model is not asked: the chat says so, tells the
+# person to get help near them if it is an emergency, and leaves two items,
+# the closest Knowledge Packs and how to get them, and the model after all.
+# A whole-message greeting goes on as before. There is no lowest standing: with
+# one at 0.20, "my wife can't get the steak down and can't speak" (0.192) went
+# to the model.
+# Measured 2026-12-19 on a library of the three Knowledge Packs of the image,
+# search model v1.5, the questions of the 0.40.1 work: 131 of 134 about safety
+# held, 14 of 161 ordinary ones (17 before the greetings). 96 harder questions
+# of a second reader: 22 of 24 about safety in English and 10 of 24 ordinary
+# ones held; in Spanish 1 of 24 about safety, because the image's search model
+# reads English. Detection in other languages is not solved by this.
+HELD = "held"                  # in a saved choice: no topics, the closest missing Knowledge Packs [{"id", "title"}]
+PACKS = "packs"                # /chat/<key>/packs: those Knowledge Packs and how to get them
 LOOPBACK = ("127.0.0.1", "::1", "::ffff:127.0.0.1")
 LOCAL_NAMES = ("127.0.0.1", "::1", "localhost")
 CRLF = "\r\n"
@@ -425,10 +447,63 @@ class Chat:
                 + "\n\n" + "\n".join(f"[{i}] {c['title']}" for i, c in enumerate(choices, 1)) + "\n")
 
     @staticmethod
-    def _asked_anyway() -> str:
-        return "".join(info(text) for text in textwrap.wrap(
-            tr("You asked the AI model after none of the topics fitted. What follows comes from the "
-               "memory of the AI model, has no source and may be wrong."), width=WRAP)) + info()
+    def _held(found) -> list[dict] | None:
+        """The Knowledge Packs a lookup or a saved choice names for a question
+        about safety that nothing on this computer covers, as [{"id",
+        "title"}], checked like _suggested since each id goes into a command.
+        None when it is no such lookup or choice; the list may be empty."""
+        rows = found.get("hold") if isinstance(found, dict) else None
+        if not isinstance(rows, list):
+            rows = found.get(HELD) if isinstance(found, dict) else None
+        if not isinstance(rows, list):
+            return None
+        out = []
+        for row in rows:
+            named = Chat._suggested({"suggest": row})
+            if named is not None:
+                out.append(named)
+        return out[:SAFETY_CHOICES]
+
+    @staticmethod
+    def _held_text() -> str:
+        """What a conversation keeps and shows for such a question."""
+        return (tr("This may be a question about health or safety. No Knowledge Pack on this computer covers "
+                   "it, and the AI model has not answered by itself, because a wrong answer could do harm.")
+                + "\n\n" + tr("If this is an emergency, get help near you now.") + "\n")
+
+    @staticmethod
+    def _asked_anyway(held: bool = False) -> str:
+        text = (tr("You asked the AI model anyway. What follows comes from the memory of the AI model, has no "
+                   "source and may be wrong.") if held else
+                tr("You asked the AI model after none of the topics fitted. What follows comes from the "
+                   "memory of the AI model, has no source and may be wrong."))
+        return "".join(info(row) for row in textwrap.wrap(text, width=WRAP)) + info()
+
+    def packs_page(self, wanted: str | None, port: int) -> str:
+        """The Knowledge Packs of the catalog closest to a held question and
+        how to get them, as a menu page. Anything else gives the conversation."""
+        known = self._known(wanted) or []
+        named = self._held(known[-1]) if known and known[-1].get("from") == FROM_CHOICE else None
+        if named is None:
+            return self.page(wanted, port)
+        have = self._have()
+        named = [n for n in named if n["id"] not in have]
+
+        def wrapped(text: str) -> str:
+            rows = textwrap.wrap(text.replace(" > ", "\xa0>\xa0"), width=WRAP, break_on_hyphens=False)
+            return "".join(info(row.replace("\xa0>\xa0", " > ")) for row in rows)
+
+        if not named:
+            out = wrapped(tr("To see every Knowledge Pack there is, open Applications > AI-2 > Knowledge Packs."))
+        else:
+            out = wrapped(tr("These Knowledge Packs are the closest to your question. They are not on this "
+                             "computer. To get one, open Applications > AI-2 > Knowledge Packs, or type its "
+                             "line in a terminal:")) + info()
+            for n in named:
+                out += info(n["title"]) + info("    ai-2 knowledge install " + n["id"]) + info()
+        out += wrapped(tr("It needs an internet connection.")) + info()
+        return (out + line("1", tr("Back to the conversation"), f"{CHAT_SELECTOR}/{wanted}", "127.0.0.1", port)
+                + "." + CRLF)
 
     @staticmethod
     def _from_memory(suggest: dict | None = None, prompt: bool = True) -> str:
@@ -573,7 +648,7 @@ class Chat:
                 out.append(self._asked(m["content"]))
             else:
                 if m.get("from") == FROM_MEMORY and m.get(ANYWAY):
-                    out.append(self._asked_anyway())
+                    out.append(self._asked_anyway(bool(m.get(HELD))))
                 elif m.get("from") == FROM_MEMORY:
                     suggest = self._suggested(m)
                     if suggest is not None and have is None:
@@ -616,12 +691,15 @@ class Chat:
         choices = self._choices(last) if last.get("from") == FROM_CHOICE else []
         for i, choice in enumerate(choices, 1):
             out += line("1", f"[{i}] {choice['title']}", f"{TOPIC_SELECTOR}/{choice['topic']}", "127.0.0.1", port)
-        if choices:
+        held = self._held(last) if last.get("from") == FROM_CHOICE else None
+        if choices or held is not None:
             if not self._choice_id(last):  # saved without one: it gets its own now
                 last["id"] = secrets.token_hex(8)
                 if self.store and key in self.store.keys():
                     self.store.save(key, self.sessions[key])
-            out += line("1", tr("None of these topics, ask the AI model"),
+            if not choices:
+                out += line("1", tr("Find Knowledge Packs for this"), f"{CHAT_SELECTOR}/{key}/{PACKS}", "127.0.0.1", port)
+            out += line("1", tr("None of these topics, ask the AI model") if choices else tr("Ask the AI model anyway"),
                         f"{CHAT_SELECTOR}/{key}/{ANYWAY}/{last['id']}", "127.0.0.1", port)
         out += line("1", tr("Search Knowledge Packs"), KNOWLEDGE_SELECTOR, "127.0.0.1", port)
         out += line("1", tr("Ask this collection"), "/collections", "127.0.0.1", port)
@@ -737,13 +815,14 @@ class Chat:
                 return
             found = None if anyway is not None else self._look_up(question)
             choices = self._choices(found) if isinstance(found, dict) and "choose" in found else []
-            if choices:
-                text = self._choice_text(choices)
+            held = self._held(found) if isinstance(found, dict) and "hold" in found else None
+            if choices or held is not None:
+                text = self._choice_text(choices) if choices else self._held_text()
                 wrap = LineWrap()
                 out("".join(info(row) for row in wrap.feed(text) + wrap.tail()))
                 history.append({"role": "user", "content": question})
                 history.append({"role": "assistant", "content": text, "from": FROM_CHOICE, "choices": choices,
-                                "id": secrets.token_hex(8)})
+                                **({HELD: held} if not choices else {}), "id": secrets.token_hex(8)})
                 if self.store:
                     self.store.save(key, history)
                 out(info())
@@ -765,7 +844,7 @@ class Chat:
             suggest = self._suggested(found)
             unsourced = found is False or suggest is not None     # asked, and the Knowledge Packs hold nothing on it
             if anyway is not None:
-                out(self._asked_anyway())
+                out(self._asked_anyway(HELD in undo[1]))
                 unsourced = True
             elif unsourced:
                 out(self._from_memory(suggest))
@@ -819,6 +898,7 @@ class Chat:
                 history.append({"role": "assistant", "content": "".join(parts),
                                 **({"from": FROM_MEMORY} if unsourced else {}),
                                 **({ANYWAY: True} if anyway is not None else {}),
+                                **({HELD: True} if anyway is not None and HELD in undo[1] else {}),
                                 **({"suggest": suggest} if suggest else {}),
                                 **({"offer": offer} if offer else {})})
                 undo = []
@@ -1251,6 +1331,9 @@ class Menus:
             if not matches:
                 if omitted:
                     return None
+                hold = self._uncovered(question, asked, set(ids.values()))
+                if hold is not None:
+                    return {"hold": hold}
                 suggest = self._suggest(asked, self._ids(packs))
                 return {"suggest": suggest} if suggest else False
             manifests = dict(self.lib.collections())
@@ -1302,6 +1385,30 @@ class Menus:
             return other >= max(held + SAFETY_RELEASE, RECOMMEND_MATCH + packsig.ROUNDING_MARGIN)
         except Exception:
             return False
+
+    def _uncovered(self, question: str, asked: dict, installed: set[str]) -> list[dict] | None:
+        """For a question no installed passage is shown for: the Knowledge
+        Packs of SAFETY_PACKS that are not on this computer and stand at least
+        as high for it as every missing Knowledge Pack on another subject,
+        closest first, as [{"id", "title"}] (see HELD). None when there is
+        none, for a greeting, from Ask this collection, and on any fault: then
+        the chat goes on as it did before this rule."""
+        if self.collection_view or self._plain(question) in GREETINGS:
+            return None
+        try:
+            from . import pack, packsig
+            catalog = pack.load_catalog()
+            found = packsig.standings(catalog, installed, asked)
+            other = max((standing for pid, standing in found.items() if pid not in SAFETY_PACKS | SAFETY_NEAR),
+                        default=None)
+            close = sorted(((standing, pid) for pid, standing in found.items()
+                            if pid in SAFETY_PACKS and (other is None or standing >= other)), reverse=True)
+            if not close:
+                return None
+            titles = {str(e.get("id")): " ".join(str(e.get("title") or "").split()) for e in catalog if isinstance(e, dict)}
+            return [{"id": pid, "title": titles.get(pid) or pid} for _, pid in close[:SAFETY_CHOICES]]
+        except Exception:
+            return None
 
     @staticmethod
     def _topic_title(stores: dict, titles: dict, hit: dict) -> str:
@@ -1487,6 +1594,9 @@ class Handler(socketserver.StreamRequestHandler):
                 wanted = selector[len(CHAT_SELECTOR) + 1:] or None
                 anyway = None
                 parts = (wanted or "").split("/")
+                if len(parts) == 2 and parts[1] == PACKS:
+                    send(chat.packs_page(parts[0], port))
+                    return
                 if len(parts) in (2, 3) and parts[1] == ANYWAY:
                     # with no id, or one that is not the last choice's, the page is shown and nothing asked
                     wanted, query, anyway = parts[0], "", parts[2] if len(parts) == 3 else ""

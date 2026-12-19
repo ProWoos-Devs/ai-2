@@ -1331,6 +1331,93 @@ def others_stand(monkeypatch, standings, seen=None):
     monkeypatch.setattr(packsig, "standings", fixed)
 
 
+def test_a_safety_question_no_installed_knowledge_pack_covers_is_not_answered_by_the_model(big_library, monkeypatch):
+    """A new installation has none of the Knowledge Packs about safety, and
+    until 0.40.1 the model answered every such question from memory. The
+    signatures in the package tell, with no network."""
+    ranked_as(monkeypatch, [("everyday", "spain.txt", 0.21)])
+    others_stand(monkeypatch, {"first-aid": 0.192, "water-sanitation": 0.12, "basic-physics": 0.15,
+                               "health-hygiene": 0.5})          # the steak that will not go down; no lowest standing
+    assert menus_for().chat_passages("x") == {"hold": [{"id": "first-aid", "title": "First Aid"}]}
+    asked = []
+    server = chat_server(lambda history: asked.append(history) or iter(["Give him water."]))
+    try:
+        first = talk(server, "/chat\tcan't get the steak down x")
+        flat = said(first)
+        assert asked == [] and "water" not in first
+        assert "has not answered by itself" in flat and "If this is an emergency, get help near you now." in flat
+        assert "ai-2 knowledge install" not in first and "First Aid" not in first    # the generic warning names none
+        key = items(first)[0][1].split("/")[-1]
+        saved = server.menus.chat.sessions[key]
+        cid = saved[1]["id"]
+        links = [i[:2] for i in items(first, "1")]
+        assert ["1Find Knowledge Packs for this", f"/chat/{key}/packs"] in links
+        assert ["1Ask the AI model anyway", f"/chat/{key}/anyway/{cid}"] in links
+        assert not any("/topic/" in i[1] for i in items(first, "1"))
+        assert saved[1]["from"] == gopher.FROM_CHOICE and saved[1]["choices"] == []
+        assert saved[1]["held"] == [{"id": "first-aid", "title": "First Aid"}]
+        assert anyway_of(talk(server, f"/chat/{key}")) == f"/chat/{key}/anyway/{cid}"      # the page keeps it
+        packs = talk(server, f"/chat/{key}/packs")
+        assert "ai-2 knowledge install first-aid" in packs and "Applications > AI-2 > Knowledge Packs" in said(packs)
+        assert "internet" in said(packs) and [i[:2] for i in items(packs, "1")] == [["1Back to the conversation", f"/chat/{key}"]]
+        assert asked == []
+        anyway = talk(server, anyway_of(first))
+        assert "You asked the AI model anyway." in said(anyway) and "Give him water." in said(anyway)
+        assert "none of the topics" not in said(anyway) and "/anyway" not in anyway
+        assert len(asked) == 1 and "has not answered" not in str(asked[0])     # the model does not read the warning
+        saved = server.menus.chat.sessions[key]
+        assert saved[1]["from"] == gopher.FROM_MEMORY and saved[1]["anyway"] is True and saved[1]["held"] is True
+        assert "You asked the AI model anyway." in said(talk(server, f"/chat/{key}"))
+        assert "Give him water." in said(talk(server, f"/chat/{key}/packs"))    # nothing held any more: the conversation
+    finally:
+        server.shutdown()
+
+
+def test_what_is_held_without_a_knowledge_pack_and_what_goes_on(big_library, monkeypatch):
+    ranked_as(monkeypatch, [("everyday", "spain.txt", 0.21)])
+    hold = lambda: menus_for().chat_passages("x")       # noqa: E731
+    others_stand(monkeypatch, {"first-aid": 0.31, "staying-warm-safely": 0.37, "water-sanitation": 0.2, "basic-math": 0.31})
+    assert [p["id"] for p in hold()["hold"]] == ["staying-warm-safely", "first-aid"]     # closest first, a tie holds
+    others_stand(monkeypatch, {"first-aid": 0.31, "basic-math": 0.32})                   # another subject is closer
+    assert hold() is False
+    others_stand(monkeypatch, {"first-aid": 0.31, "looking-after-a-laptop": 0.5})        # a near subject does not release it
+    assert "hold" in hold()
+    others_stand(monkeypatch, {"health-hygiene": 0.5, "basic-math": 0.2})                # and does not hold it either
+    assert hold() is False
+    for nothing in ({}, RuntimeError("no signatures")):                                  # as before this rule
+        others_stand(monkeypatch, nothing)
+        assert hold() is False
+    others_stand(monkeypatch, {"first-aid": 0.31})
+    assert "hold" in hold()
+    for greeting in ("hello", "Thanks!", "¿Cómo estás?"):
+        assert menus_for().chat_passages(greeting) is False
+    ranked_as(monkeypatch, [("everyday", "spain.txt", 0.47)])                            # an installed passage is shown
+    assert isinstance(hold(), tuple)
+    ranked_as(monkeypatch, [("everyday", "spain.txt", 0.21)])
+    view = gopher.Menus(gopher.Library(True), lambda model_id, text: vec(text), "127.0.0.1", 7071)
+    view.collection_view = True                                                          # Ask this collection: never
+    assert view.chat_passages("x") is False
+
+
+def test_the_packs_page_names_only_what_can_be_installed(big_library, monkeypatch):
+    chat = gopher.Chat(lambda history: iter(["An answer."]))
+    chat.installed = lambda: {"everyday"}
+    key = "k1"
+    chat.sessions[key] = [{"role": "user", "content": "q"},
+                          {"role": "assistant", "content": "held", "from": gopher.FROM_CHOICE, "choices": [], "id": "0123456789abcdef",
+                           "held": [{"id": "first-aid", "title": "First Aid"}, {"id": "../x", "title": "bad"}, "nonsense",
+                                    {"id": "everyday", "title": "Everyday Reference"}]}]
+    page = chat.packs_page(key, 7071)
+    assert "ai-2 knowledge install first-aid" in page and "../x" not in page
+    assert "install everyday" not in page                                               # it is on this computer
+    chat.sessions[key][1]["held"] = [{"id": "everyday", "title": "Everyday Reference"}]
+    page = chat.packs_page(key, 7071)
+    assert "ai-2 knowledge install" not in page and "To see every Knowledge Pack there is" in said(page)
+    chat.sessions[key][1] = {"role": "assistant", "content": "An answer.", "from": gopher.FROM_MEMORY}
+    assert chat.packs_page(key, 7071) == chat.page(key, 7071)
+    assert chat.packs_page("nothing", 7071) == chat.page("nothing", 7071)
+
+
 def test_a_subject_of_a_knowledge_pack_that_is_not_here_is_not_held_as_safety(safety_library, monkeypatch):
     """On a computer with few Knowledge Packs a safety topic stands first for
     most questions about anything. One that a Knowledge Pack of the catalog
