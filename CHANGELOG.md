@@ -4,6 +4,9 @@ All notable changes to AI-2: the `ai-2` tool (semantic versions, matching the `a
 
 ## [Unreleased]
 
+### Changed
+- **AI-2 Chat (Browser) is a plain chat: no tools and no MCP.** The page comes from llama.cpp, and AI-2 builds its own copy so that nothing in it can send a conversation off the computer. From llama.cpp v1.2.0 that takes two switches, both documented by llama.cpp: one leaves out "Share to Hugging Face", which is now in every build unless switched off, and one builds a chat-only page, without browser tools, without MCP servers and without the agent loop. The second is new here. Tried in a browser against AI-2's own server, a page built with tools read the MCP servers a browser still held from an earlier page, called them when a message was sent, and offered the model four tools; the page AI-2 ships makes no request outside the computer and offers the model none. An MCP server someone added in an earlier page stays in that browser's storage, unused. The local API (`ai-2 serve`), AI-2 Chat (Gopher) and the terminal chat are not changed. The build of the page now ends with that check in a real browser (`packaging/ai2-llama-cpp/ui-check.cjs`), and the two guards on the page look for the sharing entry and the three upload calls only: the text "Sign in with Hugging Face" stays in a chat-only build as text nothing shows, so it no longer tells sharing apart.
+
 ## [0.40.1] - 2026-12-19
 
 ### Fixed

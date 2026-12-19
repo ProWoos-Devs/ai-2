@@ -64,9 +64,10 @@ options=('!lto' '!debug')
 # From b12977 (llama.cpp v1.1.1) that official page has "Share to Hugging
 # Face", which uploads a conversation to a dataset on the Hub (upstream PR
 # 32608). AI-2 Chat says "Nothing you write leaves this computer", so that
-# page has no place here (Rafael, 2026-12-09). A page built from the sources
-# leaves the sharing out unless asked for, so the page is now AI-2's own
-# build of upstream's sources at the same tag: build-ui.sh makes
+# page has no place here (Rafael, 2026-12-09). So the page is AI-2's own
+# build of upstream's sources at the same tag, with the sharing switched off
+# and, from b13368, chat-only: no tools and no MCP (Rafael, 2026-12-19; the
+# two switches are in build-ui.sh). build-ui.sh makes
 # llama-$_tag-ui-ai2.tar.gz in a throwaway container (never in the container
 # that builds this package, see the script), the file is committed beside
 # this PKGBUILD and pinned here by SHA-256, and prepare() refuses a page that
@@ -78,7 +79,7 @@ source=("llama.cpp::git+https://github.com/ggml-org/llama.cpp.git#tag=$_tag"
         "llama-$_tag-ui-ai2.tar.gz"
         'isa-check.sh')
 sha256sums=('SKIP'
-            'cb4afe0fbd501922e9ae206cdd405272da0460a20732e5b0cd45e8f272f0c372'
+            'a6211f9a510720679fa6ce33d99e0bbcc5609461ee2884f26b031da5a5953382'
             'SKIP')
 noextract=("llama-$_tag-ui-ai2.tar.gz")
 
@@ -90,10 +91,11 @@ prepare() {
   bsdtar -xf "llama-$_tag-ui-ai2.tar.gz" -C llama.cpp/ui/apps/chat/dist --strip-components 1
   test -f llama.cpp/ui/apps/chat/dist/index.html
   # The page must not be able to share a conversation to Hugging Face: the
-  # marks of that feature in upstream's official page (its menu entry, its
-  # sign-in, the three Hub calls of an upload). build-ui.sh checks the same
-  # before it writes the file; this is the second lock, on what is built in.
-  if grep -rlE 'Share to Hugging Face|Sign in with Hugging Face|repos/create|preupload|whoami-v2' \
+  # marks of that feature in upstream's official page (its menu entry and the
+  # three Hub calls of an upload; why the sign-in text is no longer one is in
+  # build-ui.sh). build-ui.sh checks the same before it writes the file; this
+  # is the second lock, on what is built in.
+  if grep -rlE 'Share to Hugging Face|repos/create|preupload|whoami-v2' \
        llama.cpp/ui/apps/chat/dist; then
     echo "refusing to build: the chat page has sharing to Hugging Face in it" >&2
     return 1
