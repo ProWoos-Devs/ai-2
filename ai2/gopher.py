@@ -520,8 +520,11 @@ class Chat:
     @staticmethod
     def _unsure_text(choices: list[dict]) -> str:
         """The same for topics the search is not sure of (UNSURE)."""
-        return (tr("I found some related topics in your Knowledge Packs, but I am not sure they answer your "
-                   "question. Choose a topic below, or ask the AI model.")
+        if not choices:                    # none with a name that can go into a selector
+            return tr("I'm not sure I found an answer in your Knowledge Packs, and the closest topic cannot be "
+                      "opened from here. You can ask the AI model.") + "\n"
+        return (tr("I'm not sure I found an answer in your Knowledge Packs. You can open a topic below or ask "
+                   "the AI model.")
                 + "\n\n" + "\n".join(f"[{i}] {c['title']}" for i, c in enumerate(choices, 1)) + "\n")
 
     @staticmethod
@@ -775,12 +778,12 @@ class Chat:
         for i, choice in enumerate(choices, 1):
             out += line("1", f"[{i}] {choice['title']}", f"{TOPIC_SELECTOR}/{choice['topic']}", "127.0.0.1", port)
         held = self._held(last) if last.get("from") == FROM_CHOICE else None
-        if choices or held is not None:
+        if choices or held is not None or (last.get("from") == FROM_CHOICE and last.get(UNSURE)):
             if not self._choice_id(last):  # saved without one: it gets its own now
                 last["id"] = secrets.token_hex(8)
                 if self.store and key in self.store.keys():
                     self.store.save(key, self.sessions[key])
-            if not choices:
+            if not choices and held is not None:
                 out += line("1", tr("Find Knowledge Packs for this"), f"{CHAT_SELECTOR}/{key}/{PACKS}/{last['id']}",
                             "127.0.0.1", port)
             out += line("1", tr("None of these topics, ask the AI model") if choices else tr("Ask the AI model anyway"),
@@ -901,16 +904,22 @@ class Chat:
             unsure = isinstance(found, dict) and UNSURE in found
             choices = self._choices(found) if isinstance(found, dict) and ("choose" in found or unsure) else []
             held = self._held(found) if isinstance(found, dict) and "hold" in found else None
-            if unsure and not choices:     # no topic that can be named: said, as for nothing found
-                found = False
-            if choices or held is not None:
+            # The lookup decided that the person chooses. A topic whose name
+            # cannot go into a selector is left out (_choices), and when none
+            # is left the model is still asked only on a click: 2026-12-20, a
+            # document named with a tab in an installed Knowledge Pack sent
+            # the question to the model.
+            if isinstance(found, dict) and "choose" in found and not choices and held is None:
+                held = []
+            if unsure or choices or held is not None:
                 text = (self._unsure_text(choices) if unsure else self._choice_text(choices) if choices
                         else self._held_text())
                 wrap = LineWrap()
                 out("".join(info(row) for row in wrap.feed(text) + wrap.tail()))
                 history.append({"role": "user", "content": question})
                 history.append({"role": "assistant", "content": text, "from": FROM_CHOICE, "choices": choices,
-                                **({HELD: held} if not choices else {}), **({UNSURE: True} if unsure else {}),
+                                **({HELD: held} if not choices and held is not None else {}),
+                                **({UNSURE: True} if unsure else {}),
                                 "id": secrets.token_hex(8)})
                 if self.store:
                     self.store.save(key, history)
@@ -933,7 +942,7 @@ class Chat:
             suggest = self._suggested(found)
             unsourced = found is False or suggest is not None     # asked, and the Knowledge Packs hold nothing on it
             if anyway is not None:
-                out(self._asked_anyway(HELD in undo[1]))
+                out(self._asked_anyway(not self._choices(undo[1])))
                 unsourced = True
             elif unsourced:
                 out(self._from_memory(suggest))
@@ -987,7 +996,7 @@ class Chat:
                 history.append({"role": "assistant", "content": "".join(parts),
                                 **({"from": FROM_MEMORY} if unsourced else {}),
                                 **({ANYWAY: True} if anyway is not None else {}),
-                                **({HELD: True} if anyway is not None and HELD in undo[1] else {}),
+                                **({HELD: True} if anyway is not None and not self._choices(undo[1]) else {}),
                                 **({"suggest": suggest} if suggest else {}),
                                 **({"offer": offer} if offer else {})})
                 undo = []
@@ -1421,7 +1430,7 @@ class Menus:
                          and lead["standing"] - (hit.get("standing") or 0.0) < SAFETY_MARGIN]
                 if lead["standing"] < CHAT_MATCH or close:
                     return {"choose": [{"topic": f"{hit['collection']}/{hit['doc']}",
-                                        "title": self._topic_title(stores, titles, hit)}
+                                        "title": self._named(stores, titles, hit)}
                                        for hit in ranked[:SAFETY_CHOICES]]}
                 matches = [lead]
             if not matches and lead["standing"] >= CHAT_MATCH and self._plain(question) not in GREETINGS:
@@ -1429,7 +1438,7 @@ class Menus:
                                  if (hit.get("standing") or 0.0) >= CHAT_MATCH
                                  and lead["standing"] - hit["standing"] < PASSAGE_NEAR]
                 return {UNSURE: [{"topic": f"{hit['collection']}/{hit['doc']}",
-                                  "title": self._topic_title(stores, titles, hit)} for hit in near]}
+                                  "title": self._named(stores, titles, hit)} for hit in near]}
             if not matches:
                 # Before anything else, and also when a search model did not
                 # start: the vectors that were computed can still say that a
@@ -1520,6 +1529,16 @@ class Menus:
             return [{"id": pid, "title": titles.get(pid) or pid} for _, pid in close[:SAFETY_CHOICES]]
         except Exception:
             return None
+
+    def _named(self, stores: dict, titles: dict, hit: dict) -> str:
+        """_topic_title, or the name of the document when its text cannot be
+        read: by then the chat has decided to give topics to choose from, and
+        a failure here would send the question to the model in their place
+        (review of 2026-12-20)."""
+        try:
+            return self._topic_title(stores, titles, hit)
+        except Exception:
+            return f"{titles.get(hit['collection'], hit['collection'])}: {hit['doc']}"
 
     @staticmethod
     def _topic_title(stores: dict, titles: dict, hit: dict) -> str:

@@ -2389,7 +2389,7 @@ def test_a_passage_between_the_two_lines_gives_its_title_and_asks_no_model(two_t
     try:
         first = talk(server, "/chat\tx")
         assert asked == [] and "Invented" not in first
-        assert "I found some related topics in your Knowledge Packs, but I am not sure" in said(first)
+        assert "I'm not sure I found an answer in your Knowledge Packs. You can open a topic below" in said(first)
         assert "safety" not in said(first) and "health" not in said(first) and "emergency" not in said(first)
         assert "The capital of Spain is Madrid." in said(first)            # its title, in the list
         assert "From the Knowledge Packs on this computer" not in said(first)   # no passage shown as an answer
@@ -2469,3 +2469,83 @@ def test_a_stale_item_of_such_a_choice_asks_nothing(two_topics, monkeypatch):
         assert asked == []
     finally:
         server.shutdown()
+
+
+def test_unusable_topic_still_needs_explicit_model_request(tmp_path):
+    """Review of 2026-12-20: a document named with a tab, in a Knowledge Pack
+    AI-2 had installed, left no topic that can be linked, and the question
+    went to the model by itself."""
+    calls = []
+
+    def lookup(question):
+        return {"unsure": [{"topic": "notes/my\tnotes.txt", "title": "Notes"}]}
+    store = chatstore.Store(str(tmp_path / "chats"))
+    chat = gopher.Chat(lambda h: calls.append(h) or iter(["STUB"]), store, lookup=lookup)
+    reply, key = ask(chat, None, "make a new folder for my homework")
+    assert not calls
+    assert "/topic/" not in reply
+    assert "/anyway/" in reply
+    assert "safety" not in said(reply) and "health" not in said(reply)
+    assert "the closest topic cannot be opened from here" in said(reply)
+    ones = [i[0] for i in items(reply, "1")]
+    assert "1Ask the AI model anyway" in ones and "1Find Knowledge Packs for this" not in ones
+    saved = chat.sessions[key][1]
+    assert saved["from"] == gopher.FROM_CHOICE and saved[gopher.UNSURE] is True and gopher.HELD not in saved
+    cid = saved["id"]
+    # read again from the saved file by a new chat: a wrong id asks nothing, the right one once
+    again = gopher.Chat(lambda h: calls.append(h) or iter(["STUB"]), store, lookup=lookup)
+    assert f"/anyway/{cid}" in again.page(key, 7070)
+    sent = []
+    again.answer(key, "", sent.append, 7070, anyway="0" * 16)
+    assert not calls
+    sent = []
+    again.answer(key, "", sent.append, 7070, anyway=cid)
+    assert len(calls) == 1 and calls[0][-1] == {"role": "user", "content": "make a new folder for my homework"}
+    assert "You asked the AI model anyway" in said("".join(sent)) and "STUB" in said("".join(sent))
+    sent = []
+    again.answer(key, "", sent.append, 7070, anyway=cid)               # the same click again
+    assert len(calls) == 1
+
+
+def test_one_unusable_topic_does_not_cost_the_other():
+    calls = []
+
+    def lookup(question):
+        return {"unsure": [{"topic": "notes/my\tnotes.txt", "title": "Notes"},
+                           {"topic": "notes/other.txt", "title": "Notes: Other"}]}
+    chat = gopher.Chat(lambda h: calls.append(h) or iter(["STUB"]), lookup=lookup)
+    reply, key = ask(chat, None, "x")
+    assert not calls
+    ones = [i[:2] for i in items(reply, "1")]
+    assert ["1[1] Notes: Other", "/topic/notes/other.txt"] in ones
+    assert "1None of these topics, ask the AI model" in [i[0] for i in ones]
+
+
+def test_title_read_failure_does_not_authorize_model(two_topics, monkeypatch):
+    ranked_as(monkeypatch, [("everyday", "spain.txt", 0.42)])
+    menus = menus_for()
+
+    def unavailable(*args):
+        raise OSError("the title could not be read")
+    monkeypatch.setattr(menus, "_topic_title", unavailable)
+    calls = []
+    chat = chat_for(menus, lambda h: calls.append(h) or iter(["STUB"]))
+    reply, key = ask(chat, None, "x")
+    assert not calls
+    assert "/anyway/" in reply
+    assert "safety" not in said(reply)
+    # the name of the document stands in for the title, and the topic still opens
+    assert ["1[1] Everyday Reference: spain.txt", "/topic/everyday/spain.txt"] in [i[:2] for i in items(reply, "1")]
+
+
+def test_safety_topics_that_cannot_be_linked_still_need_the_click():
+    """The same hole in the list of safety topics, there since 0.40.0."""
+    calls = []
+
+    def lookup(question):
+        return {"choose": [{"topic": "first-aid/my\tburn.txt", "title": "First Aid: Burns"}]}
+    chat = gopher.Chat(lambda h: calls.append(h) or iter(["STUB"]), lookup=lookup)
+    reply, key = ask(chat, None, "grabbed a hot pan")
+    assert not calls and "/anyway/" in reply and "/topic/" not in reply
+    assert "This may be a question about health or safety" in said(reply)
+    assert chat.sessions[key][1][gopher.HELD] == []
