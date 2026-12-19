@@ -2375,3 +2375,92 @@ def test_the_line_for_a_passage_leaves_the_care_for_safety_as_it_was(safety_libr
     assert "choose" in menus_for().chat_passages("x")
     ranked_as(monkeypatch, [("first-aid", "thermal-burn.txt", 0.3999), ("everyday", "spain.txt", 0.33)])
     assert "choose" in menus_for().chat_passages("x")
+
+
+def test_a_passage_between_the_two_lines_gives_its_title_and_asks_no_model(two_topics, monkeypatch):
+    """Rafael, 2026-12-19. With the line for a passage at 0.45 alone, a
+    question that stood between 0.40 and 0.45 went to the model by itself:
+    all 44 that lost a passage with 16 Knowledge Packs installed."""
+    ranked_as(monkeypatch, [("everyday", "spain.txt", 0.4499), ("everyday", "france.txt", 0.3999)])
+    assert menus_for().chat_passages("x") == {"unsure": [
+        {"topic": "everyday/spain.txt", "title": "Everyday Reference: Spain The capital of Spain is Madrid."}]}
+    asked = []
+    server = chat_server(lambda history: asked.append(history) or iter(["Invented."]))
+    try:
+        first = talk(server, "/chat\tx")
+        assert asked == [] and "Invented" not in first
+        assert "I found some related topics in your Knowledge Packs, but I am not sure" in said(first)
+        assert "safety" not in said(first) and "health" not in said(first) and "emergency" not in said(first)
+        assert "The capital of Spain is Madrid." in said(first)            # its title, in the list
+        assert "From the Knowledge Packs on this computer" not in said(first)   # no passage shown as an answer
+        ones = [i[:2] for i in items(first, "1")]
+        assert ["1[1] Everyday Reference: Spain The capital of Spain is Madrid.", "/topic/everyday/spain.txt"] in ones
+        assert "1None of these topics, ask the AI model" in [i[0] for i in ones]
+        assert "1Find Knowledge Packs for this" not in [i[0] for i in ones]
+        key = items(first)[0][1].split("/")[-1]
+        saved = server.menus.chat.sessions[key]
+        assert saved[1]["from"] == gopher.FROM_CHOICE and saved[1][gopher.UNSURE] is True
+        assert gopher.HELD not in saved[1]
+        again = talk(server, f"/chat/{key}")                               # the page keeps the choice
+        assert anyway_of(again) == anyway_of(first) and asked == []
+        assert "The capital of Spain" in said(talk(server, "/topic/everyday/spain.txt"))
+        after = talk(server, anyway_of(first))                             # the model, when the person says so
+        assert len(asked) == 1 and asked[0][-1] == {"role": "user", "content": "x"}
+        assert "Invented." in said(after) and "You asked the AI model after none of the topics fitted" in said(after)
+        assert server.menus.chat.sessions[key][1].get("from") == gopher.FROM_MEMORY
+    finally:
+        server.shutdown()
+
+
+@pytest.mark.parametrize("first, second, topics", [
+    (0.4499, 0.4001, ["everyday/spain.txt", "everyday/france.txt"]),      # both in, 0.0498 apart
+    (0.4499, 0.3999, ["everyday/spain.txt"]),                             # the second under the lower line
+    (0.4499, 0.40, ["everyday/spain.txt", "everyday/france.txt"]),
+    (0.40, 0.3999, ["everyday/spain.txt"]),                               # the lower line itself is in
+])
+def test_the_topics_to_choose_from_are_the_first_and_a_close_second(two_topics, monkeypatch, first, second, topics):
+    ranked_as(monkeypatch, [("everyday", "spain.txt", first), ("everyday", "france.txt", second)])
+    got = menus_for().chat_passages("x")
+    assert [c["topic"] for c in got["unsure"]] == topics
+
+
+def test_outside_the_two_lines_nothing_changes(two_topics, monkeypatch):
+    ranked_as(monkeypatch, [("everyday", "spain.txt", 0.45), ("everyday", "france.txt", 0.4499)])
+    assert menus_for().chat_passages("x")[2] == ["everyday/spain.txt"]    # a passage, and no second one under the line
+    ranked_as(monkeypatch, [("everyday", "spain.txt", 0.3999), ("everyday", "france.txt", 0.39)])
+    assert not isinstance(menus_for().chat_passages("x"), tuple)
+    assert "unsure" not in (menus_for().chat_passages("x") or {})
+
+
+def test_a_greeting_between_the_two_lines_goes_on_as_before(two_topics, monkeypatch):
+    ranked_as(monkeypatch, [("everyday", "spain.txt", 0.42)])
+    assert "unsure" in menus_for().chat_passages("thanks x")
+    assert "unsure" not in (menus_for().chat_passages("thanks") or {})
+
+
+def test_the_care_for_safety_comes_before_the_topics_to_choose_from(safety_library, monkeypatch):
+    """Between the two lines a safety topic that is first keeps its own
+    handling, and one that is second is offered like any other topic."""
+    ranked_as(monkeypatch, [("first-aid", "choking.txt", 0.43), ("everyday", "spain.txt", 0.42)])
+    assert menus_for().chat_passages("x")[2] == ["first-aid/choking.txt"]
+    ranked_as(monkeypatch, [("first-aid", "choking.txt", 0.43), ("warm", "frostbite.txt", 0.42)])
+    assert "choose" in menus_for().chat_passages("x")
+    ranked_as(monkeypatch, [("everyday", "spain.txt", 0.43), ("first-aid", "choking.txt", 0.42)])
+    assert [c["topic"] for c in menus_for().chat_passages("x")["unsure"]] == ["everyday/spain.txt",
+                                                                             "first-aid/choking.txt"]
+
+
+def test_a_stale_item_of_such_a_choice_asks_nothing(two_topics, monkeypatch):
+    ranked_as(monkeypatch, [("everyday", "spain.txt", 0.42)])
+    asked = []
+    server = chat_server(lambda history: asked.append(history) or iter(["Invented."]))
+    try:
+        first = talk(server, "/chat\tx")
+        key = items(first)[0][1].split("/")[-1]
+        old = anyway_of(first)
+        second = talk(server, f"/chat/{key}\tx again")
+        assert anyway_of(second) != old and asked == []
+        talk(server, old)                                                  # a page left open from the first question
+        assert asked == []
+    finally:
+        server.shutdown()

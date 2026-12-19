@@ -232,6 +232,18 @@ ANYWAY = "anyway"              # /chat/<key>/anyway/<id>: the person asks the mo
 # from a toy" (Basic Physics 0.29, the closest of the four 0.19). A margin in
 # favor of the four would hold it only at 0.10, with 62 ordinary questions
 # held on the image in place of 25: not built.
+# A first passage standing from CHAT_MATCH up but under SHOW_MATCH is not
+# shown and the model is not asked by itself either: the chat gives the titles
+# of the closest topics (the first, and the second when it stands at CHAT_MATCH
+# or higher and within PASSAGE_NEAR of the first) with the item that asks the
+# model, the same items as for topics about safety (FROM_CHOICE), under a text
+# that says nothing of safety: a standing says how sure the search is, not
+# what the question is about. The rules for SAFETY_PACKS come first, and a
+# whole-message greeting goes on as before. Rafael, 2026-12-19. With the line
+# at 0.45 alone, every question that lost its passage with all 16 Knowledge
+# Packs in English installed went to the model (44, 7 of them about something
+# happening to a person right now), and 9 lost a passage that answered them.
+UNSURE = "unsure"              # in a saved choice: topics the search is not sure of, no safety text
 HELD = "held"                  # in a saved choice: no topics, the closest missing Knowledge Packs [{"id", "title"}]
 PACKS = "packs"                # /chat/<key>/packs/<id>: those Knowledge Packs and how to get them
 LOOPBACK = ("127.0.0.1", "::1", "::ffff:127.0.0.1")
@@ -402,7 +414,9 @@ class Chat:
     carries the id of the choice it was shown with, and asks nothing once
     that choice is no longer the last answer: a page still open from an
     earlier question of the conversation must not put a later question to
-    the model (found with the app and a second client, 2026-12-18)."""
+    the model (found with the app and a second client, 2026-12-18).
+    {"unsure": [...]} (see UNSURE) is shown and kept the same way, under a
+    text that does not speak of safety."""
 
     def __init__(self, reply, store=None, budget: int = CHAT_BUDGET, lookup=None, installed=None,
                  pack_title=None, follows=None, route=None):
@@ -468,9 +482,11 @@ class Chat:
         """The topics a lookup or a saved message gives to choose from, as
         [{"topic": "collection/document", "title"}], checked, since each
         names a selector. Empty for anything else."""
-        rows = found.get("choose") if isinstance(found, dict) else None
-        if not isinstance(rows, list):
-            rows = found.get("choices") if isinstance(found, dict) else None
+        rows = None
+        for name in ("choose", UNSURE, "choices"):
+            rows = found.get(name) if isinstance(found, dict) else None
+            if isinstance(rows, list):
+                break
         out = []
         for row in rows if isinstance(rows, list) else []:
             topic, title = (row.get("topic"), row.get("title")) if isinstance(row, dict) else (None, None)
@@ -495,6 +511,13 @@ class Chat:
         return (tr("This looks like a question about safety or health. The answer of the AI model is not "
                    "shown, because a wrong one could do harm. These are the closest topics on this "
                    "computer. Choose one under this message.")
+                + "\n\n" + "\n".join(f"[{i}] {c['title']}" for i, c in enumerate(choices, 1)) + "\n")
+
+    @staticmethod
+    def _unsure_text(choices: list[dict]) -> str:
+        """The same for topics the search is not sure of (UNSURE)."""
+        return (tr("I found some related topics in your Knowledge Packs, but I am not sure they answer your "
+                   "question. Choose a topic below, or ask the AI model.")
                 + "\n\n" + "\n".join(f"[{i}] {c['title']}" for i, c in enumerate(choices, 1)) + "\n")
 
     @staticmethod
@@ -871,15 +894,20 @@ class Chat:
                 out(self._items(key, port) + "." + CRLF)
                 return
             found = None if anyway is not None else self._look_up(question)
-            choices = self._choices(found) if isinstance(found, dict) and "choose" in found else []
+            unsure = isinstance(found, dict) and UNSURE in found
+            choices = self._choices(found) if isinstance(found, dict) and ("choose" in found or unsure) else []
             held = self._held(found) if isinstance(found, dict) and "hold" in found else None
+            if unsure and not choices:     # no topic that can be named: said, as for nothing found
+                found = False
             if choices or held is not None:
-                text = self._choice_text(choices) if choices else self._held_text()
+                text = (self._unsure_text(choices) if unsure else self._choice_text(choices) if choices
+                        else self._held_text())
                 wrap = LineWrap()
                 out("".join(info(row) for row in wrap.feed(text) + wrap.tail()))
                 history.append({"role": "user", "content": question})
                 history.append({"role": "assistant", "content": text, "from": FROM_CHOICE, "choices": choices,
-                                **({HELD: held} if not choices else {}), "id": secrets.token_hex(8)})
+                                **({HELD: held} if not choices else {}), **({UNSURE: True} if unsure else {}),
+                                "id": secrets.token_hex(8)})
                 if self.store:
                     self.store.save(key, history)
                 out(info())
@@ -1355,7 +1383,10 @@ class Menus:
         topic of a Knowledge Pack about safety or health stands first and is
         not plainly the one (see SAFETY_PACKS): the closest topics to choose
         from, for which the chat asks no model and names no Knowledge Pack.
-        When such a topic is plainly the one, it alone is the passage."""
+        When such a topic is plainly the one, it alone is the passage.
+        {"unsure": [{"topic", "title"}, ...]} when the first passage stands
+        from CHAT_MATCH up but under SHOW_MATCH (see UNSURE): one or two
+        topics to choose from, and the model is not asked by itself."""
         packs = self.lib.knowledge_packs()
         titles = {name: self.lib.title(name, manifest) for name, manifest in packs}
         stores = {name: doc.open_store(doc.read_index_path(name)) for name in titles}
@@ -1388,6 +1419,12 @@ class Menus:
                                         "title": self._topic_title(stores, titles, hit)}
                                        for hit in ranked[:SAFETY_CHOICES]]}
                 matches = [lead]
+            if not matches and lead["standing"] >= CHAT_MATCH and self._plain(question) not in GREETINGS:
+                near = [lead] + [hit for hit in ranked[1:CHAT_PASSAGES]
+                                 if (hit.get("standing") or 0.0) >= CHAT_MATCH
+                                 and lead["standing"] - hit["standing"] < PASSAGE_NEAR]
+                return {UNSURE: [{"topic": f"{hit['collection']}/{hit['doc']}",
+                                  "title": self._topic_title(stores, titles, hit)} for hit in near]}
             if not matches:
                 # Before anything else, and also when a search model did not
                 # start: the vectors that were computed can still say that a
