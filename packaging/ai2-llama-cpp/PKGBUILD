@@ -109,6 +109,14 @@ build() {
   # variant's target, on top of these; GGML_NATIVE=OFF is required by
   # GGML_BACKEND_DL and is what keeps the container's CPU out of the build.
   local flags='-march=x86-64 -mtune=generic -mpopcnt'
+  # From b13368 the image input code (libmtmd) decodes pictures with Wuffs
+  # (vendor/wuffs), which carries SSE4.2 and AVX2 functions in the same file
+  # as the plain ones and picks at run time. libmtmd is not a CPU variant, so
+  # check() refused it: nothing outside the variants may hold an instruction
+  # the SSE2 machine cannot run, whatever guards it. This switch of Wuffs'
+  # own leaves its CPU-specific code out. The cost is slower picture decoding
+  # on newer processors, for a model that takes pictures; none of AI-2's does.
+  flags+=' -DWUFFS_CONFIG__AVOID_CPU_ARCH'
   # Clang, not GCC. The x64 variant (the one the oldest machines run) does
   # its quantized dot products in plain C that the compiler must vectorize
   # for SSE2, and GCC 16 does that badly. With the same source and vectors
