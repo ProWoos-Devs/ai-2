@@ -158,6 +158,17 @@ def recommend(catalog: list[dict], installed_ids: set[str],
     # is named only from ROUNDING_MARGIN above it (see the constant).
     needed = line + ROUNDING_MARGIN
     chosen, chosen_standing = None, None
+    for entry, standing in _standings(catalog, installed_ids, asked):
+        if standing >= needed and (chosen_standing is None or standing > chosen_standing):
+            chosen, chosen_standing = entry, standing
+    return chosen
+
+
+def _standings(catalog: list[dict], installed_ids: set[str],
+               asked: dict[str, tuple[list[float], float, int]]):
+    """(entry, the standing its best part would have once installed) for
+    every Knowledge Pack of the catalog that is not installed and can be
+    worked out, as recommend() describes."""
     for entry in catalog:
         if not isinstance(entry, dict) or entry.get("id") in installed_ids:
             continue
@@ -174,7 +185,13 @@ def recommend(catalog: list[dict], installed_ids: set[str],
         ordinary = (total + own_total) / (count + own_count)
         if ordinary >= 1.0:
             continue
-        standing = (best - ordinary) / (1.0 - ordinary)
-        if standing >= needed and (chosen_standing is None or standing > chosen_standing):
-            chosen, chosen_standing = entry, standing
-    return chosen
+        yield entry, (best - ordinary) / (1.0 - ordinary)
+
+
+def standings(catalog: list[dict], installed_ids: set[str],
+              asked: dict[str, tuple[list[float], float, int]]) -> dict[str, float]:
+    """The standing each Knowledge Pack of the catalog that is not installed
+    would have for this question once installed, by id, for those that can be
+    worked out. How close the subject of a question lies to Knowledge Packs
+    that are not here, with no line and no margin: the caller weighs them."""
+    return {str(entry.get("id")): standing for entry, standing in _standings(catalog, installed_ids, asked)}

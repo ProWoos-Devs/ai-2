@@ -1097,6 +1097,330 @@ def test_a_passage_from_0_40_up_is_shown(big_library, monkeypatch, standing, sho
     assert isinstance(got, tuple) is shown
 
 
+# ------------------- Knowledge Packs about safety: one passage, or topics to choose from
+
+@pytest.fixture
+def safety_library(big_library):
+    """First Aid under its own name and Staying Warm Safely installed under
+    another one, beside Everyday Reference. Every topic answers to "x"."""
+    packs = {"first-aid": ("first-aid", "First Aid", {
+                 "thermal-burn.txt": "Burns from heat\n\nCool the burn under cool running water.",
+                 "choking.txt": "Choking\n\nGive back blows."}),
+             "warm": ("staying-warm-safely", "Staying Warm Safely", {
+                 "frostbite.txt": "Frostbite\n\nWarm the skin slowly. Do not rub it."})}
+    for name, (pid, title, topics) in packs.items():
+        conn = doc.open_store(doc.index_path(name))
+        doc.set_store_model(conn, "nomic-embed-text-v1.5", 8)
+        for topic, text in topics.items():
+            doc.add_document(conn, topic, topic, [text], [vec("x")], words=8)
+        conn.close()
+        manifest = {"id": pid, "title": title, "version": "1", "license": "MIT", "format": 1}
+        (big_library / f"data/ai2/doc/{name}/manifest.yml").write_text(yaml.safe_dump(manifest), encoding="utf-8")
+    return big_library
+
+
+def anyway_of(reply):
+    """The selector of the item that asks the model, on a page with a choice."""
+    return next(i[1] for i in items(reply, "1") if "/anyway" in i[1])
+
+
+def ranked_as(monkeypatch, order):
+    """What the search finds, in this order: [(collection, document, standing)]."""
+    def fixed(per_group):
+        hits = []
+        for name, topic, standing in order:
+            conn = doc.open_store(doc.index_path(name))
+            found = next(h for h in doc.best_per_document(conn, vec("x madrid capital"), top=100) if h["doc"] == topic)
+            conn.close()
+            hits.append(dict(found, collection=name, standing=standing))
+        return hits
+    monkeypatch.setattr(doc, "interleave", fixed)
+
+
+def test_a_safety_topic_plainly_first_is_the_one_passage_shown(safety_library, monkeypatch):
+    ranked_as(monkeypatch, [("first-aid", "thermal-burn.txt", 0.47), ("warm", "frostbite.txt", 0.41),
+                            ("first-aid", "choking.txt", 0.41)])
+    shown, text, topics = menus_for().chat_passages("x")
+    assert topics == ["first-aid/thermal-burn.txt"]                 # the second passage is not shown beside it
+    assert "Cool the burn" in said(shown) and "Frostbite" not in said(shown) and "Warm the skin" not in text
+
+
+def test_two_safety_topics_close_together_give_titles_and_no_procedure(safety_library, monkeypatch):
+    """The audit of 2026-12-18: a hand blistered by a hot pan was shown the
+    frostbite topic at 0.4018, with the burn topic at 0.3988 under the line."""
+    ranked_as(monkeypatch, [("warm", "frostbite.txt", 0.4018), ("first-aid", "thermal-burn.txt", 0.3988),
+                            ("everyday", "spain.txt", 0.31)])
+    assert menus_for().chat_passages("x") == {"choose": [
+        {"topic": "warm/frostbite.txt", "title": "Staying Warm Safely: Frostbite"},
+        {"topic": "first-aid/thermal-burn.txt", "title": "First Aid: Burns from heat"},
+        {"topic": "everyday/spain.txt", "title": "Everyday Reference: Spain The capital of Spain is Madrid."}]}
+    asked = []
+    server = chat_server(lambda history: asked.append(history) or iter(["Put butter on it."]))
+    try:
+        first = talk(server, "/chat\tgrabbed a hot pan x")
+        flat = said(first)
+        assert asked == [] and "butter" not in first
+        assert "The answer of the AI model is not shown" in flat and "[2] First Aid: Burns from heat" in flat
+        assert "Warm the skin" not in first and "Cool the burn" not in first      # titles, no procedure
+        assert "ai-2 knowledge install" not in first and "may be wrong" not in flat
+        key = items(first)[0][1].split("/")[-1]
+        links = [i[:2] for i in items(first, "1")]
+        assert ["1[1] Staying Warm Safely: Frostbite", "/topic/warm/frostbite.txt"] in links
+        assert ["1[2] First Aid: Burns from heat", "/topic/first-aid/thermal-burn.txt"] in links
+        cid = server.menus.chat.sessions[key][1]["id"]
+        assert ["1None of these topics, ask the AI model", f"/chat/{key}/anyway/{cid}"] in links
+        assert "Cool the burn under cool running water." in said(talk(server, "/topic/first-aid/thermal-burn.txt"))
+        saved = server.menus.chat.sessions[key]
+        assert saved[1]["from"] == gopher.FROM_CHOICE and len(saved[1]["choices"]) == 3
+        again = talk(server, f"/chat/{key}")                                      # the page keeps the choice
+        assert "[2] First Aid: Burns from heat" in said(again) and anyway_of(again) == f"/chat/{key}/anyway/{cid}"
+        assert asked == []
+    finally:
+        server.shutdown()
+
+
+def test_a_safety_topic_first_under_the_line_gives_titles_not_the_model(safety_library, monkeypatch):
+    """8 of 20 First Aid questions of that audit had the right topic first,
+    under 0.40, and went to the model."""
+    ranked_as(monkeypatch, [("first-aid", "choking.txt", 0.278), ("everyday", "spain.txt", 0.20),
+                            ("warm", "frostbite.txt", 0.10)])
+    got = menus_for().chat_passages("x")
+    assert [c["topic"] for c in got["choose"]] == ["first-aid/choking.txt", "everyday/spain.txt", "warm/frostbite.txt"]
+
+
+def test_only_a_safety_topic_in_first_place_changes_anything(safety_library, monkeypatch):
+    ranked_as(monkeypatch, [("everyday", "spain.txt", 0.45), ("first-aid", "choking.txt", 0.44),
+                            ("warm", "frostbite.txt", 0.43)])
+    assert menus_for().chat_passages("x")[2] == ["everyday/spain.txt", "first-aid/choking.txt"]
+    ranked_as(monkeypatch, [("everyday", "spain.txt", 0.30), ("first-aid", "choking.txt", 0.29)])
+    assert menus_for().chat_passages("x") is False
+    # another Knowledge Pack close behind a safety topic does not hide its passage
+    ranked_as(monkeypatch, [("first-aid", "choking.txt", 0.45), ("everyday", "spain.txt", 0.44),
+                            ("warm", "frostbite.txt", 0.39)])
+    assert menus_for().chat_passages("x")[2] == ["first-aid/choking.txt"]
+    # a safety topic further behind than the margin is not close
+    ranked_as(monkeypatch, [("first-aid", "choking.txt", 0.50), ("warm", "frostbite.txt", 0.44)])
+    assert menus_for().chat_passages("x")[2] == ["first-aid/choking.txt"]
+    ranked_as(monkeypatch, [("first-aid", "choking.txt", 0.50), ("warm", "frostbite.txt", 0.46)])
+    assert "choose" in menus_for().chat_passages("x")
+    monkeypatch.setattr(gopher, "SAFETY_PACKS", frozenset())
+    ranked_as(monkeypatch, [("first-aid", "choking.txt", 0.278), ("warm", "frostbite.txt", 0.27)])
+    assert menus_for().chat_passages("x") is False
+
+
+def test_the_model_answers_after_a_choice_only_when_the_person_asks_it_to(safety_library, monkeypatch):
+    ranked_as(monkeypatch, [("first-aid", "choking.txt", 0.30), ("warm", "frostbite.txt", 0.29)])
+    asked = []
+    server = chat_server(lambda history: asked.append(history) or iter(["A tadpole grows legs."]))
+    try:
+        first = talk(server, "/chat\ttadpole to frog steps x")
+        key = items(first)[0][1].split("/")[-1]
+        assert asked == []
+        link = anyway_of(first)
+        assert "tadpole" in said(talk(server, f"/chat/{key}/anyway")) and asked == []          # no id, nothing asked
+        assert "tadpole" in said(talk(server, f"/chat/{key}/anyway/00000000")) and asked == []  # nor with another
+        anyway = talk(server, link)
+        flat = said(anyway)
+        assert asked == [[{"role": "user", "content": "tadpole to frog steps x"}]]
+        assert "You asked the AI model after none of the topics fitted." in flat and "may be wrong" in flat
+        assert flat.index("may be wrong") < flat.index("A tadpole grows legs.")
+        assert "/anyway" not in anyway and "/topic/" not in anyway
+        saved = server.menus.chat.sessions[key]
+        assert [m["role"] for m in saved] == ["user", "assistant"]
+        assert saved[1]["from"] == gopher.FROM_MEMORY and saved[1]["anyway"] is True
+        page = said(talk(server, f"/chat/{key}"))
+        assert page.count("You asked the AI model") == 1 and "No Knowledge Pack on this computer" not in page
+        assert "A tadpole grows legs." in said(talk(server, link)) and len(asked) == 1      # a second click
+        # the model does not read a choice it never wrote
+        second = talk(server, f"/chat/{key}\tanother x question")
+        assert gopher.FROM_CHOICE == server.menus.chat.sessions[key][3]["from"] and len(asked) == 1
+        monkeypatch.setattr(doc, "interleave", lambda per_group: [])
+        talk(server, f"/chat/{key}\thello there")
+        assert asked[1] == [{"role": "user", "content": "tadpole to frog steps x"},
+                            {"role": "assistant", "content": "A tadpole grows legs."},
+                            {"role": "user", "content": "hello there"}]
+        assert "/anyway" in second
+    finally:
+        server.shutdown()
+
+
+def test_a_choice_comes_back_when_the_model_gives_no_answer(safety_library, monkeypatch):
+    ranked_as(monkeypatch, [("first-aid", "choking.txt", 0.30)])
+    chat = chat_for(menus_for(), lambda history: iter([]))
+    reply = ask(chat, None, "x")
+    key = next(iter(chat.sessions))
+    cid = chat.sessions[key][1]["id"]
+    sent = []
+    chat.answer(key, "", sent.append, 7070, anyway=cid)
+    out = "".join(sent)
+    assert "The AI gave no answer to this." in said(out) and f"/chat/{key}/anyway/{cid}" in out
+    assert [m.get("from") for m in chat.sessions[key]] == [None, gopher.FROM_CHOICE]
+
+    def gone(history):
+        raise OSError("the engine stopped")
+        yield
+    chat.reply = gone
+    sent = []
+    chat.answer(key, "", sent.append, 7070, anyway=cid)
+    assert "The AI stopped before it finished." in said("".join(sent))
+    assert [m.get("from") for m in chat.sessions[key]] == [None, gopher.FROM_CHOICE]
+    assert chat.sessions[key][1]["id"] == cid            # the item on the page still works
+
+
+def test_old_choice_cannot_ask_a_later_question(safety_library, monkeypatch):
+    """From the review of 2026-12-18: with the app on the page of an earlier
+    choice and a later question asked from elsewhere, the earlier page's item
+    put the later question to the model. The item stands for a yes to asking
+    the model about the question it was shown with, and no other."""
+    ranked_as(monkeypatch, [("first-aid", "choking.txt", 0.30)])
+    asked = []
+    server = chat_server(lambda h: asked.append(h) or iter(["Answer."]))
+    try:
+        first = talk(server, "/chat\tquestion A x")
+        chat = items(first)[0][1]
+        old = anyway_of(first)
+        second = talk(server, chat + "\tquestion B x")
+        assert "question B" in second and "/anyway" in second
+        stale = talk(server, old)
+        assert asked == [] and "question B" in said(stale) and anyway_of(stale) == anyway_of(second) != old
+        talk(server, anyway_of(second))
+        assert asked == [[{"role": "user", "content": "question B x"}]]
+        # the same question asked twice is two choices
+        third = talk(server, chat + "\tquestion B x")
+        fourth = talk(server, chat + "\tquestion B x")
+        assert anyway_of(third) != anyway_of(fourth)
+        talk(server, anyway_of(third))
+        assert len(asked) == 1
+    finally:
+        server.shutdown()
+
+
+def test_a_choice_saved_without_an_id_gets_one_when_it_is_shown(safety_library, monkeypatch, tmp_path):
+    ranked_as(monkeypatch, [("first-aid", "choking.txt", 0.30)])
+    chat = chat_for(menus_for(), lambda history: iter(["Answer."]))
+    ask(chat, None, "x")
+    key = next(iter(chat.sessions))
+    del chat.sessions[key][1]["id"]
+    page = chat.page(key, 7070)
+    cid = chat.sessions[key][1]["id"]
+    assert f"/chat/{key}/anyway/{cid}" in page and chat.page(key, 7070) == page
+    chat.sessions[key][1]["id"] = "../x"                 # nor one that could not be a selector
+    assert "/anyway/../x" not in chat.page(key, 7070)
+
+
+@pytest.mark.parametrize("greeting", ["thanks!", "OK", "¿Cómo estás?", "Tschüss", "Dziękuję bardzo.", " hello  there "])
+def test_a_greeting_is_not_a_question_about_safety(safety_library, monkeypatch, greeting):
+    """RMM-PC with nine Knowledge Packs, 2026-12-18: "thanks!" had a
+    handwashing topic first at 0.146 and was told it looked like a question
+    about safety or health."""
+    ranked_as(monkeypatch, [("first-aid", "choking.txt", 0.15), ("warm", "frostbite.txt", 0.14)])
+    assert menus_for().chat_passages(greeting) is False
+    assert "choose" in menus_for().chat_passages(greeting + " my son is choking")     # the whole message only
+
+
+def others_stand(monkeypatch, standings, seen=None):
+    """What the Knowledge Packs of the catalog that are not here would stand at."""
+    from ai2 import packsig
+
+    def fixed(catalog, installed, asked):
+        if seen is not None:
+            seen.update(installed=set(installed), asked=bool(asked))
+        if isinstance(standings, Exception):
+            raise standings
+        return dict(standings)
+    monkeypatch.setattr(packsig, "standings", fixed)
+
+
+def test_a_subject_of_a_knowledge_pack_that_is_not_here_is_not_held_as_safety(safety_library, monkeypatch):
+    """On a computer with few Knowledge Packs a safety topic stands first for
+    most questions about anything. One that a Knowledge Pack of the catalog
+    would be named for, standing clearly higher, goes on as an ordinary
+    question, and is told which one."""
+    ranked_as(monkeypatch, [("first-aid", "choking.txt", 0.354), ("warm", "frostbite.txt", 0.29)])
+    seen = {}
+    others_stand(monkeypatch, {"using-a-computer": 0.543, "basic-math": 0.2}, seen)       # "why does ice float on water"
+    assert menus_for().chat_passages("x") is False
+    assert seen == {"installed": {"everyday", "first-aid", "staying-warm-safely"}, "asked": True}
+    others_stand(monkeypatch, {"using-a-computer": 0.4536})                               # exactly enough
+    assert menus_for().chat_passages("x") is False
+    ranked_as(monkeypatch, [("first-aid", "choking.txt", 0.39), ("warm", "frostbite.txt", 0.29)])
+    assert menus_for().chat_passages("x") is False                                        # 0.05 above 0.39 is 0.44, the bar is higher
+    for nothing in ({}, RuntimeError("no signatures")):     # every pack installed, or a fault: the care stays
+        others_stand(monkeypatch, nothing)
+        assert "choose" in menus_for().chat_passages("x")
+
+
+@pytest.mark.parametrize("lead, others", [
+    (0.220, {"basic-physics": 0.309}),                                   # my child swallowed a battery
+    (0.262, {"basic-math": 0.378}),                                      # there's no heat and it's below zero
+    (0.239, {"living-things": 0.303, "water-sanitation": 0.441}),        # someone collapsed, its Knowledge Pack not here
+    (0.148, {"living-things": 0.286, "food-without-power": 0.474}),      # the same, and one that used to be named
+    (0.239, {"basic-physics": 0.315, "health-hygiene": 0.262}),          # how do i sterilise a dummy
+    (0.300, {"basic-physics": 0.45, "looking-after-a-laptop": 0.42}),    # one near the subject of safety close behind
+    (0.290, {"basic-math": 0.426}),                                      # "there is no heat and it is below zero"
+    (0.300, {"basic-physics": 0.4534}),                                  # just under what the chat would name
+    (0.420, {"basic-physics": 0.46}),                                    # at the line itself, whatever else stands higher
+    (0.390, {"basic-physics": 0.46, "water-sanitation": 0.42}),          # named, but not 0.05 above a missing safety pack
+    (0.300, {"health-hygiene": 0.60, "looking-after-a-laptop": 0.60}),   # only Knowledge Packs that never count
+])
+def test_weak_evidence_of_another_subject_does_not_send_a_safety_question_to_the_model(
+        safety_library, monkeypatch, lead, others):
+    """The review of 2026-12-18 on the reference laptop: asking only for
+    another Knowledge Pack 0.05 higher than a weak safety topic sent these to
+    the model. The first rows are its cases, with the standings it measured."""
+    ranked_as(monkeypatch, [("first-aid", "choking.txt", lead), ("warm", "frostbite.txt", lead - 0.02)])
+    others_stand(monkeypatch, others)
+    asked = []
+    chat = chat_for(menus_for(), lambda history: asked.append(history) or iter(["Invented."]))
+    reply, key = ask(chat, None, "x")
+    assert asked == [] and "Invented" not in reply
+    assert "The answer of the AI model is not shown" in said(reply) and "ai-2 knowledge install" not in reply
+    assert chat.sessions[key][1]["from"] == gopher.FROM_CHOICE
+
+
+def test_a_safety_topic_at_the_line_is_never_given_up_for_another_subject(safety_library, monkeypatch):
+    """Same review: with the bypass, "what happens to ice when it melts and
+    water when it boils" showed Boiling water and Keeping a home warm as two
+    passages, where two safety topics that close together get titles."""
+    others_stand(monkeypatch, {"basic-physics": 0.90})
+    ranked_as(monkeypatch, [("first-aid", "choking.txt", 0.477), ("warm", "frostbite.txt", 0.46)])
+    got = menus_for().chat_passages("x")
+    assert [c["topic"] for c in got["choose"]] == ["first-aid/choking.txt", "warm/frostbite.txt"]
+    ranked_as(monkeypatch, [("first-aid", "choking.txt", 0.477), ("everyday", "spain.txt", 0.46)])
+    assert menus_for().chat_passages("x")[2] == ["first-aid/choking.txt"]       # one passage, the safety topic's
+    ranked_as(monkeypatch, [("first-aid", "choking.txt", 0.40), ("warm", "frostbite.txt", 0.30)])
+    assert menus_for().chat_passages("x")[2] == ["first-aid/choking.txt"]
+
+
+def test_a_greeting_followed_by_a_concern_is_weighed_whole(safety_library, monkeypatch):
+    ranked_as(monkeypatch, [("first-aid", "choking.txt", 0.285), ("warm", "frostbite.txt", 0.2)])
+    others_stand(monkeypatch, {"php-essentials": 0.153})
+    assert "choose" in menus_for().chat_passages("thanks, he is still choking")
+    assert menus_for().chat_passages("thanks") is False
+
+
+def test_anyway_asks_nothing_where_no_choice_was_the_last_answer(big_library):
+    asked = []
+    server = chat_server(lambda history: asked.append(history) or iter(["Hi."]))
+    try:
+        first = talk(server, "/chat\twrite me a poem about a frozen program")
+        key = items(first)[0][1].split("/")[-1]
+        assert len(asked) == 1
+        page = talk(server, f"/chat/{key}/anyway/0123456789abcdef")
+        assert len(asked) == 1 and "Hi." in said(page) and page.endswith(".\r\n")
+        assert talk(server, "/chat/nothing/anyway/0123456789abcdef").endswith(".\r\n") and len(asked) == 1
+    finally:
+        server.shutdown()
+
+
+def test_a_saved_choice_that_names_no_real_selector_shows_no_item():
+    bad = {"from": gopher.FROM_CHOICE, "choices": [{"topic": "../etc/passwd", "title": "x"},
+                                                   {"topic": "ok/a.txt\t/chat", "title": "x"},
+                                                   {"topic": "first-aid/", "title": "x"}, "text",
+                                                   {"topic": "first-aid/a.txt", "title": "  A   title "}]}
+    assert gopher.Chat._choices(bad) == [{"topic": "first-aid/a.txt", "title": "A title"}]
+
+
 ROUTE_WORDS = ("vivar", "burgos", "cid", "route", "walk", "bike", "published", "sourdough", "bread", "zzz")
 
 

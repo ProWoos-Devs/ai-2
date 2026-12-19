@@ -190,6 +190,74 @@ def export_pack(collection: str, out_path: str, template: dict | None = None) ->
 
 # ----------------------------------------------------------------- install
 
+# A document of a pack file has its own name as its path (export_pack writes
+# it so); one indexed on this computer has the path of its file. AI-2 refuses
+# to index into an installed pack, but 0.39.0 and earlier did it for a pack in
+# the person's home, and the documents are theirs.
+
+def local_documents(collection: str) -> list[str]:
+    """The documents in the home copy of an installed pack that did not come
+    with it: added on this computer, or indexed over a document of the pack."""
+    path = doc.index_path(collection)
+    if not os.path.isfile(path):
+        return []
+    try:
+        conn = doc.open_store_readonly(path)
+        try:
+            return [r[0] for r in conn.execute("SELECT name FROM docs WHERE path != name ORDER BY name")]
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return []
+
+
+def keep_local_documents(collection: str) -> tuple[str, list[str]] | None:
+    """Before a pack's home copy is replaced: copy the documents that are the
+    person's own into a collection of theirs, `<collection>-mine` or the next
+    free name. Returns (that collection, the documents), None when there are
+    none. Raises PackError when they cannot be copied, so that the caller
+    leaves the installed copy alone."""
+    names = local_documents(collection)
+    if not names:
+        return None
+    taken = set(doc.list_collections())
+    kept = next(n for n in (f"{collection}-mine" + (f"-{i}" if i > 1 else "") for i in range(1, 10000))
+                if n not in taken and not os.path.exists(os.path.join(doc.doc_root(), n)))
+    if not doc.valid_collection(kept):
+        raise PackError(f"{collection} holds documents of your own ({', '.join(names)}) and no collection "
+                        "name could be made to keep them in; nothing was changed")
+    staging = tempfile.mkdtemp(prefix=".keep-", dir=doc.doc_root())
+    try:
+        copy = os.path.join(staging, INDEX)
+        live = sqlite3.connect(doc.index_path(collection))
+        dst = sqlite3.connect(copy)
+        try:
+            live.backup(dst)
+            dst.execute("PRAGMA foreign_keys = ON")
+            dst.execute("DELETE FROM docs WHERE path = name")       # the pack's own; its parts go with it
+            dst.commit()
+            left = [r[0] for r in dst.execute("SELECT name FROM docs ORDER BY name")]
+            parts = dst.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
+            want = live.execute("SELECT COUNT(*) FROM chunks JOIN docs ON docs.id = doc_id "
+                                "WHERE path != name").fetchone()[0]
+            dst.execute("VACUUM")
+        finally:
+            live.close()
+            dst.close()
+        if left != names or parts != want:
+            raise PackError(f"the documents of your own in {collection} could not be copied whole; "
+                            "nothing was changed")
+        os.replace(staging, os.path.join(doc.doc_root(), kept))
+        staging = None
+    except (sqlite3.Error, OSError) as exc:
+        raise PackError(f"the documents of your own in {collection} ({', '.join(names)}) could not be "
+                        f"kept ({exc}); nothing was changed") from exc
+    finally:
+        if staging:
+            shutil.rmtree(staging, ignore_errors=True)
+    return kept, names
+
+
 def check_manifest(m: object) -> list[str]:
     """Everything wrong with a manifest, as sentences; empty when it is usable."""
     if not isinstance(m, dict):
@@ -307,9 +375,12 @@ def revision_of(manifest: dict | None) -> int:
 
 
 def install_pack(pack_path: str, name: str | None = None, force: bool = False,
-                 origin: dict | None = None) -> tuple[str, dict, dict | None]:
+                 origin: dict | None = None, kept: list | None = None) -> tuple[str, dict, dict | None]:
     """Unpack, check and install a pack as a collection. Returns (collection,
-    manifest, manifest of the version it replaced or None). A pack replaces an
+    manifest, manifest of the version it replaced or None). Documents of the
+    person's own found in the copy it replaces are first copied to a
+    collection of theirs (keep_local_documents), and (that collection, their
+    names) is appended to `kept`. A pack replaces an
     installed pack of the same id when its revision is the same or higher; an
     older revision is refused unless `force`, so a file handed over by another
     route cannot quietly put a pack back. It never overwrites a collection of
@@ -369,6 +440,10 @@ def install_pack(pack_path: str, name: str | None = None, force: bool = False,
                 yaml.safe_dump(record, fh, allow_unicode=True, sort_keys=False)
             final = os.path.join(root, target)
             old = None
+            if previous is not None:
+                saved = keep_local_documents(target)
+                if saved and kept is not None:
+                    kept.append(saved)
             if os.path.exists(final):
                 old = tempfile.mkdtemp(prefix=".old-", dir=root)
                 os.replace(final, os.path.join(old, target))

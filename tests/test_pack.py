@@ -116,6 +116,100 @@ def test_install_roundtrip_update_and_name_clashes(home):
         pack.install_pack(out, name="../evil")
 
 
+def _names(collection):
+    conn = doc.open_store_readonly(doc.index_path(collection))
+    rows = conn.execute("SELECT docs.name, docs.path, COUNT(chunks.id) FROM docs LEFT JOIN chunks "
+                        "ON chunks.doc_id = docs.id GROUP BY docs.id ORDER BY docs.name").fetchall()
+    conn.close()
+    return rows
+
+
+def _installed_notes(home):
+    make_collection("src", {"c.pdf": ["La capital es Madrid.", "El castellano."]})
+    out = str(home / "notes.ai2pack")
+    pack.export_pack("src", out, dict(TEMPLATE, id="my-notes"))
+    assert pack.install_pack(out)[0] == "my-notes"
+    return out
+
+
+def test_documents_of_ones_own_in_a_pack_are_kept_when_it_is_replaced(home, capsys):
+    """AI-2 0.39.0 and earlier indexed into a pack in the home. Replacing the
+    pack must not drop those documents from the index: they move to a
+    collection of the person's own, which is no pack."""
+    out = _installed_notes(home)
+    assert pack.local_documents("my-notes") == []
+    make_collection("my-notes", {"classroom.txt": ["Bring your own cup.", "Friday at nine."]})
+    assert pack.local_documents("my-notes") == ["classroom.txt"]
+    kept = []
+    assert pack.install_pack(out, kept=kept)[2] is not None
+    assert kept == [("my-notes-mine", ["classroom.txt"])]
+    assert _names("my-notes") == [("c.pdf", "c.pdf", 2)]
+    assert _names("my-notes-mine") == [("classroom.txt", "/home/someone/private/classroom.txt", 2)]
+    assert pack.manifest_of("my-notes-mine") is None and pack.manifest_of("my-notes") is not None
+    assert doc.store_model(doc.open_store(doc.index_path("my-notes-mine"))) == V2
+    hits = doc.search(doc.open_store(doc.index_path("my-notes-mine")), vec("cup"), top=1)
+    assert hits[0]["doc"] == "classroom.txt"
+    # nothing of one's own left: nothing kept, and no empty collection made
+    kept = []
+    pack.install_pack(out, kept=kept)
+    assert kept == [] and "my-notes-mine-2" not in doc.list_collections()
+    # a second time the name is taken, so the next one is used
+    make_collection("my-notes", {"later.txt": ["Another note."]})
+    pack.install_pack(out, kept=kept)
+    assert kept == [("my-notes-mine-2", ["later.txt"])]
+    assert _names("my-notes-mine")[0][0] == "classroom.txt"
+    assert not [n for n in os.listdir(doc.doc_root()) if n.startswith(".")]
+    from ai2 import knowledgecli
+    knowledgecli._say_kept(kept, "my-notes")
+    said = capsys.readouterr().out
+    assert "1 document of your own (later.txt)" in said and "collection of yours, my-notes-mine-2" in said
+    # the command it names must be one that exists (`doc list` takes no --in: found on RMM-PC, 2026-12-18)
+    assert said.rstrip().endswith("ai-2 doc list")
+    from ai2 import cli
+    assert cli.main(["doc", "list"]) == 0 and "my-notes-mine-2" in capsys.readouterr().out
+
+
+def test_a_file_indexed_over_a_packs_document_is_kept_and_the_packs_comes_back(home):
+    out = _installed_notes(home)
+    make_collection("my-notes", {"c.pdf": ["My own text under the same name."]})
+    assert pack.local_documents("my-notes") == ["c.pdf"]
+    kept = []
+    pack.install_pack(out, kept=kept)
+    assert kept == [("my-notes-mine", ["c.pdf"])]
+    assert _names("my-notes") == [("c.pdf", "c.pdf", 2)]
+    assert _names("my-notes-mine") == [("c.pdf", "/home/someone/private/c.pdf", 1)]
+
+
+def test_documents_that_cannot_be_kept_stop_the_install(home, monkeypatch):
+    out = _installed_notes(home)
+    make_collection("my-notes", {"classroom.txt": ["Bring your own cup."]})
+    monkeypatch.setattr(doc, "valid_collection", lambda name: not name.endswith("-mine"))
+    with pytest.raises(pack.PackError, match="nothing was changed"):
+        pack.install_pack(out)
+    assert [r[0] for r in _names("my-notes")] == ["c.pdf", "classroom.txt"]
+
+
+def test_an_installed_pack_cannot_be_indexed_into_or_lose_a_document(home, capsys):
+    """A pack in the home passes every write check a system pack fails, so it
+    is refused by what it is: a collection with a manifest."""
+    from ai2 import cli
+    _installed_notes(home)
+    f = home / "classroom.txt"
+    f.write_text("Bring your own cup.", encoding="utf-8")
+    assert cli.main(["doc", "index", "--in", "my-notes", str(f)]) == 1
+    err = capsys.readouterr().err
+    assert "my-notes is a Knowledge Pack" in err and "ai-2 doc index --in my-notes-mine FILE" in err
+    assert cli.main(["doc", "forget", "--in", "my-notes", "c.pdf"]) == 1
+    err = capsys.readouterr().err
+    assert "c.pdf is part of it" in err and "ai-2 knowledge remove my-notes" in err
+    assert _names("my-notes") == [("c.pdf", "c.pdf", 2)]
+    # a document added by an earlier AI-2 is the person's own, and may go
+    make_collection("my-notes", {"classroom.txt": ["Bring your own cup."]})
+    assert cli.main(["doc", "forget", "--in", "my-notes", "classroom.txt"]) == 0
+    assert "Forgot 1 document." in capsys.readouterr().out
+    assert _names("my-notes") == [("c.pdf", "c.pdf", 2)]
+
+
 def _rewrite(src, dst, manifest=None, index_bytes=None, extra=None):
     with zipfile.ZipFile(src) as z:
         m = yaml.safe_load(z.read("manifest.yml"))
@@ -430,6 +524,85 @@ def test_where_a_pack_came_from_is_recorded_on_this_machine(home):
     import zipfile
     with zipfile.ZipFile(out) as z:
         assert sorted(z.namelist()) == ["index.sqlite", "manifest.yml"]
+
+
+@pytest.fixture
+def two_revisions(home, monkeypatch):
+    """my-notes revision 1 and revision 3 as files, and a catalog that names
+    revision 3, with the download replaced by the file."""
+    from ai2 import packbrowse
+    make_collection("src", {"c.pdf": ["La capital es Madrid."]})
+    old, new = str(home / "r1.ai2pack"), str(home / "r3.ai2pack")
+    pack.export_pack("src", old, dict(TEMPLATE, id="my-notes", version="2026-08-01", revision=1))
+    make_collection("src", {"d.pdf": ["El castellano."]})
+    m = pack.export_pack("src", new, dict(TEMPLATE, id="my-notes", version="2026-09-16", revision=3))
+    doc.remove_collection("src")
+    entry = {"id": "my-notes", "title": m["title"], "version": "2026-09-16", "revision": 3, "languages": ["es"],
+             "license": m["license"], "embedder": V2, "url": "https://example.org/n.ai2pack",
+             "size_bytes": os.path.getsize(new), "sha256": pack.sha256_file(new), "documents": 2, "parts": 2}
+    monkeypatch.setattr(pack, "load_catalog", lambda: [entry])
+    monkeypatch.setattr(pack, "download_pack", lambda e, dest, progress=None: new)
+    monkeypatch.setattr(runtime, "find_model_file", lambda f: "/m/" + f)
+    by_catalog = {"from": pack.CATALOG_ORIGIN, "id": "my-notes"}
+    return {"old": old, "new": new, "origin": by_catalog, "outdated": lambda: [e["id"] for e in packbrowse.outdated()]}
+
+
+def _revisions():
+    return {name: pack.revision_of(m) for name, m in pack.installed_packs()}
+
+
+@pytest.mark.parametrize("alias", ["aaa", "travel"])        # sorts before and after my-notes
+def test_update_brings_a_pack_installed_under_another_name_up_to_date_where_it_is(two_revisions, capsys, alias):
+    """`knowledge install ID --as NAME` made the collection NAME. An update
+    must replace that one, not leave it old and make a second copy under the
+    id, which then also hid that an update was still owed."""
+    from ai2 import cli
+    pack.install_pack(two_revisions["old"], name=alias, origin=two_revisions["origin"], force=True)
+    assert _revisions() == {alias: 1} and two_revisions["outdated"]() == ["my-notes"]
+    assert cli.main(["knowledge", "available"]) == 0
+    assert f"[installed 2026-08-01 as {alias}, newer available]" in capsys.readouterr().out
+    assert cli.main(["knowledge", "update", "my-notes"]) == 0
+    assert f"Updated {alias} from version 2026-08-01 to 2026-09-16" in capsys.readouterr().out
+    assert _revisions() == {alias: 3} and two_revisions["outdated"]() == []
+    assert pack.origin_of(alias)["from"] == pack.CATALOG_ORIGIN
+    assert cli.main(["knowledge", "update"]) == 0
+    assert "Every installed Knowledge Pack is the newest version" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("alias", ["aaa", "travel"])
+def test_an_old_copy_beside_a_current_one_still_counts_as_an_update_owed(two_revisions, capsys, alias):
+    from ai2 import cli
+    pack.install_pack(two_revisions["old"], name=alias, origin=two_revisions["origin"], force=True)
+    pack.install_pack(two_revisions["new"], origin=two_revisions["origin"])
+    assert _revisions() == {alias: 1, "my-notes": 3}
+    assert two_revisions["outdated"]() == ["my-notes"]
+    before = pack.origin_of("my-notes")
+    assert cli.main(["knowledge", "update"]) == 0
+    said = capsys.readouterr().out
+    assert f"Updated {alias} from" in said and "Installed my-notes" not in said and "Updated my-notes" not in said
+    assert _revisions() == {alias: 3, "my-notes": 3} and two_revisions["outdated"]() == []
+    assert pack.origin_of("my-notes") == before             # the current copy was left as it was
+
+
+def test_every_old_copy_of_a_pack_is_updated(two_revisions, capsys):
+    from ai2 import cli
+    for name in (None, "aaa", "travel"):
+        pack.install_pack(two_revisions["old"], name=name, origin=two_revisions["origin"], force=True)
+    assert cli.main(["knowledge", "update"]) == 0
+    said = capsys.readouterr().out
+    assert all(f"Updated {n} from" in said for n in ("aaa", "my-notes", "travel"))
+    assert _revisions() == {"aaa": 3, "my-notes": 3, "travel": 3}
+
+
+def test_an_update_under_another_name_keeps_documents_of_ones_own(two_revisions, capsys):
+    from ai2 import cli
+    pack.install_pack(two_revisions["old"], name="travel", origin=two_revisions["origin"], force=True)
+    make_collection("travel", {"classroom.txt": ["Bring your own cup."]})
+    assert cli.main(["knowledge", "update"]) == 0
+    said = capsys.readouterr().out
+    assert "Updated travel from" in said and "travel held 1 document of your own (classroom.txt)" in said
+    assert _revisions() == {"travel": 3} and pack.local_documents("travel") == []
+    assert [d["name"] for d in doc.list_documents(doc.open_store(doc.index_path("travel-mine")))] == ["classroom.txt"]
 
 
 def test_a_download_stops_when_it_outgrows_the_catalog_and_never_leaves_https(home, monkeypatch):

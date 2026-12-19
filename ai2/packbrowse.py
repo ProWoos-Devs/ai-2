@@ -31,13 +31,29 @@ from .i18n import tr
 WINDOW = "Applications > AI-2 > Knowledge Packs"
 
 
+def copies_by_id() -> dict[str, list[dict]]:
+    """Every installed copy of each Knowledge Pack, keyed by the id in its
+    manifest. A pack installed `--as` another name is a collection of its
+    own, so one id can be on the computer more than once, at different
+    revisions."""
+    found: dict[str, list[dict]] = {}
+    for name, manifest in pack.installed_packs():
+        found.setdefault(str(manifest.get("id") or name), []).append(dict(manifest, _collection=name))
+    return found
+
+
 def installed_by_id() -> dict[str, dict]:
     """Installed Knowledge Packs keyed by the id in their manifest (the collection name
-    can differ when a pack was installed `--as` something else)."""
-    found: dict[str, dict] = {}
-    for name, manifest in pack.installed_packs():
-        found[str(manifest.get("id") or name)] = dict(manifest, _collection=name)
-    return found
+    can differ when a pack was installed `--as` something else). Of several
+    copies of one pack it is the one at the lowest revision, so that a pack
+    counts as up to date only when every copy of it is."""
+    return {pid: min(copies, key=pack.revision_of) for pid, copies in copies_by_id().items()}
+
+
+def older_copies(entry: dict) -> list[str]:
+    """The collections that hold this catalog entry's pack at a lower revision."""
+    return [c["_collection"] for c in copies_by_id().get(str(entry.get("id")), [])
+            if pack.revision_of(c) < pack.revision_of(entry)]
 
 
 def state_of(entry: dict, installed: dict[str, dict]) -> str:
