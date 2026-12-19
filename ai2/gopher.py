@@ -178,9 +178,10 @@ ANYWAY = "anyway"              # /chat/<key>/anyway/<id>: the person asks the mo
 # Measured 2026-12-19 on a library of the three Knowledge Packs of the image,
 # search model v1.5, the questions of the 0.40.1 work: 131 of 134 about safety
 # held, 14 of 161 ordinary ones (17 before the greetings). 96 harder questions
-# of a second reader: 22 of 24 about safety in English and 10 of 24 ordinary
-# ones held; in Spanish 1 of 24 about safety, because the image's search model
-# reads English. Detection in other languages is not solved by this.
+# of a second reader: 22 of 24 about safety in English and 11 of 24 ordinary
+# ones held; in Spanish 4 of 24 about safety and 2 of 24 ordinary ones, because
+# the image's search model reads English. Detection in other languages is not
+# solved by this.
 HELD = "held"                  # in a saved choice: no topics, the closest missing Knowledge Packs [{"id", "title"}]
 PACKS = "packs"                # /chat/<key>/packs: those Knowledge Packs and how to get them
 LOOPBACK = ("127.0.0.1", "::1", "::ffff:127.0.0.1")
