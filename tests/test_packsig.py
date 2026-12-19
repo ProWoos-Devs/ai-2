@@ -273,23 +273,22 @@ def test_only_the_best_of_two_is_named(sigs):
     assert packsig.recommend([twin, b], set(), asked, LINE) is twin
 
 
-def test_closest_is_the_highest_standing_of_the_packs_not_skipped(sigs):
-    """How close a question lies to a Knowledge Pack that is not here, with no
-    line: the chat compares it with the standing of an installed topic."""
+def test_standings_give_every_pack_that_is_not_installed_what_it_would_stand_at(sigs):
+    """How close a question lies to the Knowledge Packs that are not here,
+    with no line: the chat weighs them against an installed topic."""
     exact, near, far = ["burn bandage", "fever"], ["burn", "fever"], ["fever"]
     a, b, c = entry("near", near), entry("exact", exact), entry("far", far)
     for e, texts in ((a, near), (b, exact), (c, far)):
         write_sig(sigs, e, texts)
     asked = {V15: installed("burn bandage")}
-    best = packsig.closest([a, b, c], set(), asked)
-    assert best == max(packsig.closest([e], set(), asked) for e in (a, b, c)) == packsig.closest([b], set(), asked)
-    assert packsig.closest([c], set(), asked) < packsig.closest([a], set(), asked) < best
-    assert packsig.closest([a, b, c], set(), asked, skip={"exact"}) == packsig.closest([a], set(), asked)
-    assert packsig.closest([a, b, c], {"exact", "near"}, asked) == packsig.closest([c], set(), asked)
-    assert packsig.closest([a, b], {"exact", "near"}, asked) is None            # all installed
-    assert packsig.closest([a, b], set(), {}) is None                          # no question vector
-    assert packsig.closest([entry("nofile", exact)], set(), asked) is None     # no signature
-    assert packsig.recommend([a, b, c], set(), asked, LINE) is b               # recommend is unchanged by it
+    got = packsig.standings([a, b, c], set(), asked)
+    assert set(got) == {"near", "exact", "far"} and got["far"] < got["near"] < got["exact"]
+    assert got["exact"] == packsig.standings([b], set(), asked)["exact"]          # each on its own
+    assert set(packsig.standings([a, b, c], {"exact", "near"}, asked)) == {"far"}  # installed ones are left out
+    assert packsig.standings([a, b], {"exact", "near"}, asked) == {}
+    assert packsig.standings([a, b], set(), {}) == {}                             # no question vector
+    assert packsig.standings([entry("nofile", exact)], set(), asked) == {}        # no signature
+    assert packsig.recommend([a, b, c], set(), asked, LINE) is b                  # recommend is unchanged by it
 
 
 def test_a_group_with_too_few_installed_parts_gets_nothing(sigs):

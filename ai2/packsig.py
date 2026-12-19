@@ -188,13 +188,10 @@ def _standings(catalog: list[dict], installed_ids: set[str],
         yield entry, (best - ordinary) / (1.0 - ordinary)
 
 
-def closest(catalog: list[dict], installed_ids: set[str],
-            asked: dict[str, tuple[list[float], float, int]], skip=frozenset()) -> float | None:
-    """The highest standing any Knowledge Pack of the catalog that is not
-    installed, and whose id is not in `skip`, would have for this question
-    once installed; None when none can be worked out. How close the subject
-    of a question lies to a Knowledge Pack that is not here, with no line and
-    no margin: the caller compares it with a standing of its own."""
-    found = [standing for entry, standing in _standings(catalog, installed_ids, asked)
-             if entry.get("id") not in skip]
-    return max(found) if found else None
+def standings(catalog: list[dict], installed_ids: set[str],
+              asked: dict[str, tuple[list[float], float, int]]) -> dict[str, float]:
+    """The standing each Knowledge Pack of the catalog that is not installed
+    would have for this question once installed, by id, for those that can be
+    worked out. How close the subject of a question lies to Knowledge Packs
+    that are not here, with no line and no margin: the caller weighs them."""
+    return {str(entry.get("id")): standing for entry, standing in _standings(catalog, installed_ids, asked)}

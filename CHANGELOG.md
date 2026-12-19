@@ -4,6 +4,11 @@ All notable changes to AI-2: the `ai-2` tool (semantic versions, matching the `a
 
 ## [Unreleased]
 
+## [0.40.1] - 2026-12-19
+
+### Fixed
+- **A weak match with another subject no longer sends a safety question to the AI model.** 0.40.0 let a question go on as an ordinary one whenever a Knowledge Pack that is not installed would stand 0.05 higher than the closest safety topic. On a computer with few Knowledge Packs that was too little to go on: "my child swallowed a battery" (First Aid 0.220, Basic Physics 0.309) and "there's no heat and it's below zero" went to the model by themselves, and with First Aid not installed so did "someone collapsed and is not breathing", because First Aid itself, at 0.441, was left out of the comparison. A safety topic that stands at 0.40 or higher is now never given up this way, so two of them close together get the list of titles again and not two passages. Below 0.40 the question goes on as an ordinary one only when another Knowledge Pack would itself show a passage for it once installed, and stands 0.05 higher than the safety topic and than every safety Knowledge Pack that is not installed. Greetings are unchanged. The cost, on the reference laptop with nine Knowledge Packs: 43 of 161 ordinary test questions get the list of safety topics, where 0.40.0 had 25, and the item **None of these topics, ask the AI model** is their way on. None of the questions above was answered differently by 0.39.0, which sent them all to the model.
+
 ## [0.40.0] - 2026-12-18
 
 From an audit of 0.39.0 with all 19 Knowledge Packs installed (363 questions in English and Spanish).

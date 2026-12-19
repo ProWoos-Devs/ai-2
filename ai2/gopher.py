@@ -116,19 +116,25 @@ SAFETY_MARGIN = 0.05
 # "write me a poem about the sea", 29 of 40 questions written for Basic
 # Physics. No standing tells them from a real one: "how do I make pancakes"
 # stood at 0.318 and "my wife can't get the steak down and can't speak" at
-# 0.187. Two things do, for part of them, and such a question goes on as if no
-# such topic had stood first:
-#   - the whole message is a greeting or thanks (GREETINGS);
-#   - a Knowledge Pack of the catalog that is not on the computer would stand
-#     this much higher than that topic once installed (packsig.closest), so
-#     the subject is that Knowledge Pack's. Knowledge Packs near the subject
-#     of safety (SAFETY_NEAR) do not count: a child who swallowed bleach is
-#     closest to Health and Hygiene for Children.
-# With both, on the same laptop and questions: 25 of 161 ordinary questions
-# still get the topics to choose from (subjects no Knowledge Pack of the
-# catalog covers, such as recipes and gardening, and some it does), and all
-# 133 questions written for the four Knowledge Packs that had one of their
-# topics first keep them. At 0.00 in place of 0.05 it is 15 and 131.
+# 0.187. Such a question goes on as an ordinary one only on evidence that it
+# is about something else, and a weak standing of the safety topic is none:
+#   - the whole message is a greeting or thanks (GREETINGS); or
+#   - the safety topic stands under CHAT_MATCH, and a Knowledge Pack of the
+#     catalog that is not on the computer, and is neither one of SAFETY_PACKS
+#     nor near their subject (SAFETY_NEAR), would itself show a passage once
+#     installed (CHAT_MATCH and the rounding of a signature) and would stand
+#     SAFETY_RELEASE higher than that topic and than every Knowledge Pack of
+#     SAFETY_PACKS and SAFETY_NEAR that is not on the computer.
+# A safety topic at CHAT_MATCH or higher is never given up this way. The
+# first rule of 0.40.0 asked only for another Knowledge Pack 0.05 higher than
+# the topic. On the reference laptop that let "my child swallowed a battery"
+# (First Aid 0.220, Basic Physics 0.309) and "there's no heat and it's below
+# zero" (0.262, Basic Math 0.378) go to the model, and with First Aid not
+# installed "someone collapsed and is not breathing" too, since First Aid
+# itself (0.441) was left out of the comparison (review of 2026-12-18,
+# 000/reviews/20261218-codex-pr249-review.md). With this rule, on that laptop:
+# 43 of 161 ordinary questions keep the topics to choose from (25 with the
+# first rule), and 136 of 137 safety questions are held, as before either.
 SAFETY_RELEASE = 0.05
 SAFETY_NEAR = frozenset({"health-hygiene", "looking-after-a-laptop"})
 # Whole messages, compared without case, accents or punctuation.
@@ -1273,14 +1279,21 @@ class Menus:
 
     def _another_subject(self, question: str, lead: dict, asked: dict, installed: set[str]) -> bool:
         """Whether a question that has a topic of SAFETY_PACKS first is plainly
-        about something else (see SAFETY_RELEASE). Any fault means it is not:
-        the care that topic gets is the safe side."""
+        about something else (see SAFETY_RELEASE). Not knowing, and any fault,
+        mean it is not: the care that topic gets is the safe side."""
         if self._plain(question) in GREETINGS:
             return True
+        if lead["standing"] >= CHAT_MATCH:
+            return False
         try:
             from . import pack, packsig
-            other = packsig.closest(pack.load_catalog(), installed, asked, skip=SAFETY_PACKS | SAFETY_NEAR)
-            return other is not None and other >= lead["standing"] + SAFETY_RELEASE
+            guarded = SAFETY_PACKS | SAFETY_NEAR
+            found = packsig.standings(pack.load_catalog(), installed, asked)
+            other = max((standing for pid, standing in found.items() if pid not in guarded), default=None)
+            if other is None:
+                return False
+            held = max([lead["standing"]] + [standing for pid, standing in found.items() if pid in guarded])
+            return other >= max(held + SAFETY_RELEASE, CHAT_MATCH + packsig.ROUNDING_MARGIN)
         except Exception:
             return False
 

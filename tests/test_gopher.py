@@ -1318,40 +1318,79 @@ def test_a_greeting_is_not_a_question_about_safety(safety_library, monkeypatch, 
     assert "choose" in menus_for().chat_passages(greeting + " my son is choking")     # the whole message only
 
 
+def others_stand(monkeypatch, standings, seen=None):
+    """What the Knowledge Packs of the catalog that are not here would stand at."""
+    from ai2 import packsig
+
+    def fixed(catalog, installed, asked):
+        if seen is not None:
+            seen.update(installed=set(installed), asked=bool(asked))
+        if isinstance(standings, Exception):
+            raise standings
+        return dict(standings)
+    monkeypatch.setattr(packsig, "standings", fixed)
+
+
 def test_a_subject_of_a_knowledge_pack_that_is_not_here_is_not_held_as_safety(safety_library, monkeypatch):
     """On a computer with few Knowledge Packs a safety topic stands first for
     most questions about anything. One that a Knowledge Pack of the catalog
-    would stand clearly higher for goes on as an ordinary question."""
-    from ai2 import packsig
-    ranked_as(monkeypatch, [("first-aid", "choking.txt", 0.30), ("warm", "frostbite.txt", 0.29)])
+    would itself show a passage for, standing clearly higher, goes on as an
+    ordinary question."""
+    ranked_as(monkeypatch, [("first-aid", "choking.txt", 0.354), ("warm", "frostbite.txt", 0.29)])
     seen = {}
+    others_stand(monkeypatch, {"using-a-computer": 0.543, "basic-math": 0.2}, seen)       # "why does ice float on water"
+    assert menus_for().chat_passages("x") is False
+    assert seen == {"installed": {"everyday", "first-aid", "staying-warm-safely"}, "asked": True}
+    for nothing in ({}, RuntimeError("no signatures")):     # every pack installed, or a fault: the care stays
+        others_stand(monkeypatch, nothing)
+        assert "choose" in menus_for().chat_passages("x")
 
-    def other(standing):
-        def closest(catalog, installed, asked, skip=frozenset()):
-            seen.update(installed=set(installed), skip=set(skip), asked=bool(asked))
-            return standing
-        monkeypatch.setattr(packsig, "closest", closest)
 
-    other(0.30 + gopher.SAFETY_RELEASE + 0.001)
-    assert menus_for().chat_passages("why does a spoon get hot x") is False
-    assert seen["installed"] == {"everyday", "first-aid", "staying-warm-safely"} and seen["asked"]
-    assert seen["skip"] == gopher.SAFETY_PACKS | gopher.SAFETY_NEAR
-    assert "health-hygiene" in seen["skip"]            # a child who swallowed bleach stays a question of safety
-    other(0.30 + gopher.SAFETY_RELEASE - 0.001)
-    assert "choose" in menus_for().chat_passages("x")
-    other(None)                                        # every Knowledge Pack of the catalog is installed
-    assert "choose" in menus_for().chat_passages("x")
+@pytest.mark.parametrize("lead, others", [
+    (0.220, {"basic-physics": 0.309}),                                   # my child swallowed a battery
+    (0.262, {"basic-math": 0.378}),                                      # there's no heat and it's below zero
+    (0.239, {"living-things": 0.303, "water-sanitation": 0.441}),        # someone collapsed, its Knowledge Pack not here
+    (0.148, {"living-things": 0.286, "food-without-power": 0.474}),      # the same, and one that used to be named
+    (0.239, {"basic-physics": 0.315, "health-hygiene": 0.262}),          # how do i sterilise a dummy
+    (0.300, {"basic-physics": 0.45, "looking-after-a-laptop": 0.42}),    # one near the subject of safety close behind
+    (0.300, {"basic-physics": 0.4034}),                                  # just under what would show a passage
+    (0.360, {"basic-physics": 0.409}),                                   # would show one, not 0.05 higher
+    (0.300, {"health-hygiene": 0.60, "looking-after-a-laptop": 0.60}),   # only Knowledge Packs that never count
+])
+def test_weak_evidence_of_another_subject_does_not_send_a_safety_question_to_the_model(
+        safety_library, monkeypatch, lead, others):
+    """The review of 2026-12-18 on the reference laptop: asking only for
+    another Knowledge Pack 0.05 higher than a weak safety topic sent these to
+    the model. The first rows are its cases, with the standings it measured."""
+    ranked_as(monkeypatch, [("first-aid", "choking.txt", lead), ("warm", "frostbite.txt", lead - 0.02)])
+    others_stand(monkeypatch, others)
+    asked = []
+    chat = chat_for(menus_for(), lambda history: asked.append(history) or iter(["Invented."]))
+    reply, key = ask(chat, None, "x")
+    assert asked == [] and "Invented" not in reply
+    assert "The answer of the AI model is not shown" in said(reply) and "ai-2 knowledge install" not in reply
+    assert chat.sessions[key][1]["from"] == gopher.FROM_CHOICE
 
-    def broken(*a, **k):
-        raise RuntimeError("no signatures")
-    monkeypatch.setattr(packsig, "closest", broken)    # not knowing keeps the care
-    assert "choose" in menus_for().chat_passages("x")
-    # a clear passage of a safety topic is given up the same way, and the ordinary answer follows
-    ranked_as(monkeypatch, [("first-aid", "choking.txt", 0.45), ("everyday", "spain.txt", 0.41)])
-    other(0.60)
-    assert menus_for().chat_passages("x")[2] == ["first-aid/choking.txt", "everyday/spain.txt"]
-    other(0.46)
+
+def test_a_safety_topic_at_the_line_is_never_given_up_for_another_subject(safety_library, monkeypatch):
+    """Same review: with the bypass, "what happens to ice when it melts and
+    water when it boils" showed Boiling water and Keeping a home warm as two
+    passages, where two safety topics that close together get titles."""
+    others_stand(monkeypatch, {"basic-physics": 0.90})
+    ranked_as(monkeypatch, [("first-aid", "choking.txt", 0.477), ("warm", "frostbite.txt", 0.46)])
+    got = menus_for().chat_passages("x")
+    assert [c["topic"] for c in got["choose"]] == ["first-aid/choking.txt", "warm/frostbite.txt"]
+    ranked_as(monkeypatch, [("first-aid", "choking.txt", 0.477), ("everyday", "spain.txt", 0.46)])
+    assert menus_for().chat_passages("x")[2] == ["first-aid/choking.txt"]       # one passage, the safety topic's
+    ranked_as(monkeypatch, [("first-aid", "choking.txt", 0.40), ("warm", "frostbite.txt", 0.30)])
     assert menus_for().chat_passages("x")[2] == ["first-aid/choking.txt"]
+
+
+def test_a_greeting_followed_by_a_concern_is_weighed_whole(safety_library, monkeypatch):
+    ranked_as(monkeypatch, [("first-aid", "choking.txt", 0.285), ("warm", "frostbite.txt", 0.2)])
+    others_stand(monkeypatch, {"php-essentials": 0.153})
+    assert "choose" in menus_for().chat_passages("thanks, he is still choking")
+    assert menus_for().chat_passages("thanks") is False
 
 
 def test_anyway_asks_nothing_where_no_choice_was_the_last_answer(big_library):
