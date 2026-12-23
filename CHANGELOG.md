@@ -2,6 +2,11 @@
 
 All notable changes to AI-2: the `ai-2` tool (semantic versions, matching the `ai-2` pacman package) and the AI-2 ISO (date snapshots, `artix-ai2-runit-YYYYMMDD-x86_64.iso`, each tagged `iso-YYYYMMDD` in git at the commit it was built from). Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+- **The AI-2 wallpaper stays after a system update.** On an account that never chose a wallpaper, the desktop shows the default picture of Xfce's `xfdesktop` package, and the AI-2 image puts its own wallpaper in that place. The update of `xfdesktop` to 4.20.3 put the Xfce mouse back, seen at the next login. AI-2 now restores its wallpaper after every `xfdesktop` update, and updating `ai-2` repairs a computer where it already happened, from the next login. A wallpaper you chose yourself is not touched.
+
 ## [0.41.0] - 2026-12-20
 
 ### Changed

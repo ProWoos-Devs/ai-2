@@ -153,3 +153,48 @@ def test_the_sound_server_is_a_dependency_and_starts_at_login():
     # PipeWire first, the other two after it, and nothing where PulseAudio serves
     assert script.index("\npipewire >") < script.index("\nwireplumber >") < script.index("\npipewire-pulse >")
     assert "command -v pipewire-pulse" in script and "-x pulseaudio" in script
+
+
+def _wallpaper_case(tmp_path, default: bytes | None, ai2_image: bool = True):
+    """Run wallpaper-refresh.sh against a fake root, as _etc_refresh_case does."""
+    import shutil
+    import subprocess
+    usr = pathlib.Path(tmp_path) / "usr/share"
+    dest = usr / "backgrounds/xfce/xfce-x.svg"
+    dest.parent.mkdir(parents=True)
+    (usr / "ai2").mkdir()
+    shutil.copy("branding/xfce-x.svg", usr / "ai2/xfce-x.svg")
+    if ai2_image:
+        (usr / "backgrounds/ai2").mkdir()
+    if default is not None:
+        dest.write_bytes(default)
+    run = pathlib.Path(tmp_path) / "wallpaper-refresh.sh"
+    run.write_text((PKG / "ai-2/wallpaper-refresh.sh").read_text().replace("/usr/share/", f"{usr}/"))
+    subprocess.run(["sh", str(run)], check=True)
+    return dest
+
+
+def test_an_xfdesktop_update_does_not_bring_the_xfce_mouse_back(tmp_path):
+    """The default wallpaper is a file of the xfdesktop package that the image
+    replaces, so xfdesktop 4.20.3 put the Xfce mouse on every AI-2 whose user
+    never chose a wallpaper (RMM-PC, 2026-12-23)."""
+    ours = pathlib.Path("branding/xfce-x.svg").read_bytes()
+    assert _wallpaper_case(tmp_path / "updated", b"<svg>mouse</svg>").read_bytes() == ours
+    assert _wallpaper_case(tmp_path / "same", ours).read_bytes() == ours
+    # the ai-2 package on another system, and no xfdesktop: nothing is written
+    assert _wallpaper_case(tmp_path / "other", b"<svg>mouse</svg>", ai2_image=False).read_bytes() == b"<svg>mouse</svg>"
+    assert not _wallpaper_case(tmp_path / "none", None).exists()
+
+
+def test_the_wallpaper_hook_is_shipped_and_runs_for_both_packages():
+    """xfdesktop is what overwrites the file; ai-2 repairs a computer where it
+    already happened. The image must still carry the same file."""
+    hook = (PKG / "ai-2/ai2-wallpaper.hook").read_text()
+    assert "Target = xfdesktop\n" in hook and "Target = ai-2\n" in hook
+    assert "When = PostTransaction\n" in hook and "Exec = /usr/lib/ai2/wallpaper-refresh.sh\n" in hook
+    pkgbuild = (PKG / "ai-2/PKGBUILD").read_text()
+    assert 'packaging/ai-2/wallpaper-refresh.sh "$pkgdir/usr/lib/ai2/wallpaper-refresh.sh"' in pkgbuild
+    assert '"$pkgdir/usr/share/libalpm/hooks/zz-ai2-wallpaper.hook"' in pkgbuild
+    assert 'branding/xfce-x.svg "$pkgdir/usr/share/ai2/xfce-x.svg"' in pkgbuild
+    image = pathlib.Path("iso/profiles/ai2/root-overlay/usr/share/backgrounds/xfce/xfce-x.svg")
+    assert image.read_bytes() == pathlib.Path("branding/xfce-x.svg").read_bytes()
