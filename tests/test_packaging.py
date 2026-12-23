@@ -1,5 +1,6 @@
 """Packaging invariants that no build can catch by itself."""
 import hashlib
+import os
 import pathlib
 
 PKG = pathlib.Path("packaging")
@@ -107,6 +108,12 @@ def test_the_etc_hook_removes_its_own_leftover_copy_only(tmp_path):
         (root / "etc/motd.ai2new").write_bytes(beside)
         subprocess.run(["sh", str(root / "etc-refresh.sh")], check=True)
         assert (root / "etc/motd.ai2new").exists() is stays
+        # also when the file itself was gone and had to be put back
+        (root / "etc/motd").unlink()
+        (root / "etc/motd.ai2new").write_bytes(beside)
+        subprocess.run(["sh", str(root / "etc-refresh.sh")], check=True)
+        assert (root / "etc/motd").read_bytes() == current
+        assert (root / "etc/motd.ai2new").exists() is stays
 
 
 def test_the_known_list_has_the_files_as_they_are_now():
@@ -177,7 +184,8 @@ IMAGE_FILES = {                       # package: what the ai-2 package keeps of 
 }
 
 
-def _image_files_case(tmp_path, now: dict, owned: dict | None = None, ai2_image: bool = True, installed: bool = True):
+def _image_files_case(tmp_path, now: dict, owned: dict | None = None, ai2_image: bool = True, installed: bool = True,
+                      prepare=None, fails: bool = False):
     """Run image-files-refresh.sh for lsb-release and the boot menu theme
     against a fake root, as _etc_refresh_case does. `now` is what is on disk,
     `owned` what the package installed (the same, unless given)."""
@@ -204,14 +212,27 @@ def _image_files_case(tmp_path, now: dict, owned: dict | None = None, ai2_image:
     pacman.write_text('#!/bin/sh\necho "$2 1.0-1"\n' if installed else "#!/bin/sh\nexit 1\n")
     pacman.chmod(0o755)
     script = (PKG / "ai-2/image-files-refresh.sh").read_text()
-    for path in ("/usr/share/ai2/image", "/usr/share/backgrounds/ai2", "/var/lib/pacman"):
+    for path in ("/usr/share/ai2/image", "/usr/share/backgrounds/ai2", "/var/lib/pacman", "/boot/grub"):
         script = script.replace(path, f"{root}{path}")
     script = script.replace("/usr/bin/pacman", str(pacman)).replace("dest=/$", f"dest={root}/$")
     script = script.replace('f=".$dest"', f'f=".${{dest#{root}}}"')
     run = root / "image-files-refresh.sh"
     run.write_text(script)
-    subprocess.run(["sh", str(run)], check=True)
+    env = dict(os.environ, PATH=f"{root}/bin:{os.environ['PATH']}")
+    if prepare:
+        prepare(root)
+    done = subprocess.run(["sh", str(run)], env=env, capture_output=True, text=True)
+    assert (done.returncode != 0) is fails, done.stdout + done.stderr
+    (root / "out").write_text(done.stdout + done.stderr)
     return root
+
+
+def _broken(root, tool: str, when: str):
+    """A `tool` that fails when `when` is true, and else does its work."""
+    import shutil
+    (root / "bin").mkdir(exist_ok=True)
+    (root / "bin" / tool).write_text(f'#!/bin/sh\nif {when}; then exit 1; fi\nexec {shutil.which(tool)} "$@"\n')
+    (root / "bin" / tool).chmod(0o755)
 
 
 def test_an_update_of_another_package_does_not_undo_the_image(tmp_path):
@@ -235,6 +256,70 @@ def test_an_update_of_another_package_does_not_undo_the_image(tmp_path):
         root = _image_files_case(tmp_path / name, stock, **kw)
         assert all((root / rel).read_bytes() == stock[rel] for rel in stock)
         assert not (root / "usr/share/grub/themes/artix/ai2-logo.png").exists()
+
+
+def test_the_image_files_hook_never_writes_what_it_could_not_check(tmp_path):
+    """Review of #260: a failed sha256sum gave an empty checksum, which matched
+    anything, and the file was replaced with exit status 0."""
+    lsb, theme = "etc/lsb-release", "usr/share/grub/themes/artix/theme.txt"
+    stock = {lsb: b"Artix\n", theme: b"stock theme\n"}
+    mine = {lsb: b"my own\n", theme: b"my theme\n"}
+    root = _image_files_case(tmp_path / "sum", mine, owned=stock, fails=True,
+                             prepare=lambda r: _broken(r, "sha256sum", "true"))
+    assert all((root / rel).read_bytes() == mine[rel] for rel in mine)
+    assert "could not be read" in (root / "out").read_text()
+    root = _image_files_case(tmp_path / "db", stock, fails=True,
+                             prepare=lambda r: (r / "var/lib/pacman/local/lsb-release-1.0-1/mtree").write_bytes(b"x"))
+    assert (root / lsb).read_bytes() == stock[lsb]
+    assert (root / theme).read_bytes() == (OVERLAY / theme).read_bytes(), "the other packages are still done"
+    # a link somebody made is theirs, even to a copy of the package's own file
+    def link(r):
+        (r / "copy").write_bytes(stock[lsb])
+        (r / lsb).unlink()
+        (r / lsb).symlink_to(r / "copy")
+    root = _image_files_case(tmp_path / "link", stock, prepare=link)
+    assert (root / lsb).is_symlink() and (root / "copy").read_bytes() == stock[lsb]
+
+
+def test_a_failed_copy_is_reported_and_the_other_files_are_still_done(tmp_path):
+    lsb, theme = "etc/lsb-release", "usr/share/grub/themes/artix/theme.txt"
+    back = "usr/share/grub/themes/artix/background.png"
+    stock = {lsb: b"Artix\n", theme: b"stock theme\n", back: b"stock"}
+    root = _image_files_case(tmp_path, stock, fails=True, prepare=lambda r: _broken(
+        r, "install", 'case "$*" in *background.png*) true ;; *) false ;; esac'))
+    assert (root / back).read_bytes() == b"stock" and "background.png could not be written" in (root / "out").read_text()
+    for rel in [lsb, *IMAGE_FILES["artix-grub-theme"]]:
+        assert rel == back or (root / rel).read_bytes() == (OVERLAY / rel).read_bytes(), rel
+    assert not list(root.rglob("*.ai2tmp"))
+
+
+def test_the_boot_menu_waits_for_a_grub_cfg_that_loads_its_fonts(tmp_path):
+    """An installation from before 2026-08-26 has a grub.cfg that loads the
+    16 and 20 point fonts only; the theme needs 12 and 14."""
+    import subprocess
+    art = "usr/share/grub/themes/artix"
+    stock = {f"{art}/theme.txt": b"stock theme\n", f"{art}/highlight_c.png": b"stock"}
+
+    def cfg(*fonts):
+        return "".join(f"loadfont ($root)/{art}/{f}.pf2\n" for f in fonts) + f"set theme=($root)/{art}/theme.txt\n"
+
+    def write(r, text):
+        (r / "boot/grub").mkdir(parents=True, exist_ok=True)
+        (r / "boot/grub/grub.cfg").write_text(text)
+    now = ("dejavu-sans-mono-12", "dejavu-sans-mono-14")
+    root = _image_files_case(tmp_path / "old", stock,
+                             prepare=lambda r: write(r, cfg("dejavu-sans-mono-16", "dejavu-sans-mono-20")))
+    assert all((root / rel).read_bytes() == data for rel, data in stock.items())
+    assert not (root / art / "ai2-logo.png").exists() and "grub-mkconfig" in (root / "out").read_text()
+    assert all((root / art / f"{f}.pf2").is_file() for f in now), "so grub-mkconfig finds them"
+    # the two commands it names
+    write(root, cfg(*now))
+    subprocess.run(["sh", str(root / "image-files-refresh.sh")], check=True)
+    for rel in IMAGE_FILES["artix-grub-theme"]:
+        assert (root / rel).read_bytes() == (OVERLAY / rel).read_bytes(), rel
+    # no theme in the boot menu at all: nothing to wait for
+    root = _image_files_case(tmp_path / "text", stock, prepare=lambda r: write(r, "menuentry AI-2\n"))
+    assert (root / art / "theme.txt").read_bytes() == (OVERLAY / art / "theme.txt").read_bytes()
 
 
 def test_the_image_files_hook_is_shipped_and_runs_for_every_package():

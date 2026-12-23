@@ -36,6 +36,7 @@ refresh() {
     [ -f "$src" ] || return 0
     if [ ! -f "$dest" ]; then
         install -Dm644 "$src" "$dest"
+        tidy "$dest" "$name"
         return 0
     fi
     have=$(sha256sum < "$dest" | cut -d' ' -f1)
