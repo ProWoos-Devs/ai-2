@@ -11,11 +11,23 @@
 # itself shipped at some point (etc-known.sha256, every version of those files
 # that has been committed). A file that was edited, by the user or by anything
 # else, matches nothing in that list; it is left exactly as it is and the new
-# version is written beside it as FILE.ai2new, the way pacman does it.
+# version is written beside it as FILE.ai2new, the way pacman does it. Once
+# FILE is up to date, a FILE.ai2new that is still a copy of ours is removed.
 set -e
 
 KNOWN=/usr/share/ai2/etc-known.sha256
 [ -f "$KNOWN" ] || exit 0
+
+known() {
+    grep -q "^$(sha256sum < "$1" | cut -d' ' -f1)  $2\$" "$KNOWN"
+}
+
+# the version written beside a file that is up to date now says nothing new
+tidy() {
+    if [ -f "$1.ai2new" ] && known "$1.ai2new" "$2"; then
+        rm -f "$1.ai2new"
+    fi
+}
 
 refresh() {
     src=$1
@@ -28,9 +40,13 @@ refresh() {
     fi
     have=$(sha256sum < "$dest" | cut -d' ' -f1)
     want=$(sha256sum < "$src" | cut -d' ' -f1)
-    [ "$have" = "$want" ] && return 0
-    if grep -q "^$have  $name\$" "$KNOWN"; then
+    if [ "$have" = "$want" ]; then
+        tidy "$dest" "$name"
+        return 0
+    fi
+    if known "$dest" "$name"; then
         install -Dm644 "$src" "$dest"
+        tidy "$dest" "$name"
         echo "AI-2: $dest brought up to date."
     else
         install -Dm644 "$src" "$dest.ai2new"

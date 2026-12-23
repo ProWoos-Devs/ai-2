@@ -97,6 +97,18 @@ def test_the_etc_hook_updates_an_untouched_file_and_never_a_changed_one(tmp_path
     assert out == "" and not (root / "etc/motd.ai2new").exists()
 
 
+def test_the_etc_hook_removes_its_own_leftover_copy_only(tmp_path):
+    """RMM-PC kept a greeter .ai2new from its image build, identical to the
+    file in use. One that somebody edited is theirs."""
+    import subprocess
+    current = pathlib.Path("branding/motd").read_bytes()
+    for name, beside, stays in (("ours", current, False), ("edited", current + b"mine\n", True)):
+        root, _ = _etc_refresh_case(tmp_path / name, current)
+        (root / "etc/motd.ai2new").write_bytes(beside)
+        subprocess.run(["sh", str(root / "etc-refresh.sh")], check=True)
+        assert (root / "etc/motd.ai2new").exists() is stays
+
+
 def test_the_known_list_has_the_files_as_they_are_now():
     """tools/update-etc-known.py must be re-run when either file changes, or
     the hook would treat the new text as somebody's local edit."""
@@ -155,46 +167,85 @@ def test_the_sound_server_is_a_dependency_and_starts_at_login():
     assert "command -v pipewire-pulse" in script and "-x pulseaudio" in script
 
 
-def _wallpaper_case(tmp_path, default: bytes | None, ai2_image: bool = True):
-    """Run wallpaper-refresh.sh against a fake root, as _etc_refresh_case does."""
+OVERLAY = pathlib.Path("iso/profiles/ai2/root-overlay")
+IMAGE_FILES = {                       # package: what the ai-2 package keeps of the image
+    "xfdesktop": ["usr/share/backgrounds/xfce/xfce-x.svg"],
+    "lsb-release": ["etc/lsb-release"],
+    "xfce4-settings": ["etc/xdg/xfce4/helpers.rc"],
+    "artix-grub-theme": sorted(p.relative_to(OVERLAY).as_posix() for p in
+                               (OVERLAY / "usr/share/grub/themes/artix").rglob("*") if p.is_file()),
+}
+
+
+def _image_files_case(tmp_path, now: dict, owned: dict | None = None, ai2_image: bool = True, installed: bool = True):
+    """Run image-files-refresh.sh for lsb-release and the boot menu theme
+    against a fake root, as _etc_refresh_case does. `now` is what is on disk,
+    `owned` what the package installed (the same, unless given)."""
+    import gzip
     import shutil
     import subprocess
-    usr = pathlib.Path(tmp_path) / "usr/share"
-    dest = usr / "backgrounds/xfce/xfce-x.svg"
-    dest.parent.mkdir(parents=True)
-    (usr / "ai2").mkdir()
-    shutil.copy("branding/xfce-x.svg", usr / "ai2/xfce-x.svg")
+    root = pathlib.Path(tmp_path)
     if ai2_image:
-        (usr / "backgrounds/ai2").mkdir()
-    if default is not None:
-        dest.write_bytes(default)
-    run = pathlib.Path(tmp_path) / "wallpaper-refresh.sh"
-    run.write_text((PKG / "ai-2/wallpaper-refresh.sh").read_text().replace("/usr/share/", f"{usr}/"))
+        (root / "usr/share/backgrounds/ai2").mkdir(parents=True)
+    for pkg in ("lsb-release", "artix-grub-theme"):
+        for rel in IMAGE_FILES[pkg]:
+            kept = root / "usr/share/ai2/image" / pkg / rel
+            kept.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(OVERLAY / rel, kept)
+        db = root / f"var/lib/pacman/local/{pkg}-1.0-1"
+        db.mkdir(parents=True)
+        lines = [f"./{rel} time=1.0 size=1 sha256digest={hashlib.sha256(data).hexdigest()}\n"
+                 for rel, data in (owned or now).items() if rel in IMAGE_FILES[pkg]]
+        (db / "mtree").write_bytes(gzip.compress(("#mtree\n" + "".join(lines)).encode()))
+    for rel, data in now.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_bytes(data)
+    pacman = root / "pacman"
+    pacman.write_text('#!/bin/sh\necho "$2 1.0-1"\n' if installed else "#!/bin/sh\nexit 1\n")
+    pacman.chmod(0o755)
+    script = (PKG / "ai-2/image-files-refresh.sh").read_text()
+    for path in ("/usr/share/ai2/image", "/usr/share/backgrounds/ai2", "/var/lib/pacman"):
+        script = script.replace(path, f"{root}{path}")
+    script = script.replace("/usr/bin/pacman", str(pacman)).replace("dest=/$", f"dest={root}/$")
+    script = script.replace('f=".$dest"', f'f=".${{dest#{root}}}"')
+    run = root / "image-files-refresh.sh"
+    run.write_text(script)
     subprocess.run(["sh", str(run)], check=True)
-    return dest
+    return root
 
 
-def test_an_xfdesktop_update_does_not_bring_the_xfce_mouse_back(tmp_path):
-    """The default wallpaper is a file of the xfdesktop package that the image
-    replaces, so xfdesktop 4.20.3 put the Xfce mouse on every AI-2 whose user
-    never chose a wallpaper (RMM-PC, 2026-12-23)."""
-    ours = pathlib.Path("branding/xfce-x.svg").read_bytes()
-    assert _wallpaper_case(tmp_path / "updated", b"<svg>mouse</svg>").read_bytes() == ours
-    assert _wallpaper_case(tmp_path / "same", ours).read_bytes() == ours
-    # the ai-2 package on another system, and no xfdesktop: nothing is written
-    assert _wallpaper_case(tmp_path / "other", b"<svg>mouse</svg>", ai2_image=False).read_bytes() == b"<svg>mouse</svg>"
-    assert not _wallpaper_case(tmp_path / "none", None).exists()
+def test_an_update_of_another_package_does_not_undo_the_image(tmp_path):
+    """xfdesktop 4.20.3 put the Xfce mouse back on every AI-2 whose user never
+    chose a wallpaper (RMM-PC, 2026-12-23). The boot menu theme, lsb-release
+    and Xfce's default applications can be undone the same way."""
+    lsb, theme = "etc/lsb-release", "usr/share/grub/themes/artix/theme.txt"
+    stock = {lsb: b"Artix\n", theme: b"stock theme\n"}
+    ours = {rel: (OVERLAY / rel).read_bytes() for rel in stock}
+    root = _image_files_case(tmp_path / "updated", stock)
+    assert all((root / rel).read_bytes() == ours[rel] for rel in stock)
+    # what the theme needs and its package does not have is there as well
+    for rel in IMAGE_FILES["artix-grub-theme"]:
+        assert (root / rel).read_bytes() == (OVERLAY / rel).read_bytes(), rel
+    # changed by somebody, so not the package's own any more: kept
+    mine = {lsb: b"my own\n", theme: b"stock theme\n"}
+    root = _image_files_case(tmp_path / "mine", mine, owned=stock)
+    assert (root / lsb).read_bytes() == b"my own\n" and (root / theme).read_bytes() == ours[theme]
+    # another system with the ai-2 package, or without the other packages
+    for name, kw in (("other", {"ai2_image": False}), ("absent", {"installed": False})):
+        root = _image_files_case(tmp_path / name, stock, **kw)
+        assert all((root / rel).read_bytes() == stock[rel] for rel in stock)
+        assert not (root / "usr/share/grub/themes/artix/ai2-logo.png").exists()
 
 
-def test_the_wallpaper_hook_is_shipped_and_runs_for_both_packages():
-    """xfdesktop is what overwrites the file; ai-2 repairs a computer where it
-    already happened. The image must still carry the same file."""
-    hook = (PKG / "ai-2/ai2-wallpaper.hook").read_text()
-    assert "Target = xfdesktop\n" in hook and "Target = ai-2\n" in hook
-    assert "When = PostTransaction\n" in hook and "Exec = /usr/lib/ai2/wallpaper-refresh.sh\n" in hook
+def test_the_image_files_hook_is_shipped_and_runs_for_every_package():
+    """Each package that overwrites a file triggers it; ai-2 repairs a computer
+    where it already happened."""
+    hook = (PKG / "ai-2/ai2-image-files.hook").read_text()
     pkgbuild = (PKG / "ai-2/PKGBUILD").read_text()
-    assert 'packaging/ai-2/wallpaper-refresh.sh "$pkgdir/usr/lib/ai2/wallpaper-refresh.sh"' in pkgbuild
-    assert '"$pkgdir/usr/share/libalpm/hooks/zz-ai2-wallpaper.hook"' in pkgbuild
-    assert 'branding/xfce-x.svg "$pkgdir/usr/share/ai2/xfce-x.svg"' in pkgbuild
-    image = pathlib.Path("iso/profiles/ai2/root-overlay/usr/share/backgrounds/xfce/xfce-x.svg")
-    assert image.read_bytes() == pathlib.Path("branding/xfce-x.svg").read_bytes()
+    for pkg, files in IMAGE_FILES.items():
+        assert f"Target = {pkg}\n" in hook and f'"$image/{pkg}/' in pkgbuild
+        assert files and all((OVERLAY / rel).is_file() for rel in files)
+    assert "Target = ai-2\n" in hook
+    assert "When = PostTransaction\n" in hook and "Exec = /usr/lib/ai2/image-files-refresh.sh\n" in hook
+    assert 'packaging/ai-2/image-files-refresh.sh "$pkgdir/usr/lib/ai2/image-files-refresh.sh"' in pkgbuild
+    assert '"$pkgdir/usr/share/libalpm/hooks/zz-ai2-image-files.hook"' in pkgbuild

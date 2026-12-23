@@ -1,0 +1,14 @@
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Package
+Target = xfdesktop
+Target = artix-grub-theme
+Target = lsb-release
+Target = xfce4-settings
+Target = ai-2
+
+[Action]
+Description = Keeping AI-2's version of the wallpaper, boot menu and default settings...
+When = PostTransaction
+Exec = /usr/lib/ai2/image-files-refresh.sh

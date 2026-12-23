@@ -146,11 +146,17 @@ for info in json.load(open("ai2/data/languages.json")).values():
   install -Dm755 packaging/ai-2/etc-refresh.sh "$pkgdir/usr/lib/ai2/etc-refresh.sh"
   install -Dm644 packaging/ai-2/ai2-etc.hook "$pkgdir/usr/share/libalpm/hooks/zz-ai2-etc.hook"
 
-  # the default wallpaper is a file of the xfdesktop package, which an upgrade
-  # restores; a hook puts AI-2's back (see the script)
-  install -Dm644 branding/xfce-x.svg "$pkgdir/usr/share/ai2/xfce-x.svg"
-  install -Dm755 packaging/ai-2/wallpaper-refresh.sh "$pkgdir/usr/lib/ai2/wallpaper-refresh.sh"
-  install -Dm644 packaging/ai-2/ai2-wallpaper.hook "$pkgdir/usr/share/libalpm/hooks/zz-ai2-wallpaper.hook"
+  # files of other packages that the image replaces and an upgrade of those
+  # packages restores; a hook puts AI-2's back (see the script). They come from
+  # the image's own overlay, so there is one copy of each.
+  local overlay=iso/profiles/ai2/root-overlay image="$pkgdir/usr/share/ai2/image"
+  install -Dm644 $overlay/usr/share/backgrounds/xfce/xfce-x.svg "$image/xfdesktop/usr/share/backgrounds/xfce/xfce-x.svg"
+  install -Dm644 $overlay/etc/lsb-release "$image/lsb-release/etc/lsb-release"
+  install -Dm644 $overlay/etc/xdg/xfce4/helpers.rc "$image/xfce4-settings/etc/xdg/xfce4/helpers.rc"
+  install -d "$image/artix-grub-theme/usr/share/grub/themes"
+  cp -r $overlay/usr/share/grub/themes/artix "$image/artix-grub-theme/usr/share/grub/themes/artix"
+  install -Dm755 packaging/ai-2/image-files-refresh.sh "$pkgdir/usr/lib/ai2/image-files-refresh.sh"
+  install -Dm644 packaging/ai-2/ai2-image-files.hook "$pkgdir/usr/share/libalpm/hooks/zz-ai2-image-files.hook"
 
   install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"

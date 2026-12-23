@@ -5,7 +5,9 @@ All notable changes to AI-2: the `ai-2` tool (semantic versions, matching the `a
 ## [Unreleased]
 
 ### Fixed
-- **The AI-2 wallpaper stays after a system update.** On an account that never chose a wallpaper, the desktop shows the default picture of Xfce's `xfdesktop` package, and the AI-2 image puts its own wallpaper in that place. The update of `xfdesktop` to 4.20.3 put the Xfce mouse back, seen at the next login. AI-2 now restores its wallpaper after every `xfdesktop` update, and updating `ai-2` repairs a computer where it already happened, from the next login. A wallpaper you chose yourself is not touched.
+- **The AI-2 wallpaper stays after a system update.** On an account that never chose a wallpaper, the desktop shows the default picture of Xfce's `xfdesktop` package, and the AI-2 image puts its own wallpaper in that place. The update of `xfdesktop` to 4.20.3 put the Xfce mouse back, seen at the next login. AI-2 now restores its wallpaper after every `xfdesktop` update, and updating `ai-2` repairs a computer where it already happened, from the next login. Wallpapers selected from other files stay unchanged. If you selected Xfce's `xfce-x.svg`, you will see the AI-2 wallpaper at the next login.
+- **The boot menu, the system name and the default browser stay AI-2's after a system update.** Three more files or sets of files of the image belong to other packages, and an update of those packages would have replaced them the same way: the look of the boot menu (`artix-grub-theme`), the name in `/etc/lsb-release` (`lsb-release`) and Xfce's default applications (`xfce4-settings`), which would name a browser that is not installed. None of the three has had such an update yet. AI-2 now puts its version back after each of them, and only when the file is exactly the one the package installed, so a file changed on the computer is kept.
+- **No leftover `.ai2new` file beside a login screen or login message that is up to date.** Such a file is the new version of one that was changed on the computer. It is now removed once the file itself is up to date, unless the `.ai2new` file was edited.
 
 ## [0.41.0] - 2026-12-20
 
