@@ -156,7 +156,7 @@ for p in "${pkgs[@]}"; do
     # package lists is a partial upgrade (python without its expat, 2026-11-04).
     # pacman -T exits 127 when it lists something, which is not a failure here.
     ( . ./PKGBUILD; pacman -T "${depends[@]}" "${checkdepends[@]}" || true ) \
-      | sed '/^ai-2-gopher/d; /^firefox-esr/d; /^udisks2/d; /^gvfs/d; /^python-gobject/d; /^poppler/d; /^pulse-native-provider/d' | xargs -r sudo pacman -S --noconfirm
+      | sed '/^ai-2-gopher/d; /^firefox-esr/d; /^udisks2/d; /^gvfs/d; /^python-gobject/d; /^poppler/d; /^pulse-native-provider/d; /^qrencode/d' | xargs -r sudo pacman -S --noconfirm
     deps=(--nodeps)
   fi
   PKGDEST="$OUT" SRCDEST="$SRCDEST" makepkg "${deps[@]}" -f -C --noconfirm

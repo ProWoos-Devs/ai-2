@@ -947,6 +947,13 @@ def cmd_gopher(args) -> int:
     return 0
 
 
+def share_server(host: str, port: int, library, wait: int = 180):
+    """The server of `ai-2 share`, for the command and for the Knowledge Packs window."""
+    from . import webshare
+    return webshare.serve(host, port, library,
+                          _question_embedder(detect(), wait, webshare.SEARCH_IDLE), _resident_embedder)
+
+
 def cmd_share(args) -> int:
     """`ai-2 share`: the Knowledge Packs as web pages for the devices on the
     local network that have only a browser, until Ctrl-C."""
@@ -989,8 +996,7 @@ def cmd_share(args) -> int:
               file=sys.stderr)
         return 1
     try:
-        server = webshare.serve(host, args.port, library,
-                                _question_embedder(detect(), args.wait, webshare.SEARCH_IDLE), _resident_embedder)
+        server = share_server(host, args.port, library, args.wait)
     except (OSError, OverflowError) as exc:
         print(f"error: cannot listen on {host}:{args.port} ({exc})", file=sys.stderr)
         return 1

@@ -1,6 +1,7 @@
 """Desktop entry for managing Knowledge Packs and creating them from local documents."""
 from __future__ import annotations
 
+import errno
 from pathlib import Path
 import re
 import subprocess
@@ -10,9 +11,9 @@ import gi
 
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
-from gi.repository import Gdk, Gio, GLib, Gtk
+from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk
 
-from . import about, doc, i18n, pack, packcreator, runtime
+from . import about, doc, i18n, pack, packcreator, runtime, webshare
 from .detect import detect
 from .i18n import tr
 from .models import RAM_HEADROOM_MIB
@@ -54,6 +55,8 @@ class PackWindow(Gtk.Window):
         self.cancel_button.set_no_show_all(True)
         self.busy = self.cancelled = self.close_after = self.pulsing = False
         self.process = None
+        self.notices = []
+        self.sharing = None         # webshare.Sharing while the Knowledge Packs are shared
         if create:
             self.editor()
         else:
@@ -129,6 +132,9 @@ class PackWindow(Gtk.Window):
             process.terminate()
 
     def closing(self, *_):
+        if self.sharing:
+            self.sharing.stop()
+            self.sharing = None
         if self.busy:
             self.close_after = True
             if self.cancel_button.get_visible():
@@ -246,7 +252,8 @@ class PackWindow(Gtk.Window):
         actions.set_max_children_per_line(3)
         for label, action in ((tr("Create a Knowledge Pack"), self.editor),
                               (tr("Install a Knowledge Pack from a file"), self.install),
-                              (tr("Browse and update community Knowledge Packs"), self.browse)):
+                              (tr("Browse and update community Knowledge Packs"), self.browse),
+                              (tr("Share on this network"), self.share)):
             widget = button(label, action)
             widget.set_halign(Gtk.Align.START)
             actions.add(widget)
@@ -287,6 +294,108 @@ class PackWindow(Gtk.Window):
         cmd = about.terminal_window(tr("Knowledge Packs"), "100x38", ["ai-2", "knowledge", "browse"])
         if not about.open_window(cmd):
             self.message(tr("A terminal is needed to open the community catalog."))
+
+    def share(self):
+        """Lets the browsers on the local network read the Knowledge Packs, as
+        `ai-2 share` does, until Stop sharing or until this window closes."""
+        found = webshare.addresses()
+        if not found:
+            self.message(tr("This computer has no address on a local network. Connect it to the Wi-Fi or by cable, "
+                            "then try again."))
+        elif len(found) == 1:
+            self.start_sharing(found[0][1])
+        else:
+            self.choose_network(found)
+
+    def choose_network(self, found):
+        self.clear(tr("Share on this network"))
+        self.heading(tr("This computer has more than one network address. Choose the one to share on."))
+        self.listing([(tr("Wi-Fi") if webshare.is_wireless(card) else tr("Cable"), f"{address} ({card})",
+                       button(tr("Share here"), lambda a=address: self.start_sharing(a)))
+                      for card, address in found])
+        self.add_to_page(button(tr("Back"), self.home)).set_halign(Gtk.Align.START)
+        self.page.show_all()
+
+    def start_sharing(self, host):
+        def work():
+            from .cli import share_server
+            library = webshare.Library(on_stop=lambda title: GLib.idle_add(self.share_stopped, title))
+            if not library.packs():
+                raise RuntimeError(tr("There is no Knowledge Pack to share."))
+            try:
+                server = share_server(host, webshare.PORT, library)
+            except OSError as exc:
+                if exc.errno != errno.EADDRINUSE:
+                    raise
+                raise RuntimeError(tr("The Knowledge Packs are already shared from this computer, or another "
+                                      "program uses port {port}.").format(port=webshare.PORT)) from exc
+            sharing = webshare.Sharing(server)
+            return sharing, webshare.qr_png(sharing.url)
+        self.job(tr("Starting to share…"), work, lambda result: self.shared(*result))
+
+    def shared(self, sharing, code):
+        self.sharing, self.notices = sharing, []
+        self.clear(tr("Share on this network"))
+        self.add_to_page(Gtk.Label(xalign=0, wrap=True, label=tr(
+            "Open this address in the browser of a phone, tablet or computer on the same network:")))
+        address = Gtk.Label(xalign=0, selectable=True)
+        address.set_markup("<span size='xx-large' weight='bold'>" + GLib.markup_escape_text(sharing.url) + "</span>")
+        self.add_to_page(address)
+        if code:
+            loader = GdkPixbuf.PixbufLoader()
+            loader.write(code)
+            loader.close()
+            picture = Gtk.Image.new_from_pixbuf(loader.get_pixbuf())
+            picture.set_halign(Gtk.Align.START)
+            picture.get_accessible().set_name(tr("QR code of the address"))
+            self.add_to_page(picture)
+        self.add_to_page(Gtk.Label(xalign=0, wrap=True, max_width_chars=70, label=tr(
+            "Everyone who can reach this address can read the Knowledge Packs below, without a password. "
+            "Your own documents and your chats are not shared. Sharing ends when you close this window.")))
+        stop = self.add_to_page(button(tr("Stop sharing"), self.stop_sharing))
+        stop.set_halign(Gtk.Align.START)
+        self.heading(tr("Shared Knowledge Packs"))
+        titles = self.add_to_page(Gtk.Label(xalign=0, wrap=True))
+
+        def look():
+            """Every few seconds: what is shared now, and whether the address still is this computer's."""
+            if self.sharing is not sharing:
+                return False
+            titles.set_text("\n".join(p.title for p in sharing.library.packs()))
+            if sharing.host not in [a for _, a in webshare.addresses()]:
+                self.notice(tr("This computer no longer has the address {address}. Stop sharing and "
+                               "start it again.").format(address=sharing.host))
+            return True
+        look()
+        GLib.timeout_add_seconds(5, look)
+        if sharing.library.held:
+            self.heading(tr("Not shared"))
+            for name in sharing.library.held:
+                title = str((pack.manifest_of(name) or {}).get("title") or name)
+                why = (tr("{title}: it also holds documents of your own. The command ai-2 share, typed in a terminal, "
+                          "says how to change that.") if pack.local_documents(name) else tr("{title}: it cannot be read."))
+                self.add_to_page(Gtk.Label(xalign=0, wrap=True, max_width_chars=70, label=why.format(title=title)))
+        self.page.show_all()
+        stop.grab_focus()
+
+    def notice(self, text):
+        """Under the page while sharing; a second one does not hide the first."""
+        if text not in self.notices:
+            self.notices.append(text)
+            self.status.set_text("\n".join(self.notices))
+
+    def share_stopped(self, title):
+        if self.sharing:
+            self.notice(tr("No longer shared: {title}. It was changed or removed. To share it as it is now, "
+                           "stop sharing and start it again.").format(title=title))
+        return False
+
+    def stop_sharing(self):
+        if self.sharing:
+            self.sharing.stop()
+            self.sharing = None
+        self.home()
+        self.status.set_text(tr("Nothing is shared now."))
 
     def install(self):
         files = self.choose(tr("Choose a Knowledge Pack"), Gtk.FileChooserAction.OPEN, ["*.ai2pack"])

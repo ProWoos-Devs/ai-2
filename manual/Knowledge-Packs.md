@@ -80,7 +80,11 @@ These three are there to show what a pack does. Every other pack comes from the 
 
 ## Reading them in a browser, on a phone or another computer
 
-One computer with AI-2 can let every phone, tablet and computer on the same network read its Knowledge Packs. Those devices need only a browser, and none of it needs the internet. On the computer with AI-2:
+One computer with AI-2 can let every phone, tablet and computer on the same network read its Knowledge Packs. Those devices need only a browser, and none of it needs the internet.
+
+On the computer with AI-2, open **Applications > AI-2 > Knowledge Packs** and choose **Share on this network**. The window shows the address to open on the other devices, a QR code that a phone's camera can read, and the Knowledge Packs it shares. **Stop sharing**, or closing the window, ends it.
+
+The same from a terminal, without the QR code:
 
 ```
 ai-2 share
@@ -89,8 +93,8 @@ ai-2 share
 It prints the address to open on the other devices, for example `http://192.168.1.20:7080/`, and the names of the Knowledge Packs it shares. If the computer has more than one network address, it lists them and you pick one with `--host ADDRESS`. The first page has a search box and the list of Knowledge Packs, and every topic opens as one page to read.
 
 - **Who can read them:** everyone who can reach that address, without a password. On a shared Wi-Fi, that is everyone on it.
-- **What is shared:** the Knowledge Packs that were installed when you started it, as they were then, and nothing else. One that you update, replace or remove meanwhile stops being shared, and the command says so; start it again to share the new one. Your own documents, your chats and the AI model cannot be reached from these pages. AI-2 up to 0.39.0 let you add documents of your own to an installed Knowledge Pack; one that holds such documents is left out, and the command says so and how to change it.
-- **When:** only while the command runs. It never starts by itself, and Ctrl-C ends it.
+- **What is shared:** the Knowledge Packs that were installed when you started it, as they were then, and nothing else. One that you update, replace or remove meanwhile stops being shared, and the window or the command says so; start it again to share the new one. Your own documents, your chats and the AI model cannot be reached from these pages. AI-2 up to 0.39.0 let you add documents of your own to an installed Knowledge Pack; one that holds such documents is left out, and the command says so and how to change it.
+- **When:** only while the window is open on that page or the command runs. It never starts by itself. Ctrl-C ends the command.
 - **Searching:** one search at a time, so that reading stays quick for everybody. When several people search, the page says how many searches come first and shows the result by itself. A question somebody already asked is answered at once.
 - **On a tablet several people use:** the question stays out of the page's address and title, so the browser's history does not show it. The computer forgets a result page after about ten minutes without use, or when sharing stops, but a browser may still show the question when someone goes back. Close the browser before handing the tablet to the next reader.
 

@@ -83,6 +83,21 @@ def addresses() -> list[tuple[str, str]]:
     return found
 
 
+def is_wireless(card: str) -> bool:
+    return os.path.exists(f"/sys/class/net/{card}/wireless")
+
+
+def qr_png(text: str) -> bytes | None:
+    """`text` as a QR code for a phone's camera, a PNG with its white margin.
+    None when the program for it is missing: the address is there to type."""
+    try:
+        out = subprocess.run(["qrencode", "-t", "PNG", "-l", "M", "-s", "6", "-m", "4", "-o", "-", "--", text],
+                             capture_output=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return out.stdout if out.returncode == 0 and out.stdout else None
+
+
 def address_problem(address: str) -> str | None:
     """Why AI-2 does not share on this address, or None when it can. One
     address is named, never "all of them", so that a second network this
@@ -725,3 +740,22 @@ def serve(address: str, port: int, library: Library, embed_query, resident=None)
     if problem:
         raise ValueError(problem)
     return Server((address, port), library, embed_query, resident)
+
+
+class Sharing:
+    """A server at work beside a window, until stop(). It is a thread of the
+    window's own process, so it cannot go on after the window is gone."""
+
+    def __init__(self, server: Server):
+        self.server, self.library = server, server.library
+        self.host, port = server.server_address[:2]
+        self.url = f"http://{self.host}:{port}/"
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    def stop(self) -> None:
+        """Not more than a moment, also while the server is waiting for one of
+        many slow readers: the address is closed either way."""
+        ending = threading.Thread(target=self.server.shutdown, daemon=True)
+        ending.start()
+        ending.join(2.0)
+        self.server.server_close()

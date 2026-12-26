@@ -4,7 +4,9 @@ import ast
 import http.client
 import pathlib
 import re
+import socket
 import sqlite3
+import subprocess
 import threading
 import time
 from urllib.parse import quote, urlencode
@@ -583,3 +585,37 @@ def test_nothing_to_share_starts_nothing(tmp_path, monkeypatch):
 
 def test_the_default_port_is_the_one_of_the_module():
     assert "default=7080" in pathlib.Path(cli.__file__).read_text(encoding="utf-8") and webshare.PORT == 7080
+
+
+# ------------------------------------------- the Knowledge Packs window's side
+
+def test_stopping_closes_the_address_also_with_a_silent_reader(packs, monkeypatch):
+    monkeypatch.setattr(webshare, "CONNECTIONS", 1)
+    sharing = webshare.Sharing(webshare.serve("127.0.0.1", 0, webshare.Library(), lambda m, t: vec(t)))
+    address = sharing.server.server_address
+    assert sharing.url == f"http://127.0.0.1:{address[1]}/"
+    readers = [socket.create_connection(address, timeout=5) for _ in range(3)]      # they say nothing
+    time.sleep(0.3)
+    started = time.monotonic()
+    sharing.stop()
+    assert time.monotonic() - started < 5
+    with pytest.raises(OSError):
+        socket.create_connection(address, timeout=2)
+    for r in readers:
+        r.close()
+
+
+def test_the_code_is_a_picture_of_the_address_or_nothing(monkeypatch):
+    asked = []
+
+    def run(cmd, **kwargs):
+        asked.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, stdout=b"\x89PNG", stderr=b"")
+    monkeypatch.setattr(webshare.subprocess, "run", run)
+    assert webshare.qr_png("http://192.168.1.20:7080/") == b"\x89PNG"
+    assert asked[0][0] == "qrencode" and asked[0][-2:] == ["--", "http://192.168.1.20:7080/"]
+
+    def missing(*a, **k):
+        raise FileNotFoundError
+    monkeypatch.setattr(webshare.subprocess, "run", missing)
+    assert webshare.qr_png("x") is None

@@ -15,7 +15,7 @@ url="https://github.com/ProWoos-Devs/ai-2"
 license=('MIT')
 depends=('python' 'python-yaml' 'xdg-utils' 'hicolor-icon-theme' 'dconf' 'pamac' 'sqlite' 'ai-2-gopher>=1.6.3-1' 'firefox-esr'
          'firefox-esr-i18n-es-es' 'firefox-esr-i18n-de' 'firefox-esr-i18n-pl' 'smartmontools'
-         'udisks2' 'gvfs' 'gtk3' 'python-gobject' 'poppler' 'pulse-native-provider')
+         'udisks2' 'gvfs' 'gtk3' 'python-gobject' 'poppler' 'pulse-native-provider' 'qrencode')
 # pamac brings libpamac, whose pamac-checkupdates is the update check since 0.14.1 (pacman-contrib and
 # fakeroot were only there for checkupdates). sqlite: python only suggests it, ai-2 doc needs sqlite3.
 # ai-2-gopher: the app AI-2 Chat opens, on every AI-2 (Rafael, 2026-11-04). 1.5.0-2 brought Gopher Reader, which policies.json installs, 1.6.0-1 is what Search Knowledge Packs in the chat needs, 1.6.1-1 waits for a search without an animation, which gave the search about half a processor core back on a 2-core computer, 1.6.2-1 reads a long document without laying all of it out, and 1.6.3-1 waits for the answer when the chat's "ask the AI model" item is clicked (1.6.2 gave it 30 seconds in all and ended in "Connection timed out" while the model was starting, RMM-PC 2026-12-20).
@@ -29,6 +29,8 @@ depends=('python' 'python-yaml' 'xdg-utils' 'hicolor-icon-theme' 'dconf' 'pamac'
 # because runit has no user services. PulseAudio provides the same name, so a computer where somebody installed it keeps it and is
 # asked nothing. 24 packages (two of them empty, naming the defaults), 7.72 MiB to download, 25.64 MiB installed; the three programs hold about 20 MiB of memory (PSS) at rest
 # (pacman and /proc on RMM-PC, 2026-12-15).
+# qrencode: the QR code of the address in the Knowledge Packs window's Share on this network. 41 KiB to download, 106 KiB installed,
+# and it needs only libpng (pacman -Si on RMM-PC, 2026-12-26).
 checkdepends=('python-pytest')
 optdepends=('pciutils: GPU detection via lspci'
             'tesseract: OCR of scans for ai-2 doc index'
