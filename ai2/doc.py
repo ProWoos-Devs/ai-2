@@ -159,11 +159,13 @@ def migrate_legacy_index() -> None:
         os.replace(old, new)
 
 
-def list_collections() -> list[str]:
+def list_collections(migrate: bool = True) -> list[str]:
     """The collections that have an index, by name: the person's own and the
     ones that came with AI-2, each named once (a home copy shadows the
-    system one of the same name)."""
-    migrate_legacy_index()
+    system one of the same name). `migrate=False` for code that only reads
+    and must not move the index of 0.14 and 0.15 to its new place."""
+    if migrate:
+        migrate_legacy_index()
     try:
         names = [n for n in os.listdir(doc_root())
                  if valid_collection(n) and os.path.isfile(index_path(n))]

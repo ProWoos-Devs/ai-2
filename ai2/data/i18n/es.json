@@ -415,9 +415,11 @@
   "Search is not available right now. You can still browse the Knowledge Packs.": "La búsqueda no está disponible ahora. Puedes seguir explorando los Paquetes de Conocimiento.",
   "Searching...": "Buscando...",
   "Searches before yours: {count}": "Búsquedas antes de la tuya: {count}",
-  "This page shows the result by itself. You can also browse the Knowledge Packs meanwhile.": "Esta página muestra el resultado por sí sola. Mientras tanto puedes explorar los Paquetes de Conocimiento.",
   "Not found": "No encontrado",
   "There is no such page here.": "Esa página no existe aquí.",
   "Many people are searching": "Hay muchas personas buscando",
-  "Try again in a moment. You can still browse the Knowledge Packs.": "Inténtalo de nuevo en un momento. Puedes seguir explorando los Paquetes de Conocimiento."
+  "Try again in a moment. You can still browse the Knowledge Packs.": "Inténtalo de nuevo en un momento. Puedes seguir explorando los Paquetes de Conocimiento.",
+  "The result appears by itself. You can browse the Knowledge Packs meanwhile.": "El resultado aparecerá automáticamente. Mientras tanto, puedes explorar los Paquetes de Conocimiento.",
+  "This passage starts partway through the topic.": "Este pasaje empieza a mitad del tema.",
+  "This result is no longer kept. Type the question again.": "Este resultado ya no se conserva. Escribe la pregunta de nuevo."
 }

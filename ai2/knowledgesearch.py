@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import os
 
-from . import doc
+from . import doc, pack
 
 KNOWLEDGE_HITS = 3          # distinct topics from a search across the Knowledge Packs
 TOPIC_TITLE = 60            # characters of a topic's first line shown as its title
@@ -53,3 +53,10 @@ def topic_title(first_part: str | None, doc_name: str, limit: int = TOPIC_TITLE)
     if not first:
         return os.path.splitext(doc_name)[0].replace("-", " ")
     return first if len(first) <= limit else first[:limit - 1].rstrip() + "…"
+
+
+def excerpt(conn, manifest: dict | None, hit: dict) -> tuple[str, str, str | None]:
+    """What a result shows of its topic: the matched passage to the end of its
+    sentence, where it stands ("burns.txt, part 2 of 5"), and the topic's own
+    source address when the manifest names one."""
+    return doc.finish_sentence(conn, hit), doc.cite(hit), pack.source_url(manifest, hit["doc"])

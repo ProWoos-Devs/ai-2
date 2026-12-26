@@ -1252,11 +1252,12 @@ class Menus:
         question then matched the top of the topic (the title, the search
         terms, anything else before the short answer) or the short answer
         itself. A part further down is one fact, and stays the passage."""
-        from . import pack
         name = hit["collection"]
         manifest = manifests.get(name)
+        passage, cited, url = knowledgesearch.excerpt(stores[name], manifest, hit)
         answer = self._in_short_answer(stores, hit) if short else None
-        cited = doc.cite(dict(hit, section=answer["heading"])) if answer else doc.cite(hit)
+        if answer:
+            cited = doc.cite(dict(hit, section=answer["heading"]))
         label = f"{self.lib.title(name, manifest)}: {cited}" if titled else cited
         out = [info(text) for text in textwrap.wrap(f"[{i}] {label}", width=WRAP)]
         if answer:
@@ -1267,10 +1268,8 @@ class Menus:
                 out += [info(f"    {wrapped}") for wrapped in textwrap.wrap(paragraph, width=WRAP)]
             plain = [f"[{i}] {label}", " ".join(answer["text"].split())]
         else:
-            passage = doc.finish_sentence(stores[name], hit)
             out += [info(f"    {wrapped}") for wrapped in textwrap.wrap(passage, width=WRAP)]
             plain = [f"[{i}] {label}", " ".join(passage.split())]
-        url = pack.source_url(manifest, hit["doc"])
         if url:
             out.append(info("    " + tr("source: {url}").format(url=url)))
             plain.append(tr("source: {url}").format(url=url))

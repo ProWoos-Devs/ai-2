@@ -6,7 +6,7 @@ have only a browser: the pages are read-only HTML with no script, nothing in
 them is fetched from anywhere else, and no internet is needed.
 
 What can be reached. Only the Knowledge Packs that were there when sharing
-began. This module does not import the chat, the saved conversations or the
+began, with the content they had then. This module does not import the chat, the saved conversations or the
 Gopher server, and there is no option to add documents of one's own. A
 Knowledge Pack that also holds documents added on this computer (AI-2 up to
 0.39.0 allowed that) is left out whole, and so is one that cannot be read:
@@ -29,6 +29,7 @@ from http.server import BaseHTTPRequestHandler
 import ipaddress
 import json
 import os
+import secrets
 import socketserver
 import sqlite3
 import subprocess
@@ -41,6 +42,7 @@ from .i18n import tr
 
 PORT = 7080                 # beside Gopher's 7071
 MAX_QUESTION = 300          # characters; longer ones are cut
+MAX_FORM = 8192             # bytes of a sent form
 CONNECTIONS = 64            # answered at the same time; the next ones wait to be accepted
 TIMEOUT = 10.0              # a browser that opens a connection and says nothing
 QUEUE = 32                  # different questions waiting for the search model
@@ -51,6 +53,9 @@ ABANDONED = 60.0            # a waiting question nobody has asked about for this
 KEPT = 200                  # answers kept for the next person who asks the same
 KEPT_INCOMPLETE = 15.0      # seconds an answer is kept when a search model was not available
 SEARCH_IDLE = 1800          # seconds the search model stays loaded after the last search
+RESULT_PAGES = 2000         # addresses of result pages remembered at a time
+RESULT_IDLE = 600.0         # seconds until one that nobody opens is forgotten
+LOOK_EVERY = 3.0            # seconds between looks at whether what is shared is still the same
 TITLE = 100                 # characters of a topic's title in a list
 
 
@@ -96,13 +101,13 @@ def address_problem(address: str) -> str | None:
 # ---------------------------------------------------------- what is shared
 
 class Shared:
-    """One Knowledge Pack as the pages need it: read once, kept until its
-    files change."""
+    """One Knowledge Pack as the pages need it, read once."""
 
-    def __init__(self, name: str, manifest: dict, path: str, topics: list[tuple[str, str]]):
+    def __init__(self, name: str, manifest: dict, path: str, topics: list[tuple[str, str]], content: str):
         self.name = name
         self.manifest = manifest
         self.path = path
+        self.content = content                  # a fingerprint of everything a reader can get from it
         self.title = str(manifest.get("title") or name)
         self.topics = topics                    # (document, title), in the order they are listed
         self.titles = dict(topics)
@@ -126,6 +131,10 @@ def read_pack(name: str) -> Shared | str:
         with closing(doc.open_store_readonly(path)) as conn:
             rows = conn.execute("SELECT docs.name, docs.path, chunks.text FROM docs LEFT JOIN chunks "
                                 "ON chunks.doc_id = docs.id AND chunks.ord = 0").fetchall()
+            content = hashlib.sha256(repr((sorted(manifest.items(), key=repr), doc.store_model(conn))).encode())
+            for row in conn.execute("SELECT docs.name, docs.path, chunks.ord, chunks.text, chunks.vec FROM docs "
+                                    "LEFT JOIN chunks ON chunks.doc_id = docs.id ORDER BY docs.name, chunks.ord"):
+                content.update(repr(row).encode())
     except sqlite3.Error as exc:
         return f"its index cannot be read ({exc})"
     # A document of a Knowledge Pack has its own name as its path; one that was
@@ -136,26 +145,32 @@ def read_pack(name: str) -> Shared | str:
     if not rows:
         return "it is empty"
     topics = [(d, knowledgesearch.topic_title(text, d, TITLE)) for d, _, text in rows]
-    return Shared(name, manifest, path, sorted(topics, key=_order))
+    return Shared(name, manifest, path, sorted(topics, key=_order), content.hexdigest())
 
 
 class Library:
-    """The Knowledge Packs being shared. Which ones is settled when sharing
-    begins, so that installing another does not share it without anybody
-    saying so; each is looked at again whenever its files change, and one that
-    is removed, or gets a document of one's own, is gone from the next page."""
+    """The Knowledge Packs being shared: the ones there when sharing began,
+    with the content they had then. One that is removed, replaced, updated or
+    given a document of one's own stops being shared, and stays so until
+    sharing is started again, because whoever started it agreed to what was
+    there (review of 2026-12-26: another Knowledge Pack installed under the
+    same name was shared without anybody saying so).
 
-    def __init__(self):
+    It is the content that counts, not the file: AI-2 itself adds empty tables
+    to the index of a new Knowledge Pack the first time the chat opens it."""
+
+    def __init__(self, on_stop=None):
+        self.on_stop = on_stop                  # told the title of one that stops being shared
         self._lock = threading.Lock()
-        self._kept: dict[str, tuple] = {}
+        self._shared: dict[str, Shared] = {}
+        self._stamps: dict[str, tuple] = {}     # the files last seen with that content
         self.held: dict[str, str] = {}          # Knowledge Packs left out, and why
-        self.names: list[str] = []
-        for name in doc.list_collections():
+        for name in doc.list_collections(migrate=False):
             if pack.manifest_of(name) is None:
                 continue
-            found = self._look(name)
+            stamp, found = self._read(name)
             if isinstance(found, Shared):
-                self.names.append(name)
+                self._shared[name], self._stamps[name] = found, stamp
             else:
                 self.held[name] = found
 
@@ -166,33 +181,47 @@ class Library:
             files = [os.stat(os.path.join(folder, f)) for f in (pack.INDEX, pack.MANIFEST)]
         except OSError:
             return None
-        return (folder, *((s.st_ino, s.st_size, s.st_mtime_ns) for s in files))
+        return (folder, *((s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns) for s in files))
 
-    def _look(self, name: str) -> Shared | str:
-        stamp = self._stamp(name)
-        if stamp is None:
-            return "it is gone"
-        with self._lock:
-            before = self._kept.get(name)
-        if before and before[0] == stamp:
-            return before[1]
-        found = read_pack(name)
-        with self._lock:
-            self._kept[name] = (stamp, found)
-        return found
-
-    def get(self, name: str) -> Shared | None:
-        found = self._look(name) if name in self.names else None
-        return found if isinstance(found, Shared) else None
+    def _read(self, name: str) -> tuple[tuple | None, Shared | str]:
+        """The Knowledge Pack with the stamp of the files it was read from; a
+        change while it is read means reading it again."""
+        for _ in range(3):
+            stamp = self._stamp(name)
+            if stamp is None:
+                return None, "it is gone"
+            found = read_pack(name)
+            if self._stamp(name) == stamp:
+                return stamp, found
+        return None, "it is being changed"
 
     def packs(self) -> list[Shared]:
-        found = [p for p in map(self.get, self.names) if p is not None]
-        return sorted(found, key=lambda p: (p.title.casefold(), p.name))
+        """What is shared at this moment."""
+        stopped = []
+        with self._lock:
+            for name, shared in list(self._shared.items()):
+                if self._stamp(name) == self._stamps[name]:
+                    continue
+                stamp, found = self._read(name)
+                if (isinstance(found, Shared) and found.content == shared.content and found.path == shared.path):
+                    self._stamps[name] = stamp
+                else:
+                    del self._shared[name]
+                    stopped.append(shared.title)
+            now = list(self._shared.values())
+        for title in stopped:
+            if self.on_stop:
+                self.on_stop(title)
+        return sorted(now, key=lambda p: (p.title.casefold(), p.name))
 
-    def state(self) -> tuple:
-        """Changes whenever what is shared changes, so an answer kept from
-        before is not shown after."""
-        return tuple((name, self._stamp(name)) for name in self.names)
+    def get(self, name: str) -> Shared | None:
+        return next((p for p in self.packs() if p.name == name), None)
+
+    def state(self) -> tuple[str, ...]:
+        """What is shared, by name. A name never comes back once it is gone,
+        so the same state before and after some work means that all of it
+        was done on what is shared."""
+        return tuple(p.name for p in self.packs())
 
 
 def read_topic(shared: Shared, document: str) -> list[str] | None:
@@ -213,16 +242,21 @@ def read_topic(shared: Shared, document: str) -> list[str] | None:
 # --------------------------------------------------------------- searching
 
 class Answer:
-    def __init__(self, hits: list[dict], omitted: list[str], failed: bool = False):
-        self.hits = hits            # pack, title, document, paragraphs
+    def __init__(self, hits: list[dict], omitted: list[str], failed: bool = False, state: tuple | None = None):
+        self.hits = hits            # pack (Shared), title, document, cited, url, partway, paragraphs
         self.omitted = omitted      # titles of the Knowledge Packs not searched this time
         self.failed = failed
+        self.state = state          # Library.state() when the search began; None when nothing was read
 
 
 def look_up(library: Library, embed_query, resident, question: str) -> Answer:
     """The passages closest to the question, the same ones as in a search of
-    all Knowledge Packs over Gopher. No chat model has a part in it."""
+    all Knowledge Packs over Gopher. No chat model has a part in it. Every hit
+    carries its Knowledge Pack, so that its source, license and links cannot
+    come from another one; whether the answer still holds is for the caller to
+    see from its state."""
     shared = {p.name: p for p in library.packs()}
+    state = tuple(shared)
     stores = {}
     try:
         for name, p in shared.items():
@@ -230,23 +264,17 @@ def look_up(library: Library, embed_query, resident, question: str) -> Answer:
         closest = knowledgesearch.closest(embed_query, question, {n: p.title for n, p in shared.items()},
                                           stores, resident)
         if closest is None:
-            return Answer([], [])
+            return Answer([], [], state=state)
         per_group, omitted, _, _ = closest
         hits = []
         for hit in doc.interleave(per_group)[:knowledgesearch.KNOWLEDGE_HITS]:
             p, document = shared[hit["collection"]], hit["doc"]
-            if document not in p.titles:            # not there when this Knowledge Pack was checked
+            if document not in p.titles:            # replaced since; the state shows it
                 continue
-            short = doc.short_answer(stores[p.name], document)
-            if short is not None and hit["ord"] <= short["last"]:
-                paragraphs = short["text"].split(doc.PARAGRAPH)
-            else:
-                paragraphs = doc.paragraphs(doc.finish_sentence(stores[p.name], hit))
-                if hit["ord"] and paragraphs:           # steps 1 and 2 may be in the part before this one
-                    paragraphs[0] = "… " + paragraphs[0]
-            hits.append({"pack": p.name, "title": p.titles[document], "document": document,
-                         "paragraphs": paragraphs})
-        return Answer(hits, omitted, failed=not per_group)
+            text, cited, url = knowledgesearch.excerpt(stores[p.name], p.manifest, hit)
+            hits.append({"pack": p, "title": p.titles[document], "document": document, "cited": cited,
+                         "url": url, "partway": hit["ord"] > 0, "paragraphs": doc.paragraphs(text)})
+        return Answer(hits, omitted, failed=not per_group, state=state)
     finally:
         for conn in stores.values():
             conn.close()
@@ -343,6 +371,39 @@ class Searches:
             question.done.set()
 
 
+class ResultPages:
+    """The address of a result page is a random word that stands for the
+    question. With the question itself in the address, a browser keeps it in
+    its history, and on a tablet used by a whole class the next pupil reads
+    it there."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._asked: collections.OrderedDict = collections.OrderedDict()
+
+    def add(self, question: str) -> str:
+        word = secrets.token_urlsafe(9)
+        with self._lock:
+            self._forget()
+            self._asked[word] = (question, time.monotonic())
+        return word
+
+    def question(self, word: str) -> str | None:
+        with self._lock:
+            self._forget()
+            if word not in self._asked:
+                return None
+            question = self._asked[word][0]
+            self._asked[word] = (question, time.monotonic())
+            self._asked.move_to_end(word)
+            return question
+
+    def _forget(self) -> None:
+        old = time.monotonic() - RESULT_IDLE
+        while self._asked and (len(self._asked) >= RESULT_PAGES or next(iter(self._asked.values()))[1] < old):
+            self._asked.popitem(last=False)
+
+
 # --------------------------------------------------------------- the pages
 
 CSS = """
@@ -397,7 +458,7 @@ def page(title: str, body: str, lang: str, reload: int | None = None, home: bool
 
 
 def _search_form(question: str = "") -> str:
-    return ('<form action="/search" method="get">\n'
+    return ('<form action="/search" method="post" autocomplete="off">\n'
             f'<label for="q">{escape(tr("Search all Knowledge Packs"))}</label>\n'
             f'<input id="q" name="q" type="search" maxlength="{MAX_QUESTION}" value="{escape(question)}">\n'
             f'<button type="submit">{escape(tr("Search"))}</button>\n</form>\n')
@@ -446,38 +507,55 @@ def topic_page(shared: Shared, document: str, paragraphs: list[str], lang: str) 
     return page(title, body + terms(shared), lang)
 
 
-def results_page(library: Library, question: str, answer: Answer, lang: str) -> str:
+def results_page(question: str, answer: Answer, lang: str) -> str:
     body = f"<h1>{escape(tr('Closest passages'))}</h1>\n{_search_form(question)}"
-    used = {}
-    hits = [(p, hit) for hit in answer.hits if (p := library.get(hit["pack"])) is not None]
     if answer.failed:
         body += _p(tr("Search is not available right now. You can still browse the Knowledge Packs."))
-    elif not hits:
+    elif not answer.hits:
         body += _p(tr("No passages were returned."))
     else:
         body += _p(tr("These are the passages closest to your question. A passage may not answer it."))
     if answer.omitted and not answer.failed:
         body += _p(tr("Not searched this time: {names}").format(names=", ".join(answer.omitted)))
-    for p, hit in hits:
+    used = {}
+    for hit in answer.hits:
+        p = hit["pack"]
         used[p.name] = p
         url = _topic_url(p.name, hit["document"])
-        body += f'<div class="hit">\n<h2{_lang(p)}>{_link(url, hit["title"])}</h2>\n<div{_lang(p)}>\n'
-        body += "".join(_p(text) for text in hit["paragraphs"])
-        body += f"</div>\n{_p(p.title, 'small')}<p>{_link(url, tr('Read the complete topic'))}</p>\n</div>\n"
-    return page(question, body + "".join(terms(p) for p in used.values()), lang)
+        whole = f"<p>{_link(url, tr('Read the complete topic'))}</p>\n"
+        paragraphs = hit["paragraphs"]
+        body += f'<div class="hit">\n<h2{_lang(p)}>{_link(url, hit["title"])}</h2>\n'
+        if hit["partway"] and paragraphs:           # the steps before it may be the ones that matter most
+            body += _p(tr("This passage starts partway through the topic.")) + whole
+            paragraphs = ["… " + paragraphs[0], *paragraphs[1:]]
+        body += f"<div{_lang(p)}>\n" + "".join(_p(text) for text in paragraphs) + "</div>\n"
+        body += _p(f"{p.title}: {hit['cited']}", "small")
+        if hit["url"]:
+            body += _p(tr("Source: {url}").format(url=hit["url"]), "small")
+        body += ("" if hit["partway"] else whole) + "</div>\n"
+    return page(tr("Closest passages"), body + "".join(terms(p) for p in used.values()), lang)
 
 
 def waiting_page(question: str, before: int, lang: str) -> str:
     body = f"<h1>{escape(tr('Searching...'))}</h1>\n{_p(question)}"
     if before:
         body += _p(tr("Searches before yours: {count}").format(count=before))
-    body += _p(tr("This page shows the result by itself. You can also browse the Knowledge Packs meanwhile."))
+    body += _p(tr("The result appears by itself. You can browse the Knowledge Packs meanwhile."))
     return page(tr("Searching..."), body, lang, reload=RELOAD)
 
 
 def note_page(title: str, text: str, lang: str, question: str | None = None) -> str:
     body = f"<h1>{escape(title)}</h1>\n{_p(text)}"
     return page(title, body + (_search_form(question) if question is not None else ""), lang)
+
+
+def _asked(form: str) -> str:
+    """The question in a sent form, on one line."""
+    try:
+        asked = parse_qs(form, max_num_fields=5).get("q", [""])[0]
+    except ValueError:
+        return ""
+    return " ".join("".join(c if c.isprintable() else " " for c in asked).split())[:MAX_QUESTION].strip()
 
 
 def language(header: str | None) -> str | None:
@@ -509,6 +587,19 @@ class Handler(BaseHTTPRequestHandler):
 
     do_HEAD = do_GET
 
+    def do_POST(self):
+        """The search form. It leads on to the page of its result, so that
+        going back or reloading does not ask to send the form again."""
+        try:
+            length = int(self.headers.get("Content-Length", ""))
+        except ValueError:
+            length = -1
+        if urlsplit(self.path).path != "/search" or not 0 <= length <= MAX_FORM:
+            return self.send_error(400)
+        question = _asked(self.rfile.read(length).decode("utf-8", "replace"))
+        self.close_connection = True
+        self._send(303, "", "/found/" + self.server.results.add(question) if question else "/search")
+
     def _answer(self, lang: str) -> tuple[int, str]:
         library = self.server.library
         missing = 404, tr("Not found"), tr("There is no such page here.")
@@ -519,52 +610,59 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/":
             return 200, home_page(library, lang)
         if url.path == "/search":
-            return self._search(url.query, lang)
+            return 200, note_page(tr("Search"), tr("Type a question"), lang, question="")
         parts = [unquote(part) for part in url.path.split("/")[1:]]
+        if parts[0] == "found" and len(parts) == 2:
+            question = self.server.results.question(parts[1])
+            if question is None:
+                return 404, note_page(tr("Search"), tr("This result is no longer kept. Type the question again."),
+                                      lang, question="")
+            return self._found(question, lang)
         if parts[0] == "pack" and len(parts) in (2, 3):
             shared = library.get(parts[1])
             if shared is not None and len(parts) == 2:
                 return 200, pack_page(shared, lang)
             paragraphs = read_topic(shared, parts[2]) if shared is not None else None
-            if paragraphs:
+            if paragraphs and library.get(parts[1]) is shared:      # still that one after reading
                 return 200, topic_page(shared, parts[2], paragraphs, lang)
         return missing[0], note_page(*missing[1:], lang)
 
-    def _search(self, query: str, lang: str) -> tuple[int, str]:
-        try:
-            asked = parse_qs(query, max_num_fields=5).get("q", [""])[0]
-        except ValueError:
-            asked = ""
-        question = " ".join("".join(c if c.isprintable() else " " for c in asked).split())[:MAX_QUESTION].strip()
-        if not question:
-            return 200, note_page(tr("Search"), tr("Type a question"), lang, question="")
-        searches = self.server.searches
-        try:
-            found = searches.ask(question, self.server.library.state(), self.client_address[0])
-        except Full:
-            return 503, note_page(tr("Many people are searching"),
-                                  tr("Try again in a moment. You can still browse the Knowledge Packs."),
-                                  lang, question=question)
-        if found.done.wait(ANSWER_WAIT):
-            return 200, results_page(self.server.library, question, found.answer, lang)
-        return 200, waiting_page(question, searches.before(found), lang)
+    def _found(self, question: str, lang: str) -> tuple[int, str]:
+        library, searches = self.server.library, self.server.searches
+        until = time.monotonic() + ANSWER_WAIT
+        while True:
+            try:
+                found = searches.ask(question, library.state(), self.client_address[0])
+            except Full:
+                return 503, note_page(tr("Many people are searching"),
+                                      tr("Try again in a moment. You can still browse the Knowledge Packs."),
+                                      lang, question=question)
+            if not found.done.wait(max(0.0, until - time.monotonic())):
+                return 200, waiting_page(question, searches.before(found), lang)
+            answer = found.answer
+            if answer.state is None or answer.state == library.state():
+                return 200, results_page(question, answer, lang)
+            # A Knowledge Pack stopped being shared while this was looked up.
+            # What is shared only gets less, so this ends.
 
-    def _send(self, status: int, text: str) -> None:
+    def _send(self, status: int, text: str, location: str | None = None) -> None:
         data = text.encode("utf-8", "replace")
         self.send_response(status)
+        if location:
+            self.send_header("Location", location)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Content-Security-Policy", POLICY)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("Cache-Control", "no-store")       # what one pupil asked is not for the next on the same tablet
+        self.send_header("Cache-Control", "no-store")
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(data)
 
     def send_error(self, code, message=None, explain=None):
         """What http.server answers by itself: a bad request, or a method
-        other than GET and HEAD."""
+        other than GET, HEAD and POST."""
         self.close_connection = True
         self._send(code, "<!DOCTYPE html>\n<title>AI-2</title>\n<p>Not possible here.</p>\n")
 
@@ -584,7 +682,16 @@ class Server(socketserver.ThreadingTCPServer):
         self.library = library
         self._free = threading.BoundedSemaphore(CONNECTIONS)
         super().__init__(address, Handler)
+        self.results = ResultPages()
+        self._looked = time.monotonic()
         self.searches = Searches(lambda question: look_up(library, embed_query, resident, question))
+
+    def service_actions(self):
+        """Called twice a second or so: the person at the computer hears that
+        a Knowledge Pack is no longer shared without anybody opening a page."""
+        if time.monotonic() - self._looked >= LOOK_EVERY:
+            self.library.packs()
+            self._looked = time.monotonic()
 
     def process_request(self, request, client_address):
         self._free.acquire()

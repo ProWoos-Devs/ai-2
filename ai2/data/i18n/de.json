@@ -414,10 +414,12 @@
   "No Knowledge Packs are shared here now.": "Zurzeit werden hier keine Wissenspakete geteilt.",
   "Search is not available right now. You can still browse the Knowledge Packs.": "Die Suche ist gerade nicht verfügbar. Du kannst die Wissenspakete weiterhin ansehen.",
   "Searching...": "Suche läuft...",
-  "Searches before yours: {count}": "Suchen vor deiner: {count}",
-  "This page shows the result by itself. You can also browse the Knowledge Packs meanwhile.": "Diese Seite zeigt das Ergebnis von selbst. Du kannst dir inzwischen die Wissenspakete ansehen.",
+  "Searches before yours: {count}": "Suchanfragen vor deiner Anfrage: {count}",
   "Not found": "Nicht gefunden",
   "There is no such page here.": "Diese Seite gibt es hier nicht.",
   "Many people are searching": "Viele suchen gerade",
-  "Try again in a moment. You can still browse the Knowledge Packs.": "Versuche es gleich noch einmal. Du kannst die Wissenspakete weiterhin ansehen."
+  "Try again in a moment. You can still browse the Knowledge Packs.": "Versuche es gleich noch einmal. Du kannst die Wissenspakete weiterhin ansehen.",
+  "The result appears by itself. You can browse the Knowledge Packs meanwhile.": "Das Ergebnis erscheint automatisch. In der Zwischenzeit kannst du dir die Wissenspakete ansehen.",
+  "This passage starts partway through the topic.": "Diese Textstelle beginnt mitten im Thema.",
+  "This result is no longer kept. Type the question again.": "Dieses Ergebnis wird nicht mehr aufbewahrt. Gib die Frage noch einmal ein."
 }

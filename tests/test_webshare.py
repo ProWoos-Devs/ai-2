@@ -7,7 +7,7 @@ import re
 import sqlite3
 import threading
 import time
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 import pytest
 import yaml
@@ -24,7 +24,7 @@ def add_pack(name, topics, title=None, **more):
     conn = doc.open_store(doc.index_path(name))
     doc.set_store_model(conn, "nomic-embed-text-v1.5", 8)
     for document, parts in topics.items():
-        doc.add_document(conn, document, document, parts, [vec(p) for p in parts], words=9, pages=[(1, 1)] * len(parts))
+        doc.add_document(conn, document, document, parts, [vec(p) for p in parts], words=9)
     conn.close()
     manifest = {"id": name, "title": title or name, "version": "2026-12-01", "license": "MIT",
                 "attribution": "Made by somebody.", "format": 1, "languages": ["en"], **more}
@@ -69,6 +69,22 @@ class Site:
     def __exit__(self, *exc):
         self.server.shutdown()
         self.server.server_close()
+
+    def search(self, question, lang="en"):
+        """The form sent, and the page it leads to: (status, page)."""
+        return self.get(self.found(question), lang)
+
+    def found(self, question):
+        c = http.client.HTTPConnection(*self.server.server_address, timeout=20)
+        try:
+            c.request("POST", "/search", body=urlencode({"q": question}),
+                      headers={"Content-Type": "application/x-www-form-urlencoded"})
+            r = c.getresponse()
+            r.read()
+            assert r.status == 303
+            return r.headers["Location"]
+        finally:
+            c.close()
 
     def ask(self, path, method="GET", lang="en"):
         c = http.client.HTTPConnection(*self.server.server_address, timeout=20)
@@ -124,7 +140,7 @@ def test_the_pages_speak_the_language_of_the_browser(packs):
 
 def test_search_gives_the_passages_and_no_model_has_a_part(packs):
     with Site() as site:
-        status, page = site.get("/search?q=" + quote("How do I cool a burn?"))
+        status, page = site.search("How do I cool a burn?")
     assert status == 200 and "Cool a burn under running water." in page
     assert 'href="/pack/first-aid/burns.txt"' in page and "http-equiv" not in page
     assert "secret" not in page
@@ -133,14 +149,63 @@ def test_search_gives_the_passages_and_no_model_has_a_part(packs):
 def test_a_passage_from_the_middle_of_a_topic_shows_that_it_is_one(packs):
     add_pack("steps", {"boil.txt": ["Boiling\n\n1. Fill the pot.", "2. Heat the water."]})
     with Site() as site:
-        assert "<p>… 2. Heat the water.</p>" in site.get("/search?q=water")[1]
-        first = site.get("/search?q=capital")[1]
+        assert "<p>… 2. Heat the water.</p>" in site.search("water")[1]
+        first = site.search("capital")[1]
         assert "<p>Spain</p>" in first and "… Spain" not in first
+
+
+def test_results_say_where_they_start_and_where_they_come_from(packs):
+    add_pack("steps", {"boil.txt": ["Boiling\n\n1. Fill the pot.", "2. Heat the water."]}, "Steps",
+             sources=[{"file": "boil.txt", "url": "https://example.org/boil?a=1&b=<2>"}])
+    with Site() as site:
+        page = site.search("water")[1]
+    hit = next(h for h in page.split('<div class="hit">') if "Heat the water" in h)
+    assert hit.index("starts partway") < hit.index("Read the complete topic") < hit.index("… 2. Heat")
+    assert "Steps: boil.txt, part 2 of 2" in hit and "https://example.org/boil?a=1&amp;b=&lt;2&gt;" in hit
+
+
+def test_the_passage_and_its_source_are_the_ones_gopher_shows(packs):
+    """The page showed the topic's short answer where Gopher shows the passage,
+    and left out the source (review of 2026-12-26)."""
+    from ai2 import gopher
+    first = "Conquest\n\nSearch terms, burn, water."
+    add_pack("history", {"peru.txt": [first, "Search terms, burn, water.\n\nSHORT ANSWER\n\nIt was long.\n\nMORE\n\nText."]}, "History",
+             sources=[{"file": "peru.txt", "url": "https://example.org/peru"}])
+    conn = doc.open_store(doc.index_path("history"))
+    assert doc.short_answer(conn, "peru.txt")
+    conn.close()
+    menus = gopher.Menus(gopher.Library(False), lambda model, text: vec(text), "127.0.0.1", 7071)
+    menu = menus.search_all("burn water")
+    with Site() as site:
+        page = site.search("burn water")[1]
+    for text in ("Search terms, burn, water.", "History: peru.txt, part 1 of 2", "https://example.org/peru"):
+        assert text in menu and text in page
+    assert "It was long." not in menu and "It was long." not in page
+
+
+def test_a_question_is_not_in_an_address_or_a_title(packs):
+    """Those are what a browser keeps in its history, on a tablet of a whole class too."""
+    with Site() as site:
+        address = site.found("my private question")
+        assert re.fullmatch(r"/found/[\w-]+", address)
+        page = site.get(address)[1]
+        assert "private" not in re.search("<title>(.*?)</title>", page)[1]
+        assert 'method="post"' in page and 'autocomplete="off"' in page
+        assert "private" not in " ".join(re.findall(r'href="([^"]*)"', page))
+
+
+def test_a_result_page_is_forgotten_after_a_while(packs, monkeypatch):
+    with Site() as site:
+        address = site.found("capital")
+        monkeypatch.setattr(webshare, "RESULT_IDLE", 0.0)
+        status, page = site.get(address)
+        assert status == 404 and "Type the question again" in page and 'name="q"' in page
+        assert site.get("/search")[0] == 200
 
 
 def test_an_empty_question_asks_for_one(packs):
     with Site() as site:
-        assert "Type a question" in site.get("/search?q=+")[1] and site.asked == []
+        assert "Type a question" in site.get(site.found(" "))[1] and site.asked == []
 
 
 # --------------------------------------------------------------- privacy
@@ -152,7 +217,7 @@ def test_documents_of_ones_own_are_never_reached(packs):
                      "/pack/everyday/private.txt", "//pack/my-notes", "/pack/", "/collections", "/pack/a\x00b".replace("\x00", "%00")):
             status, page = site.get(path)
             assert status == 404 and "secret" not in page, path
-        assert "My secret notes" not in site.get("/search?q=secret")[1]
+        assert "My secret notes" not in site.search("secret")[1]
 
 
 def test_a_pack_an_older_ai2_put_documents_into_is_left_out(packs):
@@ -160,12 +225,12 @@ def test_a_pack_an_older_ai2_put_documents_into_is_left_out(packs):
     Packs, so a manifest does not show that everything there may be read."""
     add_own("everyday", "diary.txt", "My secret diary.")
     library = webshare.Library()
-    assert library.names == ["first-aid"] and "diary.txt" in library.held["everyday"]
+    assert library.state() == ("first-aid",) and "diary.txt" in library.held["everyday"]
     with Site() as site:
         assert "everyday" not in site.get("/")[1]
         for path in ("/pack/everyday", "/pack/everyday/diary.txt", "/pack/everyday/spain.txt"):
             assert site.get(path)[0] == 404
-        page = site.get("/search?q=secret+diary")[1]
+        page = site.search("secret diary")[1]
         assert "My secret" not in page and "diary.txt" not in page
 
 
@@ -176,10 +241,10 @@ def test_one_indexed_over_a_topic_of_the_pack_leaves_it_out_too(packs):
 
 def test_a_document_added_while_sharing_takes_the_pack_away(packs):
     with Site() as site:
-        assert "Madrid" in site.get("/search?q=capital")[1]
+        assert "Madrid" in site.search("capital")[1]
         add_own("everyday", "diary.txt", "My secret diary, capital.")
         assert "everyday" not in site.get("/")[1]
-        page = site.get("/search?q=capital")[1]                 # not the answer kept from before
+        page = site.search("capital")[1]                 # not the answer kept from before
         assert "Madrid" not in page and "secret" not in page
         assert site.get("/pack/everyday/spain.txt")[0] == 404
 
@@ -188,6 +253,87 @@ def test_a_pack_installed_while_sharing_is_not_shared_by_itself(packs):
     with Site() as site:
         add_pack("later", {"a.txt": ["Later"]})
         assert site.get("/pack/later")[0] == 404 and "later" not in site.get("/")[1]
+
+
+def replace(name, *args, **more):
+    pack_dir = pathlib.Path(doc.index_path(name)).parent
+    pack_dir.rename(pack_dir.with_name(".old-" + name))
+    add_pack(name, *args, **more)
+
+
+def test_another_pack_under_the_same_name_is_not_shared(packs):
+    with Site() as site:
+        assert site.get("/pack/first-aid")[0] == 200
+        replace("first-aid", {"burns.txt": ["Sums\n\nThe capital of sums."], "sums.txt": ["Sums"]}, "Basic Math")
+        assert "Basic Math" not in site.get("/")[1] and "/pack/first-aid" not in site.get("/")[1]
+        for path in ("/pack/first-aid", "/pack/first-aid/burns.txt", "/pack/first-aid/sums.txt"):
+            assert site.get(path)[0] == 404
+        page = site.search("capital")[1]
+        assert "sums" not in page.lower() and "Madrid" in page
+    assert webshare.Library().get("first-aid").title == "Basic Math"        # started again, it is
+
+
+def test_an_update_of_the_same_pack_waits_for_a_new_start_and_the_person_is_told(packs, monkeypatch):
+    monkeypatch.setattr(webshare, "LOOK_EVERY", 0.0)
+    with Site() as site:
+        told = []
+        site.server.library.on_stop = told.append
+        replace("first-aid", {"burns.txt": ["Burns\n\nCool a burn under running water."]}, "First Aid", revision=2)
+        until(lambda: told)                                 # with nobody opening a page
+        assert told == ["First Aid"] and site.get("/pack/first-aid")[0] == 404
+        assert told == ["First Aid"]
+
+
+def test_the_chat_opening_a_new_pack_does_not_stop_it(packs):
+    """AI-2 adds its empty tables to the index of a new Knowledge Pack when it
+    first opens it for writing: other bytes, the same content."""
+    for table in ("checkpoint_parts", "index_checkpoints", "index_fingerprints"):
+        with sqlite3.connect(doc.index_path("everyday")) as conn:
+            conn.execute(f"DROP TABLE {table}")
+        conn.close()
+    library = webshare.Library()
+    before = library._stamps["everyday"]
+    doc.open_store(doc.index_path("everyday")).close()
+    assert library._stamp("everyday") != before
+    assert library.state() == ("everyday", "first-aid")
+
+
+@pytest.mark.parametrize("title,revision", [("Basic Math", 1), ("First Aid", 2)])
+def test_a_pack_replaced_during_a_search_gives_no_mixed_answer(packs, title, revision):
+    """The answer was looked up in First Aid and shown with the name, license
+    and links of what replaced it (review of 2026-12-26)."""
+    changed = []
+
+    def embed(model_id, text):
+        if not changed:
+            changed.append(True)
+            replace("first-aid", {"burns.txt": ["Sums\n\nAdd the numbers."]}, title, attribution="By another.",
+                    revision=revision)
+        return vec(text)
+    with Site(embed) as site:
+        page = site.search("burn water")[1]
+        assert "Cool a burn" not in page and "Add the numbers" not in page
+        assert "By another." not in page and "/pack/first-aid" not in page
+        assert "Madrid" in page and len(site.asked) == 2             # asked again of what is still shared
+
+
+def test_a_pack_replaced_after_the_answer_was_kept(packs):
+    with Site() as site:
+        address = site.found("burn water")
+        assert "Cool a burn" in site.get(address)[1]
+        replace("first-aid", {"burns.txt": ["Sums"]}, "Basic Math")
+        page = site.get(address)[1]
+        assert "Cool a burn" not in page and "Basic Math" not in page
+
+
+def test_starting_moves_no_file_of_an_old_ai2(packs):
+    """0.14 and 0.15 kept one index, which `ai-2 doc` moves to its new place."""
+    root = pathlib.Path(doc.doc_root())
+    (root / "index.sqlite").write_bytes(b"old")
+    before = sorted(str(f) for f in root.rglob("*"))
+    with Site() as site:
+        site.search("capital")
+    assert sorted(str(f) for f in root.rglob("*")) == before
 
 
 def test_a_pack_that_cannot_be_read_is_left_out(packs):
@@ -209,7 +355,7 @@ def test_indexes_are_opened_for_reading_only(packs, monkeypatch):
     before = pathlib.Path(doc.index_path("everyday")).read_bytes()
     with Site() as site:
         assert site.get("/pack/everyday/spain.txt")[0] == 200
-        assert "Madrid" in site.get("/search?q=capital")[1]
+        assert "Madrid" in site.search("capital")[1]
     assert pathlib.Path(doc.index_path("everyday")).read_bytes() == before
 
 
@@ -220,15 +366,15 @@ def test_text_from_a_pack_or_a_question_is_never_markup(packs):
     add_pack("odd", {'a"b<i>.txt': [f"{bad}\n\n{bad} burn"]}, title=bad, attribution=bad, license=bad,
              languages=['"><script>'], sources=[{"file": 'a"b<i>.txt', "url": 'javascript:"<b>'}])
     with Site() as site:
-        pages = [site.get(p)[1] for p in ("/", "/pack/odd", "/pack/odd/" + quote('a"b<i>.txt'), "/search?q=burn",
-                                          "/search?q=" + quote('"><script>x</script>'))]
+        pages = [site.get(p)[1] for p in ("/", "/pack/odd", "/pack/odd/" + quote('a"b<i>.txt'), )]
+        pages += [site.search("burn")[1], site.search('"><script>x</script>')[1]]
     assert all("<script" not in p and "<i>" not in p and "<b>" not in p for p in pages)
     assert "&lt;script&gt;" in pages[2]
 
 
 def test_no_script_and_nothing_from_elsewhere(packs):
     with Site() as site:
-        for path in ("/", "/pack/everyday", "/pack/everyday/spain.txt", "/search?q=capital"):
+        for path in ("/", "/pack/everyday", "/pack/everyday/spain.txt", site.found("capital")):
             status, page, headers = site.ask(path)
             assert not re.search(r"<(script|img|link|iframe)|\son\w+=", page)
             assert all(u.startswith("/") for u in re.findall(r'(?:href|src|action)="([^"]*)"', page))
@@ -240,7 +386,8 @@ def test_only_reading_is_possible(packs):
     with Site() as site:
         status, page, _ = site.ask("/", method="HEAD")
         assert status == 200 and page == ""
-        for method in ("POST", "PUT", "DELETE"):
+        assert site.ask("/", method="POST")[0] == 400 and site.ask("/search", method="POST")[0] in (303, 400)
+        for method in ("PUT", "DELETE"):
             assert site.ask("/", method=method)[0] == 501
 
 
@@ -262,52 +409,52 @@ def slow(monkeypatch):
 
 def test_reading_goes_on_during_a_search_and_the_page_waits(packs, slow):
     with Site(slow) as site:
-        status, page = site.get("/search?q=capital")
+        status, page = site.search("capital")
         assert status == 200 and '<meta http-equiv="refresh"' in page and "Searching" in page
         started = time.monotonic()
         assert site.get("/pack/everyday/spain.txt")[0] == 200
         assert time.monotonic() - started < 5
-        assert "Searches before yours: 1" in site.get("/search?q=burn")[1]
+        assert "Searches before yours: 1" in site.search("burn")[1]
         slow.go.set()
-        until(lambda: "Madrid" in site.get("/search?q=capital")[1])
-        assert "http-equiv" not in site.get("/search?q=capital")[1]
+        until(lambda: "Madrid" in site.search("capital")[1])
+        assert "http-equiv" not in site.search("capital")[1]
 
 
 def test_the_same_question_is_looked_up_once(packs, slow):
     with Site(slow) as site:
-        threads = [threading.Thread(target=site.get, args=(f"/search?q={q}",))
-                   for q in ("capital", "Capital", "+capital++", "CAPITAL") * 5]
+        threads = [threading.Thread(target=site.search, args=(q,))
+                   for q in ("capital", "Capital", " capital  ", "CAPITAL") * 5]
         for t in threads:
             t.start()
         for t in threads:
             t.join()
         slow.go.set()
-        until(lambda: "Madrid" in site.get("/search?q=capital")[1])
+        until(lambda: "Madrid" in site.search("capital")[1])
         assert len(site.asked) == 1
 
 
 def test_a_full_line_says_so_and_reading_goes_on(packs, slow):
     with Site(slow, limit=2, per_reader=9) as site:
-        site.get("/search?q=one")
+        site.search("one")
         until(lambda: site.asked)
-        assert [site.get(f"/search?q={q}")[0] for q in ("two", "three", "four")] == [200, 200, 503]
-        assert "Many people are searching" in site.get("/search?q=four")[1]
-        assert site.get("/search?q=two")[0] == 200              # its place in the line is kept
+        assert [site.search(q)[0] for q in ("two", "three", "four")] == [200, 200, 503]
+        assert "Many people are searching" in site.search("four")[1]
+        assert site.search("two")[0] == 200              # its place in the line is kept
         assert site.get("/")[0] == 200
 
 
 def test_one_device_cannot_fill_the_line(packs, slow):
     with Site(slow, per_reader=1) as site:
-        site.get("/search?q=one")
+        site.search("one")
         until(lambda: site.asked)
-        assert [site.get(f"/search?q={q}")[0] for q in ("two", "three")] == [200, 503]
+        assert [site.search(q)[0] for q in ("two", "three")] == [200, 503]
 
 
 def test_a_question_nobody_waits_for_is_dropped(packs, slow, monkeypatch):
     with Site(slow) as site:
-        site.get("/search?q=one")
+        site.search("one")
         until(lambda: site.asked)
-        site.get("/search?q=two")
+        site.search("two")
         monkeypatch.setattr(webshare, "ABANDONED", 0.0)
         slow.go.set()
         until(lambda: site.server.searches._now is None and not site.server.searches._line)
@@ -323,9 +470,9 @@ def test_a_search_that_fails_is_said_and_tried_again(packs, monkeypatch):
             raise RuntimeError("the embedding server did not start")
         return vec(text)
     with Site(embed) as site:
-        assert "Search is not available right now" in site.get("/search?q=capital")[1]
+        assert "Search is not available right now" in site.search("capital")[1]
         broken[0] = False
-        assert "Madrid" in site.get("/search?q=capital")[1]
+        assert "Madrid" in site.search("capital")[1]
 
 
 def test_a_search_that_breaks_does_not_end_the_others(packs, monkeypatch):
@@ -333,8 +480,8 @@ def test_a_search_that_breaks_does_not_end_the_others(packs, monkeypatch):
     monkeypatch.setattr(webshare, "look_up", lambda library, embed, resident, q:
                         1 / 0 if q == "bad" else find(library, embed, resident, q))
     with Site() as site:
-        assert "not available" in site.get("/search?q=bad")[1]
-        assert "Madrid" in site.get("/search?q=capital")[1]
+        assert "not available" in site.search("bad")[1]
+        assert "Madrid" in site.search("capital")[1]
 
 
 # ------------------------------------------------- the address and the command

@@ -89,9 +89,10 @@ ai-2 share
 It prints the address to open on the other devices, for example `http://192.168.1.20:7080/`, and the names of the Knowledge Packs it shares. If the computer has more than one network address, it lists them and you pick one with `--host ADDRESS`. The first page has a search box and the list of Knowledge Packs, and every topic opens as one page to read.
 
 - **Who can read them:** everyone who can reach that address, without a password. On a shared Wi-Fi, that is everyone on it.
-- **What is shared:** the Knowledge Packs that were installed when you started it, and nothing else. Your own documents, your chats and the AI model cannot be reached from these pages. AI-2 up to 0.39.0 let you add documents of your own to an installed Knowledge Pack; one that holds such documents is left out, and the command says so and how to change it.
+- **What is shared:** the Knowledge Packs that were installed when you started it, as they were then, and nothing else. One that you update, replace or remove meanwhile stops being shared, and the command says so; start it again to share the new one. Your own documents, your chats and the AI model cannot be reached from these pages. AI-2 up to 0.39.0 let you add documents of your own to an installed Knowledge Pack; one that holds such documents is left out, and the command says so and how to change it.
 - **When:** only while the command runs. It never starts by itself, and Ctrl-C ends it.
 - **Searching:** one search at a time, so that reading stays quick for everybody. When several people search, the page says how many searches come first and shows the result by itself. A question somebody already asked is answered at once.
+- **On a tablet several people use:** the browser's history shows that a search was made, not what was asked. The question can be read again on the result page itself, through the Back button, until that page has been left alone for about ten minutes or sharing stops.
 
 ## Reading them over Gopher
 

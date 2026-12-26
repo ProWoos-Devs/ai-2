@@ -969,7 +969,9 @@ def cmd_share(args) -> int:
     if problem:
         print(f"error: {problem}", file=sys.stderr)
         return 1
-    library = webshare.Library()
+    library = webshare.Library(on_stop=lambda title: print(
+        f"No longer shared: {title}. It was changed or removed. To share it as it is now, stop with Ctrl-C "
+        "and start again.", flush=True))
     for name, reason in library.held.items():
         print(f"Not shared: {name}, because {reason}.", file=sys.stderr)
         if packmod.local_documents(name):
