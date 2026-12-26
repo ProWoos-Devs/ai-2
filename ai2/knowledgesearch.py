@@ -21,7 +21,10 @@ def closest(embed_query, query: str, titles: dict, stores: dict, resident=None
     question vector was computed with, (the vector, the sum of the scores
     of the parts read, how many parts). None when no Knowledge Pack here has
     anything in it. `resident()` names the embedding model loaded now."""
-    models = {name: doc.store_model(conn) for name, conn in stores.items()}
+    # By collection name, whatever order the caller lists them in: where two
+    # groups cannot be weighed against each other the first one goes first, and
+    # the same question has to find the same topics everywhere.
+    models = {name: doc.store_model(stores[name]) for name in sorted(stores)}
     usable = {name: model for name, model in models.items() if model and doc.list_documents(stores[name])}
     if not usable:
         return None

@@ -132,7 +132,8 @@ def read_pack(name: str) -> Shared | str:
             rows = conn.execute("SELECT docs.name, docs.path, chunks.text FROM docs LEFT JOIN chunks "
                                 "ON chunks.doc_id = docs.id AND chunks.ord = 0").fetchall()
             content = hashlib.sha256(repr((sorted(manifest.items(), key=repr), doc.store_model(conn))).encode())
-            for row in conn.execute("SELECT docs.name, docs.path, chunks.ord, chunks.text, chunks.vec FROM docs "
+            for row in conn.execute("SELECT docs.name, docs.path, docs.chunks, chunks.ord, chunks.text, "
+                                    "chunks.vec, chunks.page, chunks.page_end FROM docs "
                                     "LEFT JOIN chunks ON chunks.doc_id = docs.id ORDER BY docs.name, chunks.ord"):
                 content.update(repr(row).encode())
     except sqlite3.Error as exc:

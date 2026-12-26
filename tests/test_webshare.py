@@ -183,6 +183,27 @@ def test_the_passage_and_its_source_are_the_ones_gopher_shows(packs):
     assert "It was long." not in menu and "It was long." not in page
 
 
+def test_two_search_models_give_the_topics_in_the_order_of_gopher(packs):
+    """The page lists Knowledge Packs by title and Gopher by name, and with a
+    group too small to weigh that decided the third topic (review of 2026-12-26)."""
+    from ai2 import gopher
+    for name, title, model in (("a-large", "Zebra", "nomic-embed-text-v2-moe"), ("b-small", "Apple", "nomic-embed-text-v1.5")):
+        parts = 60 if name == "a-large" else 3
+        add_pack(name, {f"{name}-{n}.txt": [f"{name} {n} " + "burn " * (n < 3)] for n in range(parts)}, title)
+        conn = doc.open_store(doc.index_path(name))
+        doc.set_store_model(conn, model, 8)
+        conn.close()
+    for name in ("everyday", "first-aid"):
+        doc.remove_collection(name)
+    menu = gopher.Menus(gopher.Library(False), lambda model, text: vec(text), "127.0.0.1", 7071).search_all("burn")
+    with Site() as site:
+        home, page = site.get("/")[1], site.search("burn")[1]
+    assert home.index("Apple") < home.index("Zebra")
+    want = re.findall(r"/doc/[^/]+/(\S+)", menu)
+    assert len(want) == 3 and {w[0] for w in want} == {"a", "b"}
+    assert re.findall(r'<h2[^>]*><a href="/pack/[^/]+/([^"]+)"', page) == want
+
+
 def test_a_question_is_not_in_an_address_or_a_title(packs):
     """Those are what a browser keeps in its history, on a tablet of a whole class too."""
     with Site() as site:
@@ -282,6 +303,14 @@ def test_an_update_of_the_same_pack_waits_for_a_new_start_and_the_person_is_told
         until(lambda: told)                                 # with nobody opening a page
         assert told == ["First Aid"] and site.get("/pack/first-aid")[0] == 404
         assert told == ["First Aid"]
+
+
+def test_a_change_of_page_numbers_alone_counts_too(packs):
+    library = webshare.Library()
+    with sqlite3.connect(doc.index_path("first-aid")) as conn:
+        conn.execute("UPDATE chunks SET page = 42, page_end = 43")
+    conn.close()
+    assert library.state() == ("everyday",)
 
 
 def test_the_chat_opening_a_new_pack_does_not_stop_it(packs):
