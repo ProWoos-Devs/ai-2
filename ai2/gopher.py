@@ -39,14 +39,14 @@ import threading
 import time
 import unicodedata
 
-from . import doc
+from . import doc, knowledgesearch
 from .chatterm import ContextFull, fit_start
 from .i18n import tr
+from .knowledgesearch import KNOWLEDGE_HITS
 
 PORT = 7071                 # 70 needs root; this is the one AI-2 uses by default
 MAX_SELECTOR = 4096         # a client that sends more is not asking a question (a chat line can be a paragraph)
 MAX_HITS = 5
-KNOWLEDGE_HITS = 3          # distinct topics from a search across the Knowledge Packs
 WRAP = 70                   # Gopher menus are read in 80-column clients
 TIMEOUT = 10.0              # a client that opens a socket and says nothing
 WORKERS = 1                 # see Server: one question at a time by default
@@ -186,7 +186,6 @@ GREETINGS = frozenset(" ".join(g.split()) for g in """
     kim jestes
     """.replace("\n", "|").split("|") if g.strip())
 SAFETY_CHOICES = 3
-TOPIC_TITLE = 60            # characters of a topic's first line shown as its title
 FROM_KNOWLEDGE = "knowledge"   # in a saved message's "from": Knowledge Pack passages, no model
 FROM_MEMORY = "memory"         # the model answered after the Knowledge Packs had nothing
 FROM_ROUTE = "route"           # the route engine answered (chatroute), no model
@@ -1289,28 +1288,7 @@ class Menus:
         why, and what was asked. That last one holds, for every search model a
         question vector was computed with, (the vector, the sum of the scores
         of the parts read, how many parts). None when no Knowledge Pack here has anything in it."""
-        models = {name: doc.store_model(conn) for name, conn in stores.items()}
-        usable = {name: model for name, model in models.items() if model and doc.list_documents(stores[name])}
-        if not usable:
-            return None
-        groups = doc.group_by_model(usable)
-        # The model already loaded goes first, which saves loading it again.
-        # What is shown does not depend on it: see per_group below.
-        loaded = self.resident() if self.resident else None
-        found, reason, asked = {}, "", {}
-        for model_id in sorted(groups, key=lambda model: model != loaded):
-            try:
-                vector = self.embed_query(model_id, query)
-            except Exception as exc:               # the embedding server, not the client
-                reason = str(exc)
-                continue
-            tally = [0.0, 0]
-            found[model_id] = doc.closest_documents({name: stores[name] for name in groups[model_id]},
-                                                    vector, top=KNOWLEDGE_HITS, tally=tally)
-            asked[model_id] = (vector, tally[0], tally[1])
-        per_group = [found[model_id] for model_id in groups if model_id in found]
-        omitted = [titles[name] for model_id in groups if model_id not in found for name in groups[model_id]]
-        return per_group, omitted, reason, asked
+        return knowledgesearch.closest(self.embed_query, query, titles, stores, self.resident)
 
     def pack_title(self, name: str) -> str | None:
         """The title of a Knowledge Pack on this computer, by the name of its
@@ -1553,11 +1531,7 @@ class Menus:
         row = stores[hit["collection"]].execute(
             "SELECT chunks.text FROM chunks JOIN docs ON docs.id = chunks.doc_id "
             "WHERE docs.name = ? ORDER BY chunks.ord LIMIT 1", (hit["doc"],)).fetchone()
-        first = next((" ".join(text.split()) for text in str(row[0] if row else "").split("\n") if text.strip()), "")
-        if not first:
-            first = os.path.splitext(hit["doc"])[0].replace("-", " ")
-        elif len(first) > TOPIC_TITLE:
-            first = first[:TOPIC_TITLE - 1].rstrip() + "…"
+        first = knowledgesearch.topic_title(row[0] if row else None, hit["doc"])
         return f"{titles.get(hit['collection'], hit['collection'])}: {first}"
 
     def search_all(self, query: str, local: bool = False) -> str:

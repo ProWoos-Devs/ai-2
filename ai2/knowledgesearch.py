@@ -1,0 +1,55 @@
+"""One question across several Knowledge Packs, and the title of a topic.
+Shared by `ai-2 gopher` and `ai-2 share`, so both find the same passages. It
+knows nothing of the chat, of a protocol, or of what may be shown to whom:
+the caller chooses the stores and opens them."""
+
+from __future__ import annotations
+
+import os
+
+from . import doc
+
+KNOWLEDGE_HITS = 3          # distinct topics from a search across the Knowledge Packs
+TOPIC_TITLE = 60            # characters of a topic's first line shown as its title
+
+
+def closest(embed_query, query: str, titles: dict, stores: dict, resident=None
+            ) -> tuple[list[list[dict]], list[str], str, dict[str, tuple]] | None:
+    """The closest topics of each group of Knowledge Packs (one group per
+    embedding model), the titles of the ones that could not be searched,
+    why, and what was asked. That last one holds, for every search model a
+    question vector was computed with, (the vector, the sum of the scores
+    of the parts read, how many parts). None when no Knowledge Pack here has
+    anything in it. `resident()` names the embedding model loaded now."""
+    models = {name: doc.store_model(conn) for name, conn in stores.items()}
+    usable = {name: model for name, model in models.items() if model and doc.list_documents(stores[name])}
+    if not usable:
+        return None
+    groups = doc.group_by_model(usable)
+    # The model already loaded goes first, which saves loading it again.
+    # What is shown does not depend on it: see per_group below.
+    loaded = resident() if resident else None
+    found, reason, asked = {}, "", {}
+    for model_id in sorted(groups, key=lambda model: model != loaded):
+        try:
+            vector = embed_query(model_id, query)
+        except Exception as exc:               # the embedding server, not the client
+            reason = str(exc)
+            continue
+        tally = [0.0, 0]
+        found[model_id] = doc.closest_documents({name: stores[name] for name in groups[model_id]},
+                                                vector, top=KNOWLEDGE_HITS, tally=tally)
+        asked[model_id] = (vector, tally[0], tally[1])
+    per_group = [found[model_id] for model_id in groups if model_id in found]
+    omitted = [titles[name] for model_id in groups if model_id not in found for name in groups[model_id]]
+    return per_group, omitted, reason, asked
+
+
+def topic_title(first_part: str | None, doc_name: str, limit: int = TOPIC_TITLE) -> str:
+    """The topic's first line, which is its title in every Knowledge Pack of
+    the catalog; the name of the file stands in for a document that begins
+    with none."""
+    first = next((" ".join(text.split()) for text in str(first_part or "").split("\n") if text.strip()), "")
+    if not first:
+        return os.path.splitext(doc_name)[0].replace("-", " ")
+    return first if len(first) <= limit else first[:limit - 1].rstrip() + "…"

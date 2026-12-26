@@ -854,6 +854,31 @@ def _chat_remote(args, cfg: dict) -> int:
             speaker.close()
 
 
+def _question_embedder(hw, wait: int, idle_timeout: int):
+    """embed_query(model_id, text) for the servers that search Knowledge Packs."""
+    from . import doc as docmod
+
+    def embed_query(model_id, text):
+        """The question's vector, from the server for this model, started or
+        swapped in when needed (one port, so Knowledge Packs built with two
+        models take turns). Asked for every question: a server remembered from
+        an earlier one may have stopped since."""
+        model = runner._catalog_entry(model_id)
+        if model is None:
+            raise RuntimeError(f"{model_id} is not in this AI-2's catalog")
+        if runtime.find_model_file(model["file"]) is None:
+            raise RuntimeError(f"{model['label']} is not downloaded here")
+        url = _ensure_embed(hw, model, wait, idle_timeout=idle_timeout)
+        if url is None:
+            raise RuntimeError("the embedding server is busy or did not start")
+        return docmod.EmbedClient(url, model).embed_query(text)
+    return embed_query
+
+
+def _resident_embedder() -> str | None:
+    return (_loaded_embedders() or [None])[0]
+
+
 def cmd_gopher(args) -> int:
     """`ai-2 gopher`: serve the Knowledge Packs over Gopher, so any machine on
     the network can ask them without AI-2 on it."""
@@ -883,30 +908,15 @@ def cmd_gopher(args) -> int:
         system = {"role": "system", "content": persona.system_prompt(model["label"])}
         return LocalReply(url, [system] + history)
 
-    def embed_query(model_id, text):
-        """The question's vector, from the server for this model, started or
-        swapped in when needed (one port, so Knowledge Packs built with two
-        models take turns). Asked for every question: a server remembered from
-        an earlier one may have stopped since."""
-        model = runner._catalog_entry(model_id)
-        if model is None:
-            raise RuntimeError(f"{model_id} is not in this AI-2's catalog")
-        if runtime.find_model_file(model["file"]) is None:
-            raise RuntimeError(f"{model['label']} is not downloaded here")
-        url = _ensure_embed(hw, model, args.wait, idle_timeout=0)
-        if url is None:
-            raise RuntimeError("the embedding server is busy or did not start")
-        return docmod.EmbedClient(url, model).embed_query(text)
-
     advertise = args.advertise
     if advertise is None:
         advertise = args.host if args.host not in ("0.0.0.0", "::") else socket.gethostname()
     try:
-        server = gopher.serve(embed_query, host=args.host, port=args.port,
+        server = gopher.serve(_question_embedder(hw, args.wait, 0), host=args.host, port=args.port,
                               everything=args.all, advertise=advertise, workers=args.workers,
                               chat_reply=chat_reply, chat_store=Store(),
                               chat_budget=context * CHARS_PER_CONTEXT_TOKEN,
-                              resident=lambda: (_loaded_embedders() or [None])[0])
+                              resident=_resident_embedder)
     except OSError as exc:
         print(f"error: cannot listen on {args.host}:{args.port} ({exc})", file=sys.stderr)
         return 1
@@ -934,6 +944,71 @@ def cmd_gopher(args) -> int:
         server.server_close()
         if args.for_chat:
             serverstate.clear_server(serverstate.GOPHER)
+    return 0
+
+
+def cmd_share(args) -> int:
+    """`ai-2 share`: the Knowledge Packs as web pages for the devices on the
+    local network that have only a browser, until Ctrl-C."""
+    from . import pack as packmod
+    from . import webshare
+    host = args.host
+    if host is None:
+        found = webshare.addresses()
+        if not found:
+            print("This computer has no address on a local network. Connect it to the Wi-Fi or by cable, "
+                  "then run this again.", file=sys.stderr)
+            return 1
+        if len(found) > 1:
+            print("This computer has more than one network address. Choose the one to share on:", file=sys.stderr)
+            for card, address in found:
+                print(f"  ai-2 share --host {address}      ({card})", file=sys.stderr)
+            return 1
+        host = found[0][1]
+    problem = webshare.address_problem(host)
+    if problem:
+        print(f"error: {problem}", file=sys.stderr)
+        return 1
+    library = webshare.Library()
+    for name, reason in library.held.items():
+        print(f"Not shared: {name}, because {reason}.", file=sys.stderr)
+        if packmod.local_documents(name):
+            known = (packmod.manifest_of(name) or {}).get("id")
+            if packmod.catalog_entry(str(known)):
+                again = f"ai-2 knowledge install {known}" + (f" --as {name}" if name != known else "")
+                print("  To share it, install it again; your documents are moved to a collection of your own:\n"
+                      f"    {again}", file=sys.stderr)
+            else:
+                print("  To share it, take each of your documents out of it (the files themselves stay):\n"
+                      f"    ai-2 doc forget DOCUMENT --in {name}", file=sys.stderr)
+    packs = library.packs()
+    if not packs:
+        print("There is no Knowledge Pack to share. See which ones there are with:  ai-2 knowledge available",
+              file=sys.stderr)
+        return 1
+    try:
+        server = webshare.serve(host, args.port, library,
+                                _question_embedder(detect(), args.wait, webshare.SEARCH_IDLE), _resident_embedder)
+    except (OSError, OverflowError) as exc:
+        print(f"error: cannot listen on {host}:{args.port} ({exc})", file=sys.stderr)
+        return 1
+    try:
+        print(f"Sharing {len(packs)} Knowledge Pack{'s' if len(packs) != 1 else ''}:")
+        for p in packs:
+            print(f"  {p.title}")
+        print(f"\nOpen this address in the browser of a device on the same network:\n\n"
+              f"  http://{host}:{server.server_address[1]}/\n")
+        if host.startswith("127."):
+            print("Only this computer can reach that address.")
+        else:
+            print("Everyone who can reach that address can read these Knowledge Packs, without a password.")
+        print("Your own documents and your chats are not shared.")
+        print("Stop with Ctrl-C.", flush=True)
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nStopped. Nothing is shared now.")
+    finally:
+        server.server_close()
     return 0
 
 
@@ -1705,6 +1780,13 @@ def main(argv: list[str] | None = None) -> int:
     p_go.add_argument("--wait", type=int, default=180, help="seconds to wait for the embedding server")
     p_go.add_argument("--for-chat", action="store_true", help=argparse.SUPPRESS)   # started by `ai-2 chat`
     p_go.set_defaults(func=cmd_gopher)
+
+    p_sh = sub.add_parser("share", help="share the Knowledge Packs as web pages with phones and computers on the network")
+    p_sh.add_argument("--host", metavar="ADDRESS", help="this computer's address on the network to share on "
+                      "(default: found by itself when there is only one)")
+    p_sh.add_argument("--port", type=int, default=7080, help="port (default 7080)")
+    p_sh.add_argument("--wait", type=int, default=180, help="seconds to wait for the search model")
+    p_sh.set_defaults(func=cmd_share)
 
     p_docs.set_defaults(func=cmd_doc)
 

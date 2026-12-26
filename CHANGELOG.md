@@ -2,6 +2,11 @@
 
 All notable changes to AI-2: the `ai-2` tool (semantic versions, matching the `ai-2` pacman package) and the AI-2 ISO (date snapshots, `artix-ai2-runit-YYYYMMDD-x86_64.iso`, each tagged `iso-YYYYMMDD` in git at the commit it was built from). Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+- **`ai-2 share`: the Knowledge Packs in any browser on the network.** A phone, a tablet or another computer opens the address the command prints and can read every installed Knowledge Pack and search them, with nothing to install and no internet. The pages are plain HTML without scripts, read-only, in English, Spanish or German after the browser's language, with the source and license under every topic. AI-2 Chat (Gopher) stays AI-2's own way to read and ask; these pages have no chat and no AI model. It listens on one address of the local network, names the Knowledge Packs it shares, says that everyone who can reach the address can read them, and runs only until Ctrl-C. Your own documents are never shared, and a Knowledge Pack that also holds documents of yours, which AI-2 up to 0.39.0 allowed, is left out whole. Searches wait in one line while reading goes on, and a question asked twice is looked up once. The Spanish and German text has not been read by a person.
+
 ## [0.41.1] - 2026-12-23
 
 ### Fixed

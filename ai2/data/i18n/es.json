@@ -406,5 +406,18 @@
   "Ask the AI model anyway": "Preguntar al modelo de IA de todos modos",
   "To see every Knowledge Pack there is, open Applications > AI-2 > Knowledge Packs.": "Para ver todos los Paquetes de Conocimiento que hay, abre Aplicaciones > AI-2 > Paquetes de Conocimiento.",
   "These Knowledge Packs may be relevant to your question. They are not on this computer, and getting one needs an internet connection. Open Applications > AI-2 > Knowledge Packs, or type its line in a terminal:": "Estos Paquetes de Conocimiento pueden servir para tu pregunta. No están en este ordenador, y para conseguir uno hace falta conexión a internet. Abre Aplicaciones > AI-2 > Paquetes de Conocimiento, o escribe su línea en una terminal:",
-  "Back to the conversation": "Volver a la conversación"
+  "Back to the conversation": "Volver a la conversación",
+  "All Knowledge Packs": "Todos los Paquetes de Conocimiento",
+  "These pages come from a computer with AI-2 on this network.": "Estas páginas vienen de un ordenador con AI-2 en esta red.",
+  "Search all Knowledge Packs": "Buscar en todos los Paquetes de Conocimiento",
+  "Browse Knowledge Packs": "Explorar los Paquetes de Conocimiento",
+  "No Knowledge Packs are shared here now.": "Ahora no se comparte aquí ningún Paquete de Conocimiento.",
+  "Search is not available right now. You can still browse the Knowledge Packs.": "La búsqueda no está disponible ahora. Puedes seguir explorando los Paquetes de Conocimiento.",
+  "Searching...": "Buscando...",
+  "Searches before yours: {count}": "Búsquedas antes de la tuya: {count}",
+  "This page shows the result by itself. You can also browse the Knowledge Packs meanwhile.": "Esta página muestra el resultado por sí sola. Mientras tanto puedes explorar los Paquetes de Conocimiento.",
+  "Not found": "No encontrado",
+  "There is no such page here.": "Esa página no existe aquí.",
+  "Many people are searching": "Hay muchas personas buscando",
+  "Try again in a moment. You can still browse the Knowledge Packs.": "Inténtalo de nuevo en un momento. Puedes seguir explorando los Paquetes de Conocimiento."
 }

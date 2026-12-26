@@ -406,5 +406,18 @@
   "Ask the AI model anyway": "Das KI-Modell trotzdem fragen",
   "To see every Knowledge Pack there is, open Applications > AI-2 > Knowledge Packs.": "Um alle Wissenspakete zu sehen, die es gibt, öffne Anwendungen > AI-2 > Wissenspakete.",
   "These Knowledge Packs may be relevant to your question. They are not on this computer, and getting one needs an internet connection. Open Applications > AI-2 > Knowledge Packs, or type its line in a terminal:": "Diese Wissenspakete könnten zu deiner Frage passen. Sie sind nicht auf diesem Computer, und um eines zu bekommen, brauchst du eine Internetverbindung. Öffne Anwendungen > AI-2 > Wissenspakete oder tippe seine Zeile in ein Terminal:",
-  "Back to the conversation": "Zurück zur Unterhaltung"
+  "Back to the conversation": "Zurück zur Unterhaltung",
+  "All Knowledge Packs": "Alle Wissenspakete",
+  "These pages come from a computer with AI-2 on this network.": "Diese Seiten kommen von einem Computer mit AI-2 in diesem Netzwerk.",
+  "Search all Knowledge Packs": "Alle Wissenspakete durchsuchen",
+  "Browse Knowledge Packs": "Wissenspakete ansehen",
+  "No Knowledge Packs are shared here now.": "Zurzeit werden hier keine Wissenspakete geteilt.",
+  "Search is not available right now. You can still browse the Knowledge Packs.": "Die Suche ist gerade nicht verfügbar. Du kannst die Wissenspakete weiterhin ansehen.",
+  "Searching...": "Suche läuft...",
+  "Searches before yours: {count}": "Suchen vor deiner: {count}",
+  "This page shows the result by itself. You can also browse the Knowledge Packs meanwhile.": "Diese Seite zeigt das Ergebnis von selbst. Du kannst dir inzwischen die Wissenspakete ansehen.",
+  "Not found": "Nicht gefunden",
+  "There is no such page here.": "Diese Seite gibt es hier nicht.",
+  "Many people are searching": "Viele suchen gerade",
+  "Try again in a moment. You can still browse the Knowledge Packs.": "Versuche es gleich noch einmal. Du kannst die Wissenspakete weiterhin ansehen."
 }

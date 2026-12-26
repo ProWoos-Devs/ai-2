@@ -78,9 +78,24 @@ All three are English and share one embedding model, so installing a second and 
 
 These three are there to show what a pack does. Every other pack comes from the community catalog: `ai-2 knowledge browse` lists them, including First Aid, and installs the ones you pick.
 
-## Reading them from another machine
+## Reading them in a browser, on a phone or another computer
 
-The computer holding the packs can answer for the others. On it:
+One computer with AI-2 can let every phone, tablet and computer on the same network read its Knowledge Packs. Those devices need only a browser, and none of it needs the internet. On the computer with AI-2:
+
+```
+ai-2 share
+```
+
+It prints the address to open on the other devices, for example `http://192.168.1.20:7080/`, and the names of the Knowledge Packs it shares. If the computer has more than one network address, it lists them and you pick one with `--host ADDRESS`. The first page has a search box and the list of Knowledge Packs, and every topic opens as one page to read.
+
+- **Who can read them:** everyone who can reach that address, without a password. On a shared Wi-Fi, that is everyone on it.
+- **What is shared:** the Knowledge Packs that were installed when you started it, and nothing else. Your own documents, your chats and the AI model cannot be reached from these pages. AI-2 up to 0.39.0 let you add documents of your own to an installed Knowledge Pack; one that holds such documents is left out, and the command says so and how to change it.
+- **When:** only while the command runs. It never starts by itself, and Ctrl-C ends it.
+- **Searching:** one search at a time, so that reading stays quick for everybody. When several people search, the page says how many searches come first and shows the result by itself. A question somebody already asked is answered at once.
+
+## Reading them over Gopher
+
+Gopher is AI-2's own way to read and search the Knowledge Packs, in the AI-2 Gopher app and in any Gopher client. The computer holding the packs can answer for the others. On it:
 
 ```
 ai-2 gopher --host 0.0.0.0
