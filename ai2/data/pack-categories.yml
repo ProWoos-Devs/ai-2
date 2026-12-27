@@ -23,6 +23,8 @@ ages:
 categories:
 - code: '01'
   en: Information, computing and communication
+  es: Información, informática y comunicación
+  de: Information, Computer und Kommunikation
 - code: '01.01'
   en: Libraries and archives
 - code: '01.02'
@@ -57,6 +59,8 @@ categories:
   en: Museums and documentary heritage
 - code: '02'
   en: Philosophy
+  es: Filosofía
+  de: Philosophie
 - code: '02.01'
   en: Metaphysics and ontology
 - code: '02.02'
@@ -73,6 +77,8 @@ categories:
   en: Philosophy by period
 - code: '03'
   en: Religion, mythology and belief
+  es: Religión, mitología y creencias
+  de: Religion, Mythologie und Glaube
 - code: '03.01'
   en: Theology and doctrine
 - code: '03.02'
@@ -95,6 +101,8 @@ categories:
   en: Folk belief and new religious movements
 - code: '04'
   en: Social sciences and politics
+  es: Ciencias sociales y política
+  de: Sozialwissenschaften und Politik
 - code: '04.01'
   en: Sociology
 - code: '04.02'
@@ -119,6 +127,8 @@ categories:
   en: Community organization and mutual aid
 - code: '05'
   en: Law
+  es: Derecho
+  de: Recht
 - code: '05.01'
   en: Theory and philosophy of law
 - code: '05.02'
@@ -141,6 +151,8 @@ categories:
   en: Courts and judicial institutions
 - code: '06'
   en: Economics, business and work
+  es: Economía, empresa y trabajo
+  de: Wirtschaft, Unternehmen und Arbeit
 - code: '06.01'
   en: Economic theory
 - code: '06.02'
@@ -165,6 +177,8 @@ categories:
   en: Barter and local exchange
 - code: '07'
   en: Education
+  es: Educación
+  de: Bildung
 - code: '07.01'
   en: Pedagogy and educational theory
 - code: '07.02'
@@ -185,6 +199,8 @@ categories:
   en: Teaching without a school
 - code: 08
   en: Language and literature
+  es: Lengua y literatura
+  de: Sprache und Literatur
 - code: '08.01'
   en: Linguistics
 - code: '08.02'
@@ -211,6 +227,8 @@ categories:
   en: Reading and writing (literacy)
 - code: 09
   en: Arts, entertainment and leisure
+  es: Arte, entretenimiento y ocio
+  de: Kunst, Unterhaltung und Freizeit
 - code: '09.01'
   en: Visual arts
 - code: '09.02'
@@ -237,6 +255,8 @@ categories:
   en: Popular culture, festivals and traditions
 - code: '10'
   en: Sport
+  es: Deporte
+  de: Sport
 - code: '10.01'
   en: Ball sports
 - code: '10.02'
@@ -261,6 +281,8 @@ categories:
   en: Clubs, federations and venues
 - code: '11'
   en: Formal and natural sciences
+  es: Ciencias formales y naturales
+  de: Formal- und Naturwissenschaften
 - code: '11.01'
   en: Mathematics
 - code: '11.02'
@@ -293,6 +315,8 @@ categories:
   en: Ecology and environment
 - code: '12'
   en: Technology, engineering and industry
+  es: Tecnología, ingeniería e industria
+  de: Technik, Ingenieurwesen und Industrie
 - code: '12.01'
   en: Engineering
 - code: '12.02'
@@ -321,6 +345,8 @@ categories:
   en: Radio communication without the Internet
 - code: '13'
   en: Medicine and health
+  es: Medicina y salud
+  de: Medizin und Gesundheit
 - code: '13.01'
   en: Anatomy and physiology
 - code: '13.02'
@@ -353,6 +379,8 @@ categories:
   en: Childbirth and infant care
 - code: '14'
   en: Geography
+  es: Geografía
+  de: Geografie
 - code: '14.01'
   en: Physical geography
 - code: '14.02'
@@ -367,6 +395,8 @@ categories:
   en: Geographic methods
 - code: '15'
   en: Places
+  es: Lugares
+  de: Orte
 - code: '15.01'
   en: Countries and territories
 - code: '15.02'
@@ -385,6 +415,8 @@ categories:
   en: Landmarks and points of interest
 - code: '16'
   en: History
+  es: Historia
+  de: Geschichte
 - code: '16.01'
   en: Historiography
 - code: '16.02'
@@ -413,6 +445,8 @@ categories:
   en: Historical heritage
 - code: '17'
   en: Biography
+  es: Biografía
+  de: Biografie
 - code: '17.01'
   en: Writers
 - code: '17.02'
@@ -443,6 +477,8 @@ categories:
   en: Other people
 - code: '18'
   en: Practical skills and self-reliance
+  es: Habilidades prácticas y autosuficiencia
+  de: Praktische Fertigkeiten und Selbstversorgung
 - code: '18.01'
   en: Food growing in small plots
 - code: '18.02'
