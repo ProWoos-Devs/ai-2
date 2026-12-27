@@ -2,7 +2,7 @@
 
 All notable changes to AI-2: the `ai-2` tool (semantic versions, matching the `ai-2` pacman package) and the AI-2 ISO (date snapshots, `artix-ai2-runit-YYYYMMDD-x86_64.iso`, each tagged `iso-YYYYMMDD` in git at the commit it was built from). Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [0.42.0] - 2026-12-28
 
 ### Added
 - **Share where there is no Wi-Fi: the computer makes a network of its own.** In the Knowledge Packs window, **Share** and **With a Wi-Fi network of its own** start a Wi-Fi network with a new password, with no router and no internet, and show two QR codes, one to join it and one to open the Knowledge Packs. The devices that join reach the Knowledge Packs and nothing else: no internet through the computer, none of its other programs or networks. It ends with **Stop sharing**, with the window, or when the program stops for any reason, is never saved, and the computer goes back to the Wi-Fi network it was on. A Wi-Fi card that cannot do this is said so, with the other ways. It brings one small package, `dnsmasq` (501 KiB to download, 1.1 MiB installed). The Spanish and German text has not been read by a person.
