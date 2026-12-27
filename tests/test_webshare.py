@@ -676,11 +676,13 @@ def test_the_code_is_a_picture_of_the_address_or_nothing(monkeypatch):
     asked = []
 
     def run(cmd, **kwargs):
-        asked.append(cmd)
+        asked.append((cmd, kwargs["input"]))
         return subprocess.CompletedProcess(cmd, 0, stdout=b"\x89PNG", stderr=b"")
     monkeypatch.setattr(webshare.subprocess, "run", run)
     assert webshare.qr_png("http://192.168.1.20:7080/") == b"\x89PNG"
-    assert asked[0][0] == "qrencode" and asked[0][-2:] == ["--", "http://192.168.1.20:7080/"]
+    cmd, given = asked[0]
+    assert cmd[0] == "qrencode" and given == b"http://192.168.1.20:7080/"
+    assert not any("192.168" in part for part in cmd)       # other programs can read those, and it may be a password
 
     def missing(*a, **k):
         raise FileNotFoundError

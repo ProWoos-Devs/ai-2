@@ -14,15 +14,19 @@ from __future__ import annotations
 import os
 import pwd
 import secrets
+import socket
+import threading
 import time
 import uuid
 
 from .i18n import tr
 
 ID = "AI-2 Knowledge Packs"             # own-wifi-guard.sh knows the network by it
-NOTE = "/run/ai2/own-wifi"
+NOTE = "/run/ai2/own-wifi-"             # and the name of the card
+PLACE = "\0ai2-own-wifi"                 # an address in the kernel, see OwnWifi._reserve
 LETTERS = "abcdefghjkmnpqrstuvwxyz23456789"     # none that is easily taken for another
 WAIT = 60.0
+STOP_WAIT = 10.0
 
 NM = "org.freedesktop.NetworkManager"
 ROOT = "/org/freedesktop/NetworkManager"
@@ -34,6 +38,10 @@ ACTIVATED, DEACTIVATED = 2, 4           # states of a connection
 
 class Trouble(Exception):
     """Why there is no network, in words for the person."""
+
+
+class Changed(Trouble):
+    """The Wi-Fi card is not as it was when the person was told what would happen."""
 
 
 class Bus:
@@ -53,7 +61,7 @@ class Bus:
         try:
             out = self.bus.call_sync(NM, path, interface, method,
                                      self.GLib.Variant(signature, args) if signature else None,
-                                     None, self.Gio.DBusCallFlags.NONE, 30000, None)
+                                     None, self.Gio.DBusCallFlags.NONE, 10000, None)
         except self.GLib.Error as exc:
             raise OSError(self.Gio.DBusError.get_remote_error(exc) or "", exc.message) from exc
         return out.unpack()
@@ -86,6 +94,15 @@ def other_ways() -> str:
               "computer and the other devices to it, then choose Share on this network.")
 
 
+def read_card(bus, path: str) -> Card | None:
+    """The card as it is now, None when it cannot be used."""
+    if bus.get(path, NM + ".Device", "State") < DISCONNECTED:
+        return None
+    active = bus.get(path, NM + ".Device", "ActiveConnection")
+    now = [bus.get(active, NM + ".Connection.Active", x) for x in ("Id", "Connection")] if active != "/" else []
+    return Card(path, bus.get(path, NM + ".Device", "Interface"), *now)
+
+
 def find_card(bus) -> Card:
     """The Wi-Fi card to use, a free one before one that is connected."""
     cards, off, seen = [], False, False
@@ -96,13 +113,11 @@ def find_card(bus) -> Card:
             seen = True
             if not bus.get(path, NM + ".Device.Wireless", "WirelessCapabilities") & CAN_BE_AP:
                 continue
-            state = bus.get(path, NM + ".Device", "State")
-            if state < DISCONNECTED:
-                off = off or state == UNAVAILABLE
-                continue
-            active = bus.get(path, NM + ".Device", "ActiveConnection")
-            now = [bus.get(active, NM + ".Connection.Active", x) for x in ("Id", "Connection")] if active != "/" else []
-            cards.append(Card(path, bus.get(path, NM + ".Device", "Interface"), *now))
+            card = read_card(bus, path)
+            if card:
+                cards.append(card)
+            else:
+                off = off or bus.get(path, NM + ".Device", "State") == UNAVAILABLE
     except OSError as exc:
         raise Trouble(no_answer()) from exc
     if cards:
@@ -138,60 +153,142 @@ def join_code(name: str, password: str) -> str:
 
 
 class OwnWifi:
-    """The network, from start() until stop() or the end of the program."""
+    """The network, from start() until stop() or the end of the program.
+    Whoever calls start() calls stop() too, also when start() failed."""
 
     def __init__(self, bus, card: Card):
         self.bus, self.card = bus, card
         self.name = f"AI-2 Knowledge Packs {secrets.randbelow(90) + 10}"      # so that two laptops in a room differ
         self.password = "".join(secrets.choice(LETTERS) for _ in range(10))
         self.host = ""
+        self.ident = str(uuid.uuid4())
+        self._asked = False             # NetworkManager was asked for it, and its end is not confirmed
         self._active = None
+        self._unsure = True             # until it has run: whether we or somebody else ended it
+        self._cancelled = threading.Event()
+        self._place = None
 
     @property
     def code(self) -> str:
         return join_code(self.name, self.password)
 
+    @property
+    def on(self) -> bool:
+        """Whether it is up, or may be."""
+        return self._asked
+
+    def cancel(self) -> None:
+        """From another thread: start() gives up."""
+        self._cancelled.set()
+
     def start(self) -> None:
-        ident = str(uuid.uuid4())
+        self._go_on()
+        self._reserve()
         try:
-            self._active = self.bus.add(settings(self.name, self.password, ident), self.card.path)
+            now = read_card(self.bus, self.card.path)
+            if now is None or now.connection != self.card.connection:
+                raise Changed(tr("The Wi-Fi of this computer has changed meanwhile. Please read this page again."))
+            self._go_on()
+            self._asked = True
+            self._active = self.bus.add(settings(self.name, self.password, self.ident), self.card.path)
             self._wait()
             config = self.bus.get(self._active, NM + ".Connection.Active", "Ip4Config")
             self.host = self.bus.get(config, NM + ".IP4Config", "AddressData")[0]["address"]
         except (OSError, LookupError) as exc:
-            self.stop()
             if "PermissionDenied" in str(exc):
                 raise Trouble(tr("This account may not make a Wi-Fi network. It has to be logged in at the "
                                  "computer itself.")) from exc
             raise Trouble(tr("The Wi-Fi network could not be started.") + "\n" + other_ways()) from exc
-        if not guarded(self.card.name, ident):
-            self.stop()
-            raise Trouble(tr("The Wi-Fi network was stopped again, because this computer could not keep it apart "
+        self._unsure = False
+        if not self.guarded():
+            raise Trouble(tr("The Wi-Fi network cannot be used, because this computer could not keep it apart "
                              "from its other networks. Restart the computer, then try again."))
+
+    def guarded(self) -> bool:
+        return guarded(self.card.name, self.ident)
+
+    def _go_on(self) -> None:
+        if self._cancelled.is_set():
+            raise Trouble(tr("Canceled."))
+
+    def _reserve(self) -> None:
+        """One such network per computer. The name is in the kernel, not on
+        disk: only one program can have it, and it is free when that ends."""
+        place = socket.socket(socket.AF_UNIX)
+        try:
+            place.bind(PLACE)
+        except OSError as exc:
+            place.close()
+            raise Trouble(tr("Another window on this computer already shares with a Wi-Fi network of its own. "
+                             "Stop sharing there first.")) from exc
+        self._place = place
 
     def _wait(self) -> None:
         end = time.monotonic() + WAIT
         while (state := self.bus.get(self._active, NM + ".Connection.Active", "State")) != ACTIVATED:
             if state == DEACTIVATED or time.monotonic() > end:
                 raise OSError("", "the network did not come up")
-            time.sleep(0.2)
+            if self._cancelled.wait(0.2):
+                self._go_on()
 
-    def stop(self) -> None:
-        """Ends it and goes back to the Wi-Fi network the computer was on. Not
-        when it is down already: then somebody chose another one meanwhile."""
-        active, self._active = self._active, None
-        if active:
+    def _find(self) -> str | None:
+        """Its path while it is up. By its identity when the answer to add()
+        never came. Raises OSError when that cannot be found out."""
+        active = self.bus.get(ROOT, NM, "ActiveConnections")
+        if self._active:
+            return self._active if self._active in active else None
+        return next((p for p in active if self.bus.get(p, NM + ".Connection.Active", "Uuid") == self.ident), None)
+
+    def stop(self) -> bool:
+        """Ends it, and returns only when NetworkManager says it is gone;
+        otherwise Trouble, and it can be called again. The computer goes back
+        to the Wi-Fi network it was on, False when that did not work. Where
+        it was down already, somebody chose another network meanwhile, and
+        that is left alone."""
+        back, was_up = True, False
+        if self._asked:
             try:
-                self.bus.call(ROOT, NM, "DeactivateConnection", "(o)", active)
-                if self.card.connection:
-                    self.bus.call(ROOT, NM, "ActivateConnection", "(ooo)", self.card.connection, self.card.path, "/")
-            except OSError:
-                pass
+                self._active = self._find()
+                was_up = self._active is not None
+                if was_up:
+                    self.bus.call(ROOT, NM, "DeactivateConnection", "(o)", self._active)
+            except OSError:             # not a no: it may have ended by itself just now
+                self._unsure = True
+            end = time.monotonic() + STOP_WAIT
+            while True:
+                try:
+                    if self._find() is None:
+                        break
+                except OSError:
+                    pass
+                if time.monotonic() > end:
+                    self._unsure = True
+                    raise Trouble(tr("The Wi-Fi network may still be on. Choose Stop sharing again. It ends in any "
+                                     "case when you close this window."))
+                time.sleep(0.1)
+            self._asked, self._active = False, None
+            if was_up or self._unsure:
+                back = self._go_back()
+        if self._place:
+            self._place.close()
+            self._place = None
+        return back
+
+    def _go_back(self) -> bool:
+        try:
+            now = read_card(self.bus, self.card.path)
+            there = now.connection if now else None
+            chosen = self._unsure and there
+            if self.card.connection and there != self.card.connection and not chosen:
+                self.bus.call(ROOT, NM, "ActivateConnection", "(ooo)", self.card.connection, self.card.path, "/")
+        except OSError:
+            return not self.card.connection
+        return True
 
 
 def guarded(card: str, ident: str) -> bool:
     try:
-        with open(NOTE, encoding="ascii") as f:
+        with open(NOTE + card, encoding="ascii") as f:
             return f.read().split() == [card, ident]
     except (OSError, ValueError):
         return False

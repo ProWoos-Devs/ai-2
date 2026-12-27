@@ -9,6 +9,7 @@ import time
 import urllib.request
 
 sys.path[:0] = [str(pathlib.Path(__file__).parent), str(pathlib.Path(__file__).parents[1])]
+import test_ownwifi as o                                   # noqa: E402
 import test_webshare as t                                   # noqa: E402
 from ai2 import doc, ownwifi, packwindow, webshare                   # noqa: E402
 from ai2.packwindow import GLib, Gtk                        # noqa: E402
@@ -62,20 +63,10 @@ if case == "close":
             time.sleep(0.01)
     webshare.qr_png = held
 
-calls = []
-
-
-class PaperWifi(ownwifi.OwnWifi):
-    def start(self):
-        calls.append("start")
-        self.host = "127.0.0.1"
-
-    def stop(self):
-        calls.append("stop")
-
-
-ownwifi.Bus, ownwifi.OwnWifi = object, PaperWifi
-ownwifi.find_card = lambda bus: ownwifi.Card("/d", "wlan0", "Home", "/s")
+bus = o.PaperBus(o.HOME, address="127.0.0.1")
+ownwifi.Bus = lambda: bus
+ownwifi.PLACE, ownwifi.STOP_WAIT = f"\0ai2-test-{webshare.PORT}", 0.5
+ownwifi.guarded = lambda card, ident: case != "own-wifi-open"
 own = case.startswith("own-wifi")
 if case == "own-wifi-taken":
     taken = socket.create_server(("127.0.0.1", webshare.PORT))
@@ -97,8 +88,24 @@ if own:
     assert press(packwindow.tr("Share with a Wi-Fi network of its own"), window)
     turn(until=lambda: not window.busy)
     turn(0.3)
-    seen["offer"], seen["calls before"] = "\n".join(words(window)), list(calls)
+    seen["offer"], seen["calls before"] = "\n".join(words(window)), [c[0] for c in bus.calls]
+    if case == "own-wifi-changed":
+        bus.cards["/d/0"][4] = "School"
+    if case == "own-wifi-open":
+        bus.deaf = True
+    if case == "own-wifi-loading":
+        real = webshare.Library
+        webshare.Library = lambda: (time.sleep(1), real())[1]
     assert press(packwindow.tr("Start the network"), window)
+    if case == "own-wifi-loading":
+        turn(0.3)
+        gone = []
+        window.connect("destroy", lambda *_: gone.append(1))
+        Gtk.main_quit = lambda: None
+        window.close()
+        turn(until=lambda: gone)
+        print("SEEN" + json.dumps({"calls": bus.calls, "after": answers()}))
+        sys.exit()
 else:
     window.share()
 if case == "close":
@@ -122,14 +129,26 @@ else:
         seen["height"] = window.get_size()
         if len(sys.argv) > 2:                       # by hand: a picture of the page
             subprocess.run(["import", "-window", "root", sys.argv[2]])
-        seen["calls sharing"] = list(calls)
-        if case == "own-wifi":
+        seen["calls sharing"] = [c[0] for c in bus.calls]
+        if case == "own-wifi-deaf":
+            bus.deaf = True
             window.stop_button.clicked()
+            turn(until=lambda: not window.busy)
+            seen["still on"] = ["\n".join(words(window)), window.stop_button.get_visible(), answers(), bool(bus.own)]
+            bus.deaf = False
+        if case == "own-wifi-open":
+            bus.deaf = False
+        if case in ("own-wifi", "own-wifi-deaf", "own-wifi-open"):
+            window.stop_button.clicked()
+            turn(until=lambda: not window.busy)
         elif case == "own-wifi-close":
             Gtk.main_quit = lambda: None
             window.close()
-        turn(0.3)
-        seen["after"], seen["calls"] = answers() if case != "own-wifi-taken" else None, calls
+        turn(0.5)
+        seen["after"] = answers() if case != "own-wifi-taken" else None
+        seen["calls"], seen["up"] = [c[0] for c in bus.calls], bool(bus.own)
+        if case != "own-wifi-close":
+            seen["words after"] = "\n".join(words(window))
     if case == "changes":
         for n in range(6):
             t.replace(f"pack-{n}", {"b.txt": ["New"]}, "Another")

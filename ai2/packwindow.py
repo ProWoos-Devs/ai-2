@@ -73,7 +73,7 @@ class PackWindow(Gtk.Window):
         outer.pack_start(self.stop_button, False, False, 0)
         self.busy = self.cancelled = self.close_after = self.pulsing = False
         self.process = None
-        self.sharing = self.wifi = None         # webshare.Sharing while the Knowledge Packs are shared
+        self.sharing = self.wifi = self.starting = None         # webshare.Sharing while the Knowledge Packs are shared
         if create:
             self.editor()
         else:
@@ -150,6 +150,10 @@ class PackWindow(Gtk.Window):
 
     def closing(self, *_):
         self.end_sharing()
+        if self.starting:
+            self.starting.cancel()
+        if self.wifi and not self.busy:
+            self.job(tr("Ending the Wi-Fi network…"), self.wifi.stop, lambda _: None)
         if self.busy:
             self.close_after = True
             if self.cancel_button.get_visible():
@@ -157,7 +161,8 @@ class PackWindow(Gtk.Window):
         return self.busy
 
     def job(self, status, work, finished, cancellable=False, bar=False, closed=None):
-        """`closed` gets the result instead of `finished` when the window was closed meanwhile."""
+        """`closed` gets the result instead of `finished` when the window was closed meanwhile.
+        When it returns True there is more to do first, and it sees to the closing."""
         self.busy, self.cancelled, self.process = True, False, None
         self.page.set_sensitive(False)
         self.status.set_text(status)
@@ -176,9 +181,8 @@ class PackWindow(Gtk.Window):
             self.pulsing = False
             self.bar.hide()
             if self.close_after:
-                if closed and not error:
-                    closed(result)
-                self.destroy()
+                if not (closed and not error and closed(result)):
+                    self.destroy()
             elif error:
                 self.status.set_text(tr("Canceled.") if self.cancelled else tr("Please check the details and try again."))
                 if not self.cancelled:
@@ -335,14 +339,14 @@ class PackWindow(Gtk.Window):
         self.add_to_page(button(tr("Back"), self.home)).set_halign(Gtk.Align.START)
         self.page.show_all()
 
-    def own_wifi(self):
+    def own_wifi(self, note=""):
         """For where there is no network: this computer makes one."""
         def look():
             bus = ownwifi.Bus()
             return bus, ownwifi.find_card(bus)
-        self.job(tr("Looking at the Wi-Fi of this computer…"), look, lambda found: self.offer_wifi(*found))
+        self.job(tr("Looking at the Wi-Fi of this computer…"), look, lambda found: self.offer_wifi(*found, note))
 
-    def offer_wifi(self, bus, card):
+    def offer_wifi(self, bus, card, note=""):
         self.clear(tr("Share with a Wi-Fi network of its own"))
         lines = [tr("This computer makes a Wi-Fi network with a password. Phones, tablets and computers nearby join it and "
                     "read the Knowledge Packs in their browser. It needs no router and no internet."),
@@ -359,16 +363,17 @@ class PackWindow(Gtk.Window):
                                   lambda: self.start_sharing(wifi=ownwifi.OwnWifi(bus, card))), False, False, 0)
         buttons.pack_start(button(tr("Back"), self.home), False, False, 0)
         self.page.show_all()
+        self.status.set_text(note)
 
     def start_sharing(self, host=None, wifi=None):
         """On the address `host`, or on the network that `wifi` makes."""
         def work():
             try:
                 return prepare()
-            except BaseException:
-                if wifi:
-                    wifi.stop()
-                raise
+            except Exception as exc:
+                if not wifi:
+                    raise
+                return None, None, None, wifi, f"{exc}\n{self.end_wifi(wifi)}".strip(), isinstance(exc, ownwifi.Changed)
 
         def prepare():
             """Everything except answering: that begins in shared(), when the
@@ -391,13 +396,37 @@ class PackWindow(Gtk.Window):
             return library, webshare.Sharing(server), code, wifi
 
         def closed(result):
+            self.starting = None
             if result[1]:
                 result[1].stop()
-            if result[3]:
-                result[3].stop()
+            if wifi and wifi.on:
+                self.wifi = wifi
+                self.closing()
+                return True
+        self.starting = wifi
         self.job(tr("Starting to share…"), work, lambda result: self.shared(*result), closed=closed)
 
-    def shared(self, library, sharing, code, wifi=None):
+    def end_wifi(self, wifi):
+        """In a worker thread, as it can take seconds. What the person should know, if anything."""
+        try:
+            if wifi.stop():
+                return ""
+        except ownwifi.Trouble as exc:
+            return str(exc)
+        return tr("This computer could not go back to the Wi-Fi network “{name}”. Choose it in the network menu "
+                  "of the panel.").format(name=wifi.card.network)
+
+    def shared(self, library, sharing, code, wifi=None, trouble="", changed=False):
+        self.starting = None
+        if trouble:
+            if wifi.on:
+                self.wifi = wifi
+                self.wifi_still_on(trouble)
+            elif changed:
+                self.own_wifi(trouble)
+            else:
+                self.message(trouble)
+            return
         self.clear(tr("Share on this network"))
         if sharing is None:
             self.add_to_page(Gtk.Label(xalign=0, wrap=True, label=tr("There is no Knowledge Pack to share.")))
@@ -481,11 +510,11 @@ class PackWindow(Gtk.Window):
                 gone.show()
                 self.status.set_text(tr("Some Knowledge Packs are no longer shared. The list above names them."))
             # Twice in a row, so that a moment without the network does not end it; not knowing is not a no.
-            missed = missed + 1 if webshare.has_address(sharing.host) is False else 0
+            lost = webshare.has_address(sharing.host) is False or (wifi and not wifi.guarded())
+            missed = missed + 1 if lost else 0
             if missed >= 2:
-                self.stop_sharing()
-                self.status.set_text(tr("Sharing has ended, because this computer no longer has the address "
-                                        "{address}. You can start it again.").format(address=sharing.host))
+                self.stop_sharing(tr("Sharing has ended, because this computer no longer has the address "
+                                     "{address}. You can start it again.").format(address=sharing.host))
                 return False
             return True
         look()
@@ -504,18 +533,38 @@ class PackWindow(Gtk.Window):
             self.add_to_page(Gtk.Label(xalign=0, wrap=True, max_width_chars=70, label=why.format(title=title)))
 
     def end_sharing(self):
+        """The pages, at once. A Wi-Fi network of its own takes longer: stop_sharing() and closing()."""
         sharing, self.sharing = self.sharing, None
-        wifi, self.wifi = self.wifi, None
         if sharing:
             sharing.stop()
-        if wifi:
-            wifi.stop()
         self.stop_button.hide()
 
-    def stop_sharing(self):
+    def stop_sharing(self, status=None):
+        status = status or tr("Nothing is shared now.")
         self.end_sharing()
-        self.home()
-        self.status.set_text(tr("Nothing is shared now."))
+        wifi = self.wifi
+        if not wifi:
+            self.home()
+            self.status.set_text(status)
+            return
+
+        def ended(trouble):
+            if wifi.on:
+                self.wifi_still_on(trouble)
+                return
+            self.wifi = None
+            self.home()
+            self.status.set_text(f"{status}\n{trouble}".strip())
+        self.job(tr("Ending the Wi-Fi network…"), lambda: self.end_wifi(wifi), ended)
+
+    def wifi_still_on(self, trouble):
+        """The pages are closed, but the network may not be. Stop sharing stays to try again."""
+        self.clear(tr("Share with a Wi-Fi network of its own"))
+        self.add_to_page(Gtk.Label(xalign=0, wrap=True, max_width_chars=70, label=trouble))
+        self.page.show_all()
+        self.status.set_text(tr("The Knowledge Packs are no longer shared."))
+        self.stop_button.show()
+        self.stop_button.grab_focus()
 
     def install(self):
         files = self.choose(tr("Choose a Knowledge Pack"), Gtk.FileChooserAction.OPEN, ["*.ai2pack"])

@@ -4,6 +4,8 @@ import os
 import pathlib
 import shutil
 import subprocess
+import threading
+import time
 
 import pytest
 
@@ -16,36 +18,64 @@ NM = ownwifi.NM
 class PaperBus:
     """`cards`: (name, type, capabilities, state, network or None)"""
 
-    def __init__(self, *cards, comes_up=True, refuses=None):
-        self.cards, self.comes_up, self.refuses, self.calls, self.asked = cards, comes_up, refuses, [], None
+    def __init__(self, *cards, comes_up=True, refuses=None, address="10.42.0.1"):
+        self.cards = {f"/d/{n}": list(card) for n, card in enumerate(cards)}
+        self.comes_up, self.refuses, self.address = comes_up, refuses, address
+        self.calls, self.asked, self.own = [], None, None       # own: the card of our network while it is up
+        self.deaf = self.silent = self.no_way_back = False
 
     def call(self, path, interface, method, signature=None, *args):
+        if method == "GetDevices":
+            return [list(self.cards)]
         self.calls.append((method, *args))
-        return [[f"/d/{n}" for n in range(len(self.cards))]] if method == "GetDevices" else []
+        if method == "DeactivateConnection":
+            if self.deaf:
+                raise OSError("org.freedesktop.DBus.Error.NoReply", "Timeout was reached")
+            self.own = None
+        elif self.no_way_back:
+            raise OSError("x", "no")
+        else:
+            self.cards[args[1]][4] = args[0][3:]
+        return []
 
     def get(self, path, interface, name):
-        if path.startswith("/d/"):
-            card = self.cards[int(path[3:])]
+        if self.silent:
+            raise OSError("org.freedesktop.DBus.Error.NoReply", "Timeout was reached")
+        if path in self.cards:
+            card = self.cards[path]
+            active = "/a/own" if self.own == path else f"/a/{card[4]}" if card[4] else "/"
             return {"DeviceType": card[1], "WirelessCapabilities": card[2], "State": card[3], "Interface": card[0],
-                    "ActiveConnection": "/a/home" if card[4] else "/"}[name]
-        return {"Id": "Home", "Connection": "/s/home", "State": 2 if self.comes_up else 4, "Ip4Config": "/ip",
-                "AddressData": [{"address": "10.42.0.1", "prefix": 24}]}[name]
+                    "ActiveConnection": active}[name]
+        if name == "ActiveConnections":
+            return ["/a/cable"] + (["/a/own"] if self.own else [])
+        if name == "Uuid":
+            return self.asked["connection"]["uuid"][1] if path == "/a/own" else "other"
+        return {"Id": path[3:], "Connection": "/s/" + path[3:], "State": 2 if self.comes_up else 1, "Ip4Config": "/ip",
+                "AddressData": [{"address": self.address, "prefix": 24}]}[name]
 
     def add(self, settings, device):
+        self.calls.append(("add", device))
         if self.refuses:
             raise OSError(self.refuses, "no")
-        self.asked = settings
+        self.asked, self.own, self.cards[device][4] = settings, device, None
         return "/a/own"
 
 
 WIFI = ("wlan0", 2, 0x40, 30, None)
+HOME = ("wlan0", 2, 0x40, 100, "Home")
+
+
+@pytest.fixture(autouse=True)
+def quick(monkeypatch):
+    monkeypatch.setattr(ownwifi, "STOP_WAIT", 0.2)
+    monkeypatch.setattr(ownwifi, "PLACE", f"\0ai2-test-{os.getpid()}")
 
 
 def test_a_free_card_goes_before_one_in_use_and_a_cable_is_no_card():
     bus = PaperBus(("eth0", 1, 0, 100, None), ("wlan0", 2, 0x40, 100, "Home"), ("wlan1", 2, 0x40, 30, None))
     assert ownwifi.find_card(bus).name == "wlan1"
-    card = ownwifi.find_card(PaperBus(("wlan0", 2, 0x40, 100, "Home")))
-    assert (card.network, card.connection) == ("Home", "/s/home")
+    card = ownwifi.find_card(PaperBus(HOME))
+    assert (card.network, card.connection) == ("Home", "/s/Home")
 
 
 @pytest.mark.parametrize("cards, says", [
@@ -57,9 +87,13 @@ def test_it_says_why_there_is_no_network(cards, says):
         ownwifi.find_card(PaperBus(*cards))
 
 
-def started(monkeypatch, bus, guarded=True):
+def made(monkeypatch, bus, guarded=True):
     monkeypatch.setattr(ownwifi, "guarded", lambda card, ident: guarded)
-    wifi = ownwifi.OwnWifi(bus, ownwifi.find_card(bus))
+    return ownwifi.OwnWifi(bus, ownwifi.find_card(bus))
+
+
+def started(monkeypatch, bus):
+    wifi = made(monkeypatch, bus)
     wifi.start()
     return wifi
 
@@ -72,34 +106,139 @@ def test_the_network_has_a_password_and_only_this_account_sees_it(monkeypatch):
     assert security["psk"][1] == wifi.password and security["proto"][1] == ["rsn"]
     assert bus.asked["connection"]["permissions"][1] and bus.asked["connection"]["id"][1] in GUARD.read_text()
     assert ownwifi.OwnWifi(bus, wifi.card).password != wifi.password
+    wifi.stop()
+
+
+BACK = ("ActivateConnection", "/s/Home", "/d/0", "/")
+DOWN = ("DeactivateConnection", "/a/own")
 
 
 def test_stop_goes_back_to_the_network_it_was_on(monkeypatch):
-    bus = PaperBus(("wlan0", 2, 0x40, 100, "Home"))
+    bus = PaperBus(HOME)
     wifi = started(monkeypatch, bus)
-    wifi.stop()
-    wifi.stop()
-    assert bus.calls[1:] == [("DeactivateConnection", "/a/own"), ("ActivateConnection", "/s/home", "/d/0", "/")]
+    assert wifi.stop() and wifi.stop() and not wifi.on
+    assert bus.calls[1:] == [DOWN, BACK]
 
 
-def test_a_network_that_is_not_kept_apart_is_taken_down(monkeypatch):
+def test_a_network_that_somebody_chose_meanwhile_stays(monkeypatch):
+    bus = PaperBus(HOME)
+    wifi = started(monkeypatch, bus)
+    bus.own, bus.cards["/d/0"][4] = None, "Library"
+    assert wifi.stop() and bus.calls == [("add", "/d/0")]
+
+
+@pytest.mark.parametrize("fault", ["deaf", "silent"])
+def test_a_stop_that_is_not_confirmed_says_so_and_can_be_repeated(monkeypatch, fault):
+    bus = PaperBus(HOME)
+    wifi = started(monkeypatch, bus)
+    setattr(bus, fault, True)
+    for _ in range(2):
+        with pytest.raises(ownwifi.Trouble, match="may still be on"):
+            wifi.stop()
+        assert wifi.on and bus.own
+    setattr(bus, fault, False)
+    assert wifi.stop() and not wifi.on and not bus.own and bus.calls[-2:] == [DOWN, BACK]
+
+
+def test_it_ends_late_after_a_stop_that_was_not_confirmed(monkeypatch):
+    bus = PaperBus(HOME)
+    wifi = started(monkeypatch, bus)
+    bus.deaf = True
+    with pytest.raises(ownwifi.Trouble):
+        wifi.stop()
+    bus.own = None
+    assert wifi.stop() and bus.calls[-1] == BACK
+
+
+def test_no_way_back_is_said(monkeypatch):
+    bus = PaperBus(HOME)
+    wifi = started(monkeypatch, bus)
+    bus.no_way_back = True
+    assert wifi.stop() is False and not wifi.on
+
+
+def test_a_start_whose_answer_never_came_is_ended_too(monkeypatch):
+    bus = PaperBus(HOME)
+    real = bus.add
+
+    def add(settings, device):
+        real(settings, device)
+        raise OSError("org.freedesktop.DBus.Error.NoReply", "Timeout was reached")
+    bus.add = add
+    wifi = made(monkeypatch, bus)
+    with pytest.raises(ownwifi.Trouble, match="could not be started"):
+        wifi.start()
+    assert wifi.on and bus.own
+    assert wifi.stop() and not bus.own and bus.calls[-2:] == [DOWN, BACK]
+
+
+def test_a_network_that_is_not_kept_apart_is_not_used(monkeypatch):
     bus = PaperBus(WIFI)
+    wifi = made(monkeypatch, bus, guarded=False)
     with pytest.raises(ownwifi.Trouble, match="keep it apart"):
-        started(monkeypatch, bus, guarded=False)
-    assert ("DeactivateConnection", "/a/own") in bus.calls
+        wifi.start()
+    assert wifi.on and wifi.stop() and not bus.own
 
 
 def test_a_network_that_does_not_come_up(monkeypatch):
+    monkeypatch.setattr(ownwifi, "WAIT", 0.1)
+    wifi = made(monkeypatch, PaperBus(WIFI, comes_up=False))
     with pytest.raises(ownwifi.Trouble, match="could not be started"):
-        started(monkeypatch, PaperBus(WIFI, comes_up=False))
+        wifi.start()
+    wifi.stop()
+    bus = PaperBus(HOME, refuses=NM + ".PermissionDenied")
+    wifi = made(monkeypatch, bus)
     with pytest.raises(ownwifi.Trouble, match="logged in at the computer"):
-        started(monkeypatch, PaperBus(WIFI, refuses=NM + ".PermissionDenied"))
+        wifi.start()
+    assert wifi.stop() and bus.calls == [("add", "/d/0")]      # still at home, nothing to go back to
+
+
+@pytest.mark.parametrize("before, after", [("Home", "School"), (None, "School"), ("Home", None)])
+def test_a_card_that_changed_since_the_page_was_read_is_asked_about_again(monkeypatch, before, after):
+    bus = PaperBus(("wlan0", 2, 0x40, 100, before))
+    wifi = made(monkeypatch, bus)
+    bus.cards["/d/0"][4] = after
+    with pytest.raises(ownwifi.Changed):
+        wifi.start()
+    assert not wifi.on and bus.calls == [] and wifi.stop()
+    started(monkeypatch, bus).stop()                            # and the place is free again
+
+
+def test_one_network_per_computer(monkeypatch):
+    bus = PaperBus(WIFI, ("wlan1", 2, 0x40, 30, None))
+    first = started(monkeypatch, bus)
+    second = ownwifi.OwnWifi(bus, ownwifi.Card("/d/1", "wlan1"))
+    with pytest.raises(ownwifi.Trouble, match="already shares"):
+        second.start()
+    second.stop()
+    assert bus.own == "/d/0" and len(bus.calls) == 1
+    with pytest.raises(ownwifi.Trouble, match="already shares"):       # the place is still the first one's
+        second.start()
+    first.stop()
+    second.start()
+    second.stop()
+
+
+def test_cancel_ends_the_wait_and_before_it_nothing_starts(monkeypatch):
+    bus = PaperBus(WIFI)
+    wifi = made(monkeypatch, bus)
+    wifi.cancel()
+    with pytest.raises(ownwifi.Trouble):
+        wifi.start()
+    assert bus.calls == [] and wifi.stop()
+    bus.comes_up = False
+    wifi = made(monkeypatch, bus)
+    threading.Timer(0.2, wifi.cancel).start()
+    begin = time.monotonic()
+    with pytest.raises(ownwifi.Trouble, match="Canceled"):
+        wifi.start()
+    assert time.monotonic() - begin < 2 and wifi.stop() and not bus.own
 
 
 def test_the_note_is_for_this_network_only(tmp_path, monkeypatch):
-    monkeypatch.setattr(ownwifi, "NOTE", str(tmp_path / "own-wifi"))
+    monkeypatch.setattr(ownwifi, "NOTE", str(tmp_path / "own-wifi-"))
     assert not ownwifi.guarded("wlan0", "abc")
-    (tmp_path / "own-wifi").write_text("wlan0 abc\n")
+    (tmp_path / "own-wifi-wlan0").write_text("wlan0 abc\n")
     assert ownwifi.guarded("wlan0", "abc") and not ownwifi.guarded("wlan0", "abd")
 
 
@@ -149,8 +288,9 @@ look() {
 export CONNECTION_UUID=one
 look none
 CONNECTION_ID=Home sh "$GUARD" wlan0 pre-up; look other
-CONNECTION_ID="AI-2 Knowledge Packs" sh "$GUARD" wlan0 pre-up; look ours; echo "note $(cat $AI2_RUN/own-wifi)"
-CONNECTION_ID="AI-2 Knowledge Packs" sh "$GUARD" wlan0 up; CONNECTION_ID=Cable CONNECTION_UUID=c sh "$GUARD" eth0 up
+CONNECTION_ID="AI-2 Knowledge Packs" sh "$GUARD" wlan0 pre-up; look ours; echo "note $(cat $AI2_RUN/own-wifi-wlan0)"
+CONNECTION_ID="AI-2 Knowledge Packs" sh "$GUARD" wlan0 up; CONNECTION_ID="AI-2 Knowledge Packs" CONNECTION_UUID=two sh "$GUARD" wlan1 pre-up; look second
+CONNECTION_ID="AI-2 Knowledge Packs" CONNECTION_UUID=two sh "$GUARD" wlan1 down; look second-gone; CONNECTION_ID=Cable CONNECTION_UUID=c sh "$GUARD" eth0 up
 CONNECTION_UUID=old CONNECTION_ID="AI-2 Knowledge Packs" sh "$GUARD" wlan0 down; look late
 CONNECTION_ID="AI-2 Knowledge Packs" sh "$GUARD" wlan0 down; look down; ls $AI2_RUN
 """
@@ -167,7 +307,7 @@ def test_the_guard_lets_the_devices_reach_the_pages_only(tmp_path):
     free, kept = "yes yes yes yes yes", "yes no no yes no"
     assert out.returncode == 0, out.stderr
     assert {k: v.strip() for k, v in seen.items()} == {
-        "none:": free, "other:": free, "ours:": kept, "note": "wlan0 one", "late:": kept, "down:": free}
+        "none:": free, "other:": free, "ours:": kept, "note": "wlan0 one", "second:": kept, "second-gone:": kept, "late:": kept, "down:": free}
     assert out.stdout.splitlines()[-1].startswith("down:")          # and no note is left
 
 

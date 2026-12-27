@@ -111,8 +111,8 @@ def qr_png(text: str, dot: int = 6) -> bytes | None:
     `dot` is the size of one
     square in pixels. None when the program for it is missing: the address is there to type."""
     try:
-        out = subprocess.run(["qrencode", "-t", "PNG", "-l", "M", "-s", str(dot), "-m", "4", "-o", "-", "--", text],
-                             capture_output=True, timeout=10)
+        out = subprocess.run(["qrencode", "-t", "PNG", "-l", "M", "-s", str(dot), "-m", "4", "-o", "-"],
+                             input=text.encode(), capture_output=True, timeout=10)      # not an argument: others can see those
     except (OSError, subprocess.SubprocessError):
         return None
     return out.stdout if out.returncode == 0 and out.stdout else None

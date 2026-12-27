@@ -450,7 +450,6 @@
   "This computer has no Wi-Fi card that works.": "Dieser Computer hat keine funktionierende WLAN-Karte.",
   "This account may not make a Wi-Fi network. It has to be logged in at the computer itself.": "Dieses Konto darf kein WLAN aufbauen. Es muss direkt am Computer angemeldet sein.",
   "The Wi-Fi network could not be started.": "Das WLAN konnte nicht gestartet werden.",
-  "The Wi-Fi network was stopped again, because this computer could not keep it apart from its other networks. Restart the computer, then try again.": "Das WLAN wurde wieder beendet, weil dieser Computer es nicht von seinen anderen Netzwerken trennen konnte. Starte den Computer neu und versuche es noch einmal.",
   "Share with a Wi-Fi network of its own": "Mit einem eigenen WLAN teilen",
   "This computer has no address on a local network. Connect it to the Wi-Fi or by cable, then try again. Where there is no network, choose Share with a Wi-Fi network of its own.": "Dieser Computer hat keine Adresse in einem lokalen Netzwerk. Verbinde ihn mit dem WLAN oder per Kabel und versuche es noch einmal. Wo es kein Netzwerk gibt, wähle Mit einem eigenen WLAN teilen.",
   "Looking at the Wi-Fi of this computer…": "Das WLAN dieses Computers wird geprüft…",
@@ -464,5 +463,12 @@
   "QR code that joins the Wi-Fi network": "QR-Code zum Verbinden mit dem WLAN",
   "2. Then open this address in its browser:": "2. Öffne dann diese Adresse in seinem Browser:",
   "The device may say that this network has no internet. That is right, stay connected to it.": "Das Gerät meldet vielleicht, dass dieses Netzwerk kein Internet hat. Das ist richtig, bleib damit verbunden.",
-  "Everyone who joins with this password can read the Knowledge Packs below. Your own documents and your chats are not shared. The network ends when you close this window.": "Alle, die sich mit diesem Passwort verbinden, können die Wissenspakete unten lesen. Deine eigenen Dokumente und deine Chats werden nicht geteilt. Das Netzwerk endet, wenn du dieses Fenster schließt."
+  "Everyone who joins with this password can read the Knowledge Packs below. Your own documents and your chats are not shared. The network ends when you close this window.": "Alle, die sich mit diesem Passwort verbinden, können die Wissenspakete unten lesen. Deine eigenen Dokumente und deine Chats werden nicht geteilt. Das Netzwerk endet, wenn du dieses Fenster schließt.",
+  "The Wi-Fi network cannot be used, because this computer could not keep it apart from its other networks. Restart the computer, then try again.": "Das WLAN kann nicht benutzt werden, weil dieser Computer es nicht von seinen anderen Netzwerken trennen konnte. Starte den Computer neu und versuche es noch einmal.",
+  "The Wi-Fi of this computer has changed meanwhile. Please read this page again.": "Das WLAN dieses Computers hat sich inzwischen geändert. Bitte lies diese Seite noch einmal.",
+  "Another window on this computer already shares with a Wi-Fi network of its own. Stop sharing there first.": "Ein anderes Fenster auf diesem Computer teilt schon mit einem eigenen WLAN. Beende das Teilen zuerst dort.",
+  "The Wi-Fi network may still be on. Choose Stop sharing again. It ends in any case when you close this window.": "Das WLAN ist vielleicht noch an. Wähle noch einmal Teilen beenden. Es endet auf jeden Fall, wenn du dieses Fenster schließt.",
+  "Ending the Wi-Fi network…": "Das WLAN wird beendet…",
+  "This computer could not go back to the Wi-Fi network “{name}”. Choose it in the network menu of the panel.": "Dieser Computer konnte nicht zum WLAN „{name}“ zurückkehren. Wähle es im Netzwerkmenü der Leiste.",
+  "The Knowledge Packs are no longer shared.": "Die Wissenspakete werden nicht mehr geteilt."
 }

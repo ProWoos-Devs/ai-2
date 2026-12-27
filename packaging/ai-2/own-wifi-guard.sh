@@ -15,22 +15,23 @@
 
 iface=$1
 action=$2
+case $iface in *[!A-Za-z0-9_.-]*|'') exit 0 ;; esac
 run=${AI2_RUN:-/run/ai2}
-note=$run/own-wifi
-table=ai2_own_wifi
+# Of this card only, so that one network never touches the rules of another.
+note=$run/own-wifi-$iface
+table=ai2_own_wifi_$iface
 
 ours() { [ "$CONNECTION_ID" = "AI-2 Knowledge Packs" ]; }
 
 open_again() {
     nft delete table inet $table 2>/dev/null
-    rm -f "${run:?}/own-wifi"
+    rm -f "${run:?}/own-wifi-$iface"
 }
 
 case $action in
 pre-up)
     if ours; then
-        rm -f "${run:?}/own-wifi"
-        case $iface in *[!A-Za-z0-9_.-]*|'') exit 1 ;; esac
+        rm -f "${run:?}/own-wifi-$iface"
         nft -f - <<EOF || exit 1
 table inet $table
 delete table inet $table
@@ -67,5 +68,5 @@ down)
 esac
 
 # Another network is up on the card that had ours, and no "down" was seen.
-[ -e "$note" ] && [ "$(cut -d' ' -f1 "$note")" = "$iface" ] && open_again
+[ -e "$note" ] && open_again
 exit 0
