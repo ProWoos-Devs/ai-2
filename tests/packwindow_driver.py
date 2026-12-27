@@ -66,7 +66,9 @@ if case == "close":
 bus = o.PaperBus(o.HOME, address="127.0.0.1")
 ownwifi.Bus = lambda: bus
 ownwifi.PLACE, ownwifi.STOP_WAIT = f"\0ai2-test-{webshare.PORT}", 0.5
-ownwifi.guarded = lambda card, ident: case != "own-wifi-open"
+ownwifi.BACK_WAIT = 1.0
+apart = [case != "own-wifi-open"]
+ownwifi.guarded = lambda card, ident: apart[0]
 own = case.startswith("own-wifi")
 if case == "own-wifi-taken":
     taken = socket.create_server(("127.0.0.1", webshare.PORT))
@@ -141,6 +143,13 @@ else:
         if case in ("own-wifi", "own-wifi-deaf", "own-wifi-open"):
             window.stop_button.clicked()
             turn(until=lambda: not window.busy)
+        elif case == "own-wifi-no-way-back":
+            bus.joins = 0                                       # accepted, and then nothing comes of it
+            window.stop_button.clicked()
+            turn(until=lambda: not window.busy)
+        elif case == "own-wifi-apart":
+            apart[0] = False
+            turn(until=lambda: window.sharing is None and not window.busy)
         elif case == "own-wifi-close":
             Gtk.main_quit = lambda: None
             window.close()

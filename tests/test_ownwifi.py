@@ -23,6 +23,7 @@ class PaperBus:
         self.comes_up, self.refuses, self.address = comes_up, refuses, address
         self.calls, self.asked, self.own = [], None, None       # own: the card of our network while it is up
         self.deaf = self.silent = self.no_way_back = False
+        self.until, self.joins, self.meanwhile = None, 2, None  # joins: the state an earlier network gets to
 
     def call(self, path, interface, method, signature=None, *args):
         if method == "GetDevices":
@@ -32,10 +33,14 @@ class PaperBus:
             if self.deaf:
                 raise OSError("org.freedesktop.DBus.Error.NoReply", "Timeout was reached")
             self.own = None
+            if self.meanwhile:                                  # somebody chooses another one just then
+                self.cards["/d/0"][4] = self.meanwhile
         elif self.no_way_back:
             raise OSError("x", "no")
         else:
-            self.cards[args[1]][4] = args[0][3:]
+            if self.joins:
+                self.cards[args[1]][4] = args[0][3:]
+            return ["/a/" + args[0][3:]]
         return []
 
     def get(self, path, interface, name):
@@ -50,6 +55,8 @@ class PaperBus:
             return ["/a/cable"] + (["/a/own"] if self.own else [])
         if name == "Uuid":
             return self.asked["connection"]["uuid"][1] if path == "/a/own" else "other"
+        if name == "State" and path != "/a/own":
+            return self.joins
         return {"Id": path[3:], "Connection": "/s/" + path[3:], "State": 2 if self.comes_up else 1, "Ip4Config": "/ip",
                 "AddressData": [{"address": self.address, "prefix": 24}]}[name]
 
@@ -68,6 +75,7 @@ HOME = ("wlan0", 2, 0x40, 100, "Home")
 @pytest.fixture(autouse=True)
 def quick(monkeypatch):
     monkeypatch.setattr(ownwifi, "STOP_WAIT", 0.2)
+    monkeypatch.setattr(ownwifi, "BACK_WAIT", 0.5)
     monkeypatch.setattr(ownwifi, "PLACE", f"\0ai2-test-{os.getpid()}")
 
 
@@ -150,11 +158,71 @@ def test_it_ends_late_after_a_stop_that_was_not_confirmed(monkeypatch):
     assert wifi.stop() and bus.calls[-1] == BACK
 
 
-def test_no_way_back_is_said(monkeypatch):
+@pytest.mark.parametrize("state", [1, 2])                       # still joining it, or on it
+def test_a_network_chosen_during_the_stop_stays(monkeypatch, state):
     bus = PaperBus(HOME)
     wifi = started(monkeypatch, bus)
-    bus.no_way_back = True
-    assert wifi.stop() is False and not wifi.on
+    bus.meanwhile, bus.joins = "Library", state
+    assert wifi.stop() and bus.calls[1:] == [DOWN] and bus.cards["/d/0"][4] == "Library"
+
+
+def test_the_earlier_network_that_came_back_by_itself_is_not_asked_for(monkeypatch):
+    bus = PaperBus(HOME)
+    wifi = started(monkeypatch, bus)
+    bus.meanwhile = "Home"
+    assert wifi.stop() and bus.calls[1:] == [DOWN]
+
+
+@pytest.mark.parametrize("fault", ["refused", "ends", "never gets there"])
+def test_no_way_back_is_said(monkeypatch, fault):
+    bus, told = PaperBus(HOME), []
+    wifi = started(monkeypatch, bus)
+    bus.no_way_back = fault == "refused"
+    bus.joins = {"refused": 2, "ends": 0, "never gets there": 1}[fault]
+    assert wifi.stop(lambda: told.append(1)) is False and not wifi.on and told == [1]
+    assert bus.calls[1:] == [DOWN, BACK] and bus.until is None
+
+
+def test_a_window_that_closes_asks_for_the_earlier_network_and_does_not_wait(monkeypatch):
+    monkeypatch.setattr(ownwifi, "BACK_WAIT", 30)
+    bus = PaperBus(HOME)
+    wifi = started(monkeypatch, bus)
+    bus.joins = 1
+    wifi.cancel()
+    begin = time.monotonic()
+    assert wifi.stop() and bus.calls[1:] == [DOWN, BACK] and time.monotonic() - begin < 2
+
+
+def test_no_call_waits_beyond_the_end_of_a_stop():
+    bus = object.__new__(ownwifi.Bus)
+    bus.until = None
+    assert bus._patience("Get") == 10000
+    bus.until = time.monotonic() + 9
+    assert bus._patience("Get") == 2000 and 8900 < bus._patience("DeactivateConnection") <= 9000
+    bus.until = time.monotonic() + 1
+    assert bus._patience("Get") <= 1000 and bus._patience("DeactivateConnection") <= 1000
+    bus.until = time.monotonic() - 1
+    assert bus._patience("Get") == 50
+
+
+def test_a_slow_service_does_not_make_a_stop_longer(monkeypatch):
+    monkeypatch.setattr(ownwifi, "STOP_WAIT", 1.0)
+    bus = PaperBus(HOME)
+    wifi = started(monkeypatch, bus)
+    real = bus.call
+
+    def slow(path, interface, method, signature=None, *args):
+        if method == "DeactivateConnection":
+            time.sleep(max(bus.until - time.monotonic(), 0))    # as long as Bus lets it
+            raise OSError("org.freedesktop.DBus.Error.NoReply", "Timeout was reached")
+        return real(path, interface, method, signature, *args)
+    bus.call = slow
+    begin = time.monotonic()
+    with pytest.raises(ownwifi.Trouble, match="may still be on"):
+        wifi.stop()
+    assert time.monotonic() - begin < 1.5
+    bus.call = real
+    assert wifi.stop() and not bus.own
 
 
 def test_a_start_whose_answer_never_came_is_ended_too(monkeypatch):

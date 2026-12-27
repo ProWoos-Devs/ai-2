@@ -97,3 +97,15 @@ def test_a_network_chosen_meanwhile_is_shown_before_it_is_left(tmp_path):
     seen = drive("own-wifi-changed", tmp_path)
     assert seen["calls"] == [] and not seen["sharing"] and not seen["stop"]
     assert "leaves the Wi-Fi network “School”" in seen["words"] and "has changed meanwhile" in seen["words"]
+
+
+def test_the_earlier_network_that_does_not_come_back_is_said(tmp_path):
+    seen = drive("own-wifi-no-way-back", tmp_path)
+    assert seen["calls"] == UP_DOWN_BACK and not seen["up"] and not seen["after"]
+    assert "Nothing is shared now." in seen["words after"] and "could not go back to the Wi-Fi" in seen["words after"]
+
+
+def test_a_network_that_is_no_longer_kept_apart_ends_with_the_right_reason(tmp_path):
+    seen = drive("own-wifi-apart", tmp_path)
+    assert not seen["up"] and not seen["after"]
+    assert "no longer keep the Wi-Fi network apart" in seen["words after"] and "the address" not in seen["words after"]

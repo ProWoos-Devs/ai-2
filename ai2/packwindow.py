@@ -152,6 +152,8 @@ class PackWindow(Gtk.Window):
         self.end_sharing()
         if self.starting:
             self.starting.cancel()
+        if self.wifi:
+            self.wifi.cancel()
         if self.wifi and not self.busy:
             self.job(tr("Ending the Wi-Fi network…"), self.wifi.stop, lambda _: None)
         if self.busy:
@@ -409,7 +411,8 @@ class PackWindow(Gtk.Window):
     def end_wifi(self, wifi):
         """In a worker thread, as it can take seconds. What the person should know, if anything."""
         try:
-            if wifi.stop():
+            name = wifi.card.network
+            if wifi.stop(lambda: self.progress(tr("Going back to the Wi-Fi network “{name}”…").format(name=name))):
                 return ""
         except ownwifi.Trouble as exc:
             return str(exc)
@@ -510,11 +513,16 @@ class PackWindow(Gtk.Window):
                 gone.show()
                 self.status.set_text(tr("Some Knowledge Packs are no longer shared. The list above names them."))
             # Twice in a row, so that a moment without the network does not end it; not knowing is not a no.
-            lost = webshare.has_address(sharing.host) is False or (wifi and not wifi.guarded())
+            lost = ""
+            if webshare.has_address(sharing.host) is False:
+                lost = tr("Sharing has ended, because this computer no longer has the address "
+                          "{address}. You can start it again.").format(address=sharing.host)
+            elif wifi and not wifi.guarded():
+                lost = tr("Sharing has ended, because this computer could no longer keep the Wi-Fi network apart "
+                          "from its other networks. You can start it again.")
             missed = missed + 1 if lost else 0
             if missed >= 2:
-                self.stop_sharing(tr("Sharing has ended, because this computer no longer has the address "
-                                     "{address}. You can start it again.").format(address=sharing.host))
+                self.stop_sharing(lost)
                 return False
             return True
         look()

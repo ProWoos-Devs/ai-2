@@ -470,5 +470,7 @@
   "The Wi-Fi network may still be on. Choose Stop sharing again. It ends in any case when you close this window.": "Puede que la red wifi siga encendida. Elige otra vez Dejar de compartir. En cualquier caso termina al cerrar esta ventana.",
   "Ending the Wi-Fi network…": "Terminando la red wifi…",
   "This computer could not go back to the Wi-Fi network “{name}”. Choose it in the network menu of the panel.": "Este ordenador no ha podido volver a la red wifi «{name}». Elígela en el menú de redes del panel.",
-  "The Knowledge Packs are no longer shared.": "Los Paquetes de Conocimiento ya no se comparten."
+  "The Knowledge Packs are no longer shared.": "Los Paquetes de Conocimiento ya no se comparten.",
+  "Going back to the Wi-Fi network “{name}”…": "Volviendo a la red wifi «{name}»…",
+  "Sharing has ended, because this computer could no longer keep the Wi-Fi network apart from its other networks. You can start it again.": "Se ha dejado de compartir, porque este ordenador ya no podía mantener la red wifi separada de sus otras redes. Puedes empezar de nuevo."
 }

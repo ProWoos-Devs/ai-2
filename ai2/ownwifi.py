@@ -26,7 +26,9 @@ NOTE = "/run/ai2/own-wifi-"             # and the name of the card
 PLACE = "\0ai2-own-wifi"                 # an address in the kernel, see OwnWifi._reserve
 LETTERS = "abcdefghjkmnpqrstuvwxyz23456789"     # none that is easily taken for another
 WAIT = 60.0
-STOP_WAIT = 10.0
+STOP_WAIT = 10.0                        # for all of it, the time its calls take included
+BACK_WAIT = 30.0                        # to join the earlier network again, slow on an old card
+CALL_WAIT, LOOK_WAIT = 10.0, 2.0        # for the answer to one call, and to one question while time is short
 
 NM = "org.freedesktop.NetworkManager"
 ROOT = "/org/freedesktop/NetworkManager"
@@ -56,12 +58,20 @@ class Bus:
         except GLib.Error as exc:
             raise Trouble(no_answer()) from exc
         self.bus.set_exit_on_close(False)
+        self.until = None               # when set, no call waits for its answer beyond this moment
+
+    def _patience(self, method) -> int:
+        """In milliseconds."""
+        if self.until is None:
+            return int(CALL_WAIT * 1000)
+        left = min(self.until - time.monotonic(), LOOK_WAIT if method == "Get" else CALL_WAIT)
+        return max(int(left * 1000), 50)
 
     def call(self, path, interface, method, signature=None, *args):
         try:
             out = self.bus.call_sync(NM, path, interface, method,
                                      self.GLib.Variant(signature, args) if signature else None,
-                                     None, self.Gio.DBusCallFlags.NONE, 10000, None)
+                                     None, self.Gio.DBusCallFlags.NONE, self._patience(method), None)
         except self.GLib.Error as exc:
             raise OSError(self.Gio.DBusError.get_remote_error(exc) or "", exc.message) from exc
         return out.unpack()
@@ -178,7 +188,7 @@ class OwnWifi:
         return self._asked
 
     def cancel(self) -> None:
-        """From another thread: start() gives up."""
+        """From another thread: start() gives up, and stop() does not wait for the earlier network."""
         self._cancelled.set()
 
     def start(self) -> None:
@@ -239,51 +249,79 @@ class OwnWifi:
             return self._active if self._active in active else None
         return next((p for p in active if self.bus.get(p, NM + ".Connection.Active", "Uuid") == self.ident), None)
 
-    def stop(self) -> bool:
-        """Ends it, and returns only when NetworkManager says it is gone;
+    def stop(self, going_back=lambda: None) -> bool:
+        """Ends it, and goes on only when NetworkManager says it is gone;
         otherwise Trouble, and it can be called again. The computer goes back
         to the Wi-Fi network it was on, False when that did not work. Where
-        it was down already, somebody chose another network meanwhile, and
-        that is left alone."""
-        back, was_up = True, False
+        it was down already, somebody ended it, and the card is left alone."""
         if self._asked:
             try:
-                self._active = self._find()
-                was_up = self._active is not None
-                if was_up:
-                    self.bus.call(ROOT, NM, "DeactivateConnection", "(o)", self._active)
-            except OSError:             # not a no: it may have ended by itself just now
-                self._unsure = True
-            end = time.monotonic() + STOP_WAIT
-            while True:
-                try:
-                    if self._find() is None:
-                        break
-                except OSError:
-                    pass
-                if time.monotonic() > end:
-                    self._unsure = True
-                    raise Trouble(tr("The Wi-Fi network may still be on. Choose Stop sharing again. It ends in any "
-                                     "case when you close this window."))
-                time.sleep(0.1)
-            self._asked, self._active = False, None
-            if was_up or self._unsure:
-                back = self._go_back()
+                was_up = self._end()
+            finally:
+                self.bus.until = None
+            self._asked = False
+        else:
+            was_up = False
         if self._place:
             self._place.close()
             self._place = None
-        return back
+        return self._go_back(going_back) if was_up and self.card.connection else True
 
-    def _go_back(self) -> bool:
+    def _end(self) -> bool:
+        """Whether it was up until now, as far as is known."""
+        self.bus.until = end = time.monotonic() + STOP_WAIT
+        sent = False
+        while True:
+            try:
+                self._active = self._find()
+                if self._active is None:
+                    return sent or self._unsure
+                if not sent:
+                    sent = True
+                    self.bus.call(ROOT, NM, "DeactivateConnection", "(o)", self._active)
+                    continue
+            except OSError:             # not a no: it may have ended by itself just now
+                self._unsure = True
+            if time.monotonic() >= end:
+                self._unsure = True
+                raise Trouble(tr("The Wi-Fi network may still be on. Choose Stop sharing again. It ends in any "
+                                 "case when you close this window."))
+            time.sleep(0.1)
+
+    def _go_back(self, going_back) -> bool:
+        """To the earlier network, unless the card is on another one or joining
+        it: then somebody chose that, before or during the stop. The answer to
+        the request only says that it is being tried, so this follows it to
+        the end. When the window is closing, asking is all."""
+        begin, asked = time.monotonic(), None
+        self.bus.until = begin + BACK_WAIT
         try:
-            now = read_card(self.bus, self.card.path)
-            there = now.connection if now else None
-            chosen = self._unsure and there
-            if self.card.connection and there != self.card.connection and not chosen:
-                self.bus.call(ROOT, NM, "ActivateConnection", "(ooo)", self.card.connection, self.card.path, "/")
-        except OSError:
-            return not self.card.connection
-        return True
+            while time.monotonic() < self.bus.until:
+                try:
+                    active = self.bus.get(self.card.path, NM + ".Device", "ActiveConnection")
+                    if active != "/":
+                        if self.bus.get(active, NM + ".Connection.Active", "Connection") != self.card.connection:
+                            return True
+                        if self.bus.get(active, NM + ".Connection.Active", "State") == ACTIVATED:
+                            return True
+                    elif asked:
+                        if asked not in self.bus.get(ROOT, NM, "ActiveConnections"):
+                            return False
+                    elif self.bus.get(self.card.path, NM + ".Device", "State") >= DISCONNECTED:
+                        going_back()
+                        try:
+                            asked = self.bus.call(ROOT, NM, "ActivateConnection", "(ooo)",
+                                                  self.card.connection, self.card.path, "/")[0]
+                        except OSError:
+                            return False
+                except OSError:         # what was asked about has just gone, or no answer: look again
+                    pass
+                if self._cancelled.is_set() and (asked or time.monotonic() - begin > 2):
+                    return True
+                time.sleep(0.2)
+            return False
+        finally:
+            self.bus.until = None
 
 
 def guarded(card: str, ident: str) -> bool:
