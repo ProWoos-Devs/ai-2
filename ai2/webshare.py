@@ -23,6 +23,7 @@ from __future__ import annotations
 import base64
 import collections
 from contextlib import closing
+import functools
 import hashlib
 from html import escape
 from http.server import BaseHTTPRequestHandler
@@ -36,13 +37,15 @@ import sqlite3
 import subprocess
 import threading
 import time
+from typing import NamedTuple
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from . import doc, i18n, knowledgesearch, pack
+from . import doc, i18n, knowledgesearch, pack, packbrowse
 from .i18n import tr
 
 PORT = 7080                 # beside Gopher's 7071
 MAX_QUESTION = 300          # characters; longer ones are cut
+MAX_CHOICE = 40             # and of a language or a category in a form
 MAX_FORM = 8192             # bytes of a sent form
 CONNECTIONS = 64            # answered at the same time; the next ones wait to be accepted
 TIMEOUT = 10.0              # a browser that opens a connection and says nothing
@@ -147,6 +150,50 @@ class Shared:
         self.titles = dict(topics)
         known = manifest.get("languages")
         self.languages = [str(lang) for lang in known] if isinstance(known, list) else []
+        self.speaks = {lang.split("-")[0].lower() for lang in self.languages}       # "en" for "en-US" too
+        self.category = catalog_classes().get(str(manifest.get("id") or name), OTHER)
+
+
+OTHER = "other"             # the category of a Knowledge Pack that the catalog does not know
+
+
+@functools.lru_cache(maxsize=1)
+def catalog_classes() -> dict[str, str]:
+    """The class (01 to 18) each Knowledge Pack of the catalog is listed in.
+    An installed Knowledge Pack does not say it itself."""
+    return {str(e.get("id")): packbrowse.main_code(e).split(".")[0] or OTHER for e in pack.load_catalog()}
+
+
+@functools.lru_cache(maxsize=16)
+def _class_names(lang: str) -> dict[str, str]:
+    return pack.load_categories(lang)["categories"]
+
+
+def category_name(code: str, lang: str) -> str:
+    return _class_names(lang).get(code) or tr("Other Knowledge Packs")
+
+
+def language_name(code: str) -> str:
+    """In that language itself, which is how its readers look for it."""
+    return i18n.LANGUAGE_INFO.get(code, {}).get("name") or code
+
+
+class Choice(NamedTuple):
+    """What a reader narrowed the list or a search to; "" is everything."""
+    language: str = ""
+    category: str = ""
+
+    def of(self, packs: list[Shared]) -> list[Shared]:
+        return [p for p in packs if (not self.language or self.language in p.speaks)
+                and (not self.category or self.category == p.category)]
+
+
+def languages_of(packs: list[Shared]) -> list[str]:
+    return sorted({lang for p in packs for lang in p.speaks}, key=lambda lang: language_name(lang).casefold())
+
+
+def categories_of(packs: list[Shared]) -> list[str]:
+    return sorted({p.category for p in packs}, key=lambda code: (code == OTHER, code))
 
 
 def _order(topic: tuple[str, str]):
@@ -286,14 +333,15 @@ class Answer:
         self.state = state          # Library.state() when the search began; None when nothing was read
 
 
-def look_up(library: Library, embed_query, resident, question: str) -> Answer:
-    """The passages closest to the question, the same ones as in a search of
-    all Knowledge Packs over Gopher. No chat model has a part in it. Every hit
+def look_up(library: Library, embed_query, resident, question: str, choice: Choice = Choice()) -> Answer:
+    """The passages closest to the question in the Knowledge Packs of the
+    choice; in all of them the same ones as over Gopher. No chat model has a part in it. Every hit
     carries its Knowledge Pack, so that its source, license and links cannot
     come from another one; whether the answer still holds is for the caller to
     see from its state."""
-    shared = {p.name: p for p in library.packs()}
-    state = tuple(shared)
+    packs = library.packs()
+    state = tuple(p.name for p in packs)
+    shared = {p.name: p for p in choice.of(packs)}
     stores = {}
     try:
         for name, p in shared.items():
@@ -322,8 +370,8 @@ class Full(Exception):
 
 
 class _Question:
-    def __init__(self, key, text: str, reader: str):
-        self.key, self.text, self.reader = key, text, reader
+    def __init__(self, key, text: str, choice: Choice, reader: str):
+        self.key, self.text, self.choice, self.reader = key, text, choice, reader
         self.seen = time.monotonic()
         self.done = threading.Event()
         self.answer: Answer | None = None
@@ -336,7 +384,7 @@ class Searches:
     next one. A question whose page was closed is dropped when its turn comes."""
 
     def __init__(self, find, limit: int = QUEUE, per_reader: int = PER_READER):
-        self.find = find                        # question -> Answer
+        self.find = find                        # question, choice -> Answer
         self.limit, self.per_reader = limit, per_reader
         self._changed = threading.Condition()
         self._line: collections.OrderedDict = collections.OrderedDict()
@@ -345,8 +393,8 @@ class Searches:
         self._closed = False
         threading.Thread(target=self._work, daemon=True).start()
 
-    def ask(self, text: str, state, reader: str) -> _Question:
-        key = (state, text.casefold())
+    def ask(self, text: str, state, reader: str, choice: Choice = Choice()) -> _Question:
+        key = (state, text.casefold(), choice)
         with self._changed:
             kept = self._kept.get(key)
             if kept is not None and (kept.until is None or time.monotonic() < kept.until):
@@ -360,7 +408,7 @@ class Searches:
             if (len(self._line) >= self.limit
                     or sum(q.reader == reader for q in self._line.values()) >= self.per_reader):
                 raise Full
-            question = self._line[key] = _Question(key, text, reader)
+            question = self._line[key] = _Question(key, text, choice, reader)
             self._changed.notify()
             return question
 
@@ -394,7 +442,7 @@ class Searches:
                 _, question = self._line.popitem(last=False)
                 self._now = question
             try:
-                answer = self.find(question.text)
+                answer = self.find(question.text, question.choice)
             except Exception:                   # one search that breaks does not end the others
                 answer = Answer([], [], failed=True)
             with self._changed:
@@ -410,7 +458,7 @@ class Searches:
 
 class ResultPages:
     """The address of a result page is a random word that stands for the
-    question. With the question itself in the address, a browser keeps it in
+    question and what it was asked of. With the question itself in the address, a browser keeps it in
     its history, and on a tablet used by a whole class the next pupil reads
     it there."""
 
@@ -418,22 +466,22 @@ class ResultPages:
         self._lock = threading.Lock()
         self._asked: collections.OrderedDict = collections.OrderedDict()
 
-    def add(self, question: str) -> str:
+    def add(self, question: str, choice: Choice = Choice()) -> str:
         word = secrets.token_urlsafe(9)
         with self._lock:
             self._forget()
-            self._asked[word] = (question, time.monotonic())
+            self._asked[word] = ((question, choice), time.monotonic())
         return word
 
-    def question(self, word: str) -> str | None:
+    def asked(self, word: str) -> tuple[str, Choice] | None:
         with self._lock:
             self._forget()
             if word not in self._asked:
                 return None
-            question = self._asked[word][0]
-            self._asked[word] = (question, time.monotonic())
+            asked = self._asked[word][0]
+            self._asked[word] = (asked, time.monotonic())
             self._asked.move_to_end(word)
-            return question
+            return asked
 
     def _forget(self) -> None:
         old = time.monotonic() - RESULT_IDLE
@@ -448,12 +496,16 @@ body{font:18px/1.5 sans-serif;color:#1b1f1c;background:#fff;max-width:42em;margi
 a{color:#0b5c2e}
 h1{font-size:1.5em;line-height:1.25}
 h2{font-size:1.15em;margin-top:1.6em}
+h3{font-size:1em;margin:1.8em 0 0;color:#4a534d}
 ul.list{list-style:none;margin:0;padding:0}
 ul.list a{display:block;padding:12px 4px;border-bottom:1px solid #ccd3ce}
-input,button{font:inherit;padding:10px;border:1px solid #6b756e;border-radius:4px;box-sizing:border-box}
+input,select,button{font:inherit;padding:10px;border:1px solid #6b756e;border-radius:4px;box-sizing:border-box}
 input{width:100%;margin:6px 0}
+.half{display:inline-block;width:48%;margin-right:1%;vertical-align:bottom}
+select{width:100%;margin:6px 0;background:#fff;color:inherit}
+.show a,.show strong{display:inline-block;padding:10px 12px 10px 0}
 button{background:#0b5c2e;color:#fff;border-color:#0b5c2e;min-width:8em}
-p,li,h1,h2{overflow-wrap:break-word;word-wrap:break-word}
+p,li,h1,h2,h3{overflow-wrap:break-word;word-wrap:break-word}
 .hit{border-left:4px solid #0b5c2e;padding:0 0 0 14px;margin:24px 0}
 .small{font-size:.85em;color:#4a534d}
 footer{margin-top:40px;border-top:1px solid #ccd3ce}
@@ -494,22 +546,55 @@ def page(title: str, body: str, lang: str, reload: int | None = None, home: bool
             "</footer>\n</body>\n</html>\n")
 
 
-def _search_form(question: str = "") -> str:
+def _select(name: str, label: str, everything: str, options: list[tuple[str, str]], chosen: str) -> str:
+    """A list to narrow the search with, left out where there is nothing to choose."""
+    if len(options) < 2:
+        return ""
+    rows = "".join(f'<option value="{escape(value)}"{" selected" if value == chosen else ""}>{escape(text)}</option>\n'
+                   for value, text in [("", everything), *options])
+    return (f'<div class="half">\n<label for="{name}">{escape(label)}</label>\n'
+            f'<select id="{name}" name="{name}">\n{rows}</select>\n</div>\n')
+
+
+def _search_form(packs: list[Shared], lang: str, choice: Choice = Choice(), question: str = "") -> str:
+    languages = [(code, language_name(code)) for code in languages_of(packs)]
+    categories = [(code, category_name(code, lang)) for code in categories_of(packs)]
     return ('<form action="/search" method="post" autocomplete="off">\n'
-            f'<label for="q">{escape(tr("Search all Knowledge Packs"))}</label>\n'
+            f'<label for="q">{escape(tr("Search Knowledge Packs"))}</label>\n'
             f'<input id="q" name="q" type="search" maxlength="{MAX_QUESTION}" value="{escape(question)}">\n'
-            f'<button type="submit">{escape(tr("Search"))}</button>\n</form>\n')
+            + _select("language", tr("Language"), tr("All languages"), languages, choice.language)
+            + _select("category", tr("Category"), tr("All categories"), categories, choice.category) +
+            f'<div><button type="submit">{escape(tr("Search"))}</button></div>\n</form>\n')
 
 
-def home_page(library: Library, lang: str) -> str:
-    body = f"<h1>{escape(tr('Knowledge Packs'))}</h1>\n{_search_form()}<h2>{escape(tr('Browse Knowledge Packs'))}</h2>\n"
+def _language_links(languages: list[str], chosen: str) -> str:
+    """One link per language, the chosen one in bold."""
+    if len(languages) < 2:
+        return ""
+    out = f"<strong>{escape(tr('All languages'))}</strong>\n" if not chosen else _link("/", tr("All languages")) + "\n"
+    for code in languages:
+        name = f'<span lang="{escape(code)}">{escape(language_name(code))}</span>'
+        out += (f"<strong>{name}</strong>\n" if code == chosen else
+                f'<a href="/?language={escape(quote(code, safe=""))}">{name}</a>\n')
+    return f'<p class="show">{out}</p>\n'
+
+
+def home_page(library: Library, lang: str, language: str = "") -> str:
+    """The Knowledge Packs under their categories, all of them or the ones in one language."""
     packs = library.packs()
+    languages = languages_of(packs)
+    choice = Choice(language if language in languages else "")
+    body = (f"<h1>{escape(tr('Knowledge Packs'))}</h1>\n{_search_form(packs, lang, choice)}"
+            f"<h2>{escape(tr('Browse Knowledge Packs'))}</h2>\n{_language_links(languages, choice.language)}")
     if packs:
-        body += '<ul class="list">\n'
-        for p in packs:
-            known = f" ({', '.join(p.languages)})" if p.languages else ""
-            body += f"<li>{_link(_pack_url(p.name), p.title + known)}</li>\n"
-        body += "</ul>\n"
+        listed = choice.of(packs)
+        for code in categories_of(listed):
+            body += f'<h3>{escape(category_name(code, lang))}</h3>\n<ul class="list">\n'
+            for p in Choice(category=code).of(listed):
+                told = len(languages) < 2 or p.speaks == {choice.language}      # the reader knows it already
+                names = "" if told else ", ".join(language_name(x) for x in sorted(p.speaks))
+                body += f"<li>{_link(_pack_url(p.name), p.title + (f' ({names})' if names else ''))}</li>\n"
+            body += "</ul>\n"
     else:
         body += _p(tr("No Knowledge Packs are shared here now."))
     return page(tr("Knowledge Packs"), body, lang, home=False)
@@ -544,8 +629,8 @@ def topic_page(shared: Shared, document: str, paragraphs: list[str], lang: str) 
     return page(title, body + terms(shared), lang)
 
 
-def results_page(question: str, answer: Answer, lang: str) -> str:
-    body = f"<h1>{escape(tr('Closest passages'))}</h1>\n{_search_form(question)}"
+def results_page(question: str, answer: Answer, lang: str, form: str) -> str:
+    body = f"<h1>{escape(tr('Closest passages'))}</h1>\n{form}"
     if answer.failed:
         body += _p(tr("Search is not available right now. You can still browse the Knowledge Packs."))
     elif not answer.hits:
@@ -581,18 +666,19 @@ def waiting_page(question: str, before: int, lang: str) -> str:
     return page(tr("Searching..."), body, lang, reload=RELOAD)
 
 
-def note_page(title: str, text: str, lang: str, question: str | None = None) -> str:
-    body = f"<h1>{escape(title)}</h1>\n{_p(text)}"
-    return page(title, body + (_search_form(question) if question is not None else ""), lang)
+def note_page(title: str, text: str, lang: str, form: str = "") -> str:
+    return page(title, f"<h1>{escape(title)}</h1>\n{_p(text)}{form}", lang)
 
 
-def _asked(form: str) -> str:
-    """The question in a sent form, on one line."""
+def _asked(form: str) -> tuple[str, Choice]:
+    """The question in a sent form, on one line, and what it is asked of."""
     try:
-        asked = parse_qs(form, max_num_fields=5).get("q", [""])[0]
+        sent = parse_qs(form, max_num_fields=5)
     except ValueError:
-        return ""
-    return " ".join("".join(c if c.isprintable() else " " for c in asked).split())[:MAX_QUESTION].strip()
+        return "", Choice()
+    asked = sent.get("q", [""])[0]
+    return (" ".join("".join(c if c.isprintable() else " " for c in asked).split())[:MAX_QUESTION].strip(),
+            Choice(*(sent.get(name, [""])[0][:MAX_CHOICE] for name in Choice._fields)))
 
 
 def language(header: str | None) -> str | None:
@@ -633,9 +719,9 @@ class Handler(BaseHTTPRequestHandler):
             length = -1
         if urlsplit(self.path).path != "/search" or not 0 <= length <= MAX_FORM:
             return self.send_error(400)
-        question = _asked(self.rfile.read(length).decode("utf-8", "replace"))
+        question, choice = _asked(self.rfile.read(length).decode("utf-8", "replace"))
         self.close_connection = True
-        self._send(303, "", "/found/" + self.server.results.add(question) if question else "/search")
+        self._send(303, "", "/found/" + self.server.results.add(question, choice) if question else "/search")
 
     def _answer(self, lang: str) -> tuple[int, str]:
         library = self.server.library
@@ -645,16 +731,20 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             return missing[0], note_page(*missing[1:], lang)
         if url.path == "/":
-            return 200, home_page(library, lang)
+            try:
+                chosen = parse_qs(url.query, max_num_fields=5).get("language", [""])[0]
+            except ValueError:
+                chosen = ""
+            return 200, home_page(library, lang, chosen)
         if url.path == "/search":
-            return 200, note_page(tr("Search"), tr("Type a question"), lang, question="")
+            return 200, note_page(tr("Search"), tr("Type a question"), lang, _search_form(library.packs(), lang))
         parts = [unquote(part) for part in url.path.split("/")[1:]]
         if parts[0] == "found" and len(parts) == 2:
-            question = self.server.results.question(parts[1])
-            if question is None:
+            asked = self.server.results.asked(parts[1])
+            if asked is None:
                 return 404, note_page(tr("Search"), tr("This result is no longer kept. Type the question again."),
-                                      lang, question="")
-            return self._found(question, lang)
+                                      lang, _search_form(library.packs(), lang))
+            return self._found(*asked, lang)
         if parts[0] == "pack" and len(parts) in (2, 3):
             shared = library.get(parts[1])
             if shared is not None and len(parts) == 2:
@@ -664,21 +754,26 @@ class Handler(BaseHTTPRequestHandler):
                 return 200, topic_page(shared, parts[2], paragraphs, lang)
         return missing[0], note_page(*missing[1:], lang)
 
-    def _found(self, question: str, lang: str) -> tuple[int, str]:
+    def _found(self, question: str, choice: Choice, lang: str) -> tuple[int, str]:
         library, searches = self.server.library, self.server.searches
         until = time.monotonic() + ANSWER_WAIT
         while True:
+            packs = library.packs()
+            form = _search_form(packs, lang, choice, question)
+            if packs and not choice.of(packs):
+                return 200, note_page(tr("Search"), tr("No Knowledge Pack here is in that language and category. "
+                                                       "Choose others and search again."), lang, form)
             try:
-                found = searches.ask(question, library.state(), self.client_address[0])
+                found = searches.ask(question, tuple(p.name for p in packs), self.client_address[0], choice)
             except Full:
                 return 503, note_page(tr("Many people are searching"),
                                       tr("Try again in a moment. You can still browse the Knowledge Packs."),
-                                      lang, question=question)
+                                      lang, form)
             if not found.done.wait(max(0.0, until - time.monotonic())):
                 return 200, waiting_page(question, searches.before(found), lang)
             answer = found.answer
             if answer.state is None or answer.state == library.state():
-                return 200, results_page(question, answer, lang)
+                return 200, results_page(question, answer, lang, form)
             # A Knowledge Pack stopped being shared while this was looked up.
             # What is shared only gets less, so this ends.
 
@@ -724,7 +819,8 @@ class Server(socketserver.ThreadingTCPServer):
         super().__init__(address, Handler)
         self.results = ResultPages()
         self._looked = time.monotonic()
-        self.searches = Searches(lambda question: look_up(library, embed_query, resident, question))
+        self.searches = Searches(
+            lambda question, choice: look_up(library, embed_query, resident, question, choice))
 
     def service_actions(self):
         """Called twice a second or so: the person at the computer hears that

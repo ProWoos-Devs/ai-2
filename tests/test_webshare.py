@@ -72,14 +72,14 @@ class Site:
         self.server.shutdown()
         self.server.server_close()
 
-    def search(self, question, lang="en"):
+    def search(self, question, lang="en", **choice):
         """The form sent, and the page it leads to: (status, page)."""
-        return self.get(self.found(question), lang)
+        return self.get(self.found(question, **choice), lang)
 
-    def found(self, question):
+    def found(self, question, **choice):
         c = http.client.HTTPConnection(*self.server.server_address, timeout=20)
         try:
-            c.request("POST", "/search", body=urlencode({"q": question}),
+            c.request("POST", "/search", body=urlencode({"q": question, **choice}),
                       headers={"Content-Type": "application/x-www-form-urlencoded"})
             r = c.getresponse()
             r.read()
@@ -116,6 +116,73 @@ def test_the_first_page_searches_and_browses(packs):
     assert status == 200
     assert home.index('name="q"') < home.index("Browse Knowledge Packs") < home.index('href="/pack/everyday"')
     assert 'href="/pack/first-aid"' in home and "my-notes" not in home
+
+
+@pytest.fixture
+def more(packs):
+    """Beside First Aid (medicine) and Everyday Reference (places), both in English:"""
+    add_pack("real8-finanzas-es", {"agua.txt": ["Agua\n\nwater capital en español."]}, "Finanzas", languages=["es"])
+    add_pack("club", {"water.txt": ["Water\n\nwater of the club."]}, "Our club", languages=["fr"])
+    add_pack("both", {"y.txt": ["Both\n\ny z"]}, "Two languages", languages=["en-US", "es"])
+
+
+def listed(page):
+    return re.findall(r'<h3>([^<]*)|href="/pack/([^"/]*)"', page)
+
+
+def test_the_list_is_by_category_with_the_languages_by_name(more):
+    with Site() as site:
+        home = site.get("/")[1]
+    assert [a or b for a, b in listed(home)] == [
+        "Economics, business and work", "real8-finanzas-es", "Medicine and health", "first-aid", "Places", "everyday",
+        "Other Knowledge Packs", "club", "both"]
+    assert ">Finanzas (Español)<" in home and ">First Aid (English)<" in home and ">Our club (fr)<" in home
+    assert ">Two languages (English, Español)<" in home
+
+
+def test_a_language_shows_its_knowledge_packs_only(more):
+    with Site() as site:
+        links = re.findall(r'href="(/\?language=[^"]*)"', site.get("/")[1])
+        spanish, unknown = site.get("/?language=es")[1], site.get("/?language=%3Cscript%3E&x=1&y=2")[1]
+    assert links == ["/?language=en", "/?language=es", "/?language=fr"]
+    assert [b for _, b in listed(spanish) if b] == ["real8-finanzas-es", "both"]
+    assert ">Finanzas<" in spanish and ">Two languages (English, Español)<" in spanish
+    assert '<strong><span lang="es">Español</span></strong>' in spanish and '<a href="/">All languages</a>' in spanish
+    assert '<option value="es" selected>' in spanish            # and the search starts with it
+    assert len([b for _, b in listed(unknown) if b]) == 5 and "script" not in unknown
+
+
+def test_with_one_language_or_category_there_is_nothing_to_choose(packs):
+    with Site() as site:
+        home = site.get("/")[1]
+        assert "?language=" not in home and 'name="language"' not in home and "(English)" not in home
+        assert home.count("<select") == 1 and 'name="category"' in home
+
+
+def test_a_search_can_be_narrowed_and_the_page_keeps_the_choice(more):
+    def hits(page):
+        return re.findall(r'<h2[^>]*><a href="/pack/([^/"]*)/', page)
+    with Site() as site:
+        assert set(hits(site.search("water")[1])) == {"first-aid", "real8-finanzas-es", "club"}
+        assert set(hits(site.search("water", language="es")[1])) == {"real8-finanzas-es", "both"}
+        page = site.search("water", language="en", category="13")[1]
+        assert hits(page) == ["first-aid"]
+        assert '<option value="en" selected>' in page and '<option value="13" selected>Medicine and health<' in page
+        assert hits(site.search("water", category="other")[1])[0] == "club"
+        assert len(site.asked) == 4                             # the same words, not the same search
+
+
+def test_a_choice_that_nothing_matches_says_so_and_asks_no_model(more):
+    with Site() as site:
+        for choice in ({"language": "fr", "category": "13"}, {"language": '"><script>'}, {"category": "99" * 100}):
+            status, page = site.search("water", **choice)
+            assert status == 200 and "is in that language and category" in page and "<script" not in page
+        assert site.asked == []
+
+
+def test_the_question_and_the_choice_are_not_in_the_address(more):
+    with Site() as site:
+        assert re.fullmatch(r"/found/[\w-]{12}", site.found("water", language="es", category="06"))
 
 
 def test_a_knowledge_pack_lists_its_topics_start_here_first(packs):
@@ -508,8 +575,8 @@ def test_a_search_that_fails_is_said_and_tried_again(packs, monkeypatch):
 
 def test_a_search_that_breaks_does_not_end_the_others(packs, monkeypatch):
     find = webshare.look_up
-    monkeypatch.setattr(webshare, "look_up", lambda library, embed, resident, q:
-                        1 / 0 if q == "bad" else find(library, embed, resident, q))
+    monkeypatch.setattr(webshare, "look_up", lambda library, embed, resident, q, choice:
+                        1 / 0 if q == "bad" else find(library, embed, resident, q, choice))
     with Site() as site:
         assert "not available" in site.search("bad")[1]
         assert "Madrid" in site.search("capital")[1]

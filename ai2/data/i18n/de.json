@@ -409,7 +409,6 @@
   "Back to the conversation": "Zurück zur Unterhaltung",
   "All Knowledge Packs": "Alle Wissenspakete",
   "These pages come from a computer with AI-2 on this network.": "Diese Seiten kommen von einem Computer mit AI-2 in diesem Netzwerk.",
-  "Search all Knowledge Packs": "Alle Wissenspakete durchsuchen",
   "Browse Knowledge Packs": "Wissenspakete ansehen",
   "No Knowledge Packs are shared here now.": "Zurzeit werden hier keine Wissenspakete geteilt.",
   "Search is not available right now. You can still browse the Knowledge Packs.": "Die Suche ist gerade nicht verfügbar. Du kannst die Wissenspakete weiterhin ansehen.",
@@ -443,5 +442,11 @@
   "No longer shared": "Nicht mehr geteilt",
   "Changed or removed since you started. To share them as they are now, stop sharing and start it again.": "Seit dem Start geändert oder entfernt. Um sie im jetzigen Zustand zu teilen, beende das Teilen und starte es neu.",
   "Some Knowledge Packs are no longer shared. The list above names them.": "Einige Wissenspakete werden nicht mehr geteilt. Die Liste oben nennt sie.",
-  "Sharing has ended, because this computer no longer has the address {address}. You can start it again.": "Das Teilen wurde beendet, weil dieser Computer die Adresse {address} nicht mehr hat. Du kannst es neu starten."
+  "Sharing has ended, because this computer no longer has the address {address}. You can start it again.": "Das Teilen wurde beendet, weil dieser Computer die Adresse {address} nicht mehr hat. Du kannst es neu starten.",
+  "Language": "Sprache",
+  "Category": "Kategorie",
+  "All languages": "Alle Sprachen",
+  "All categories": "Alle Kategorien",
+  "Other Knowledge Packs": "Andere Wissenspakete",
+  "No Knowledge Pack here is in that language and category. Choose others and search again.": "Hier gibt es kein Wissenspaket in dieser Sprache und Kategorie. Wähle andere und suche noch einmal."
 }
