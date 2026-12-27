@@ -55,3 +55,57 @@ def test_when_every_pack_is_left_out_it_says_why(tmp_path):
     assert not seen["sharing"] and not seen["stop"]
     assert "There is no Knowledge Pack to share." in seen["words"]
     assert seen["words"].count("it also holds documents of your own") == 8
+
+
+UP_DOWN_BACK = ["add", "DeactivateConnection", "ActivateConnection"]
+
+
+@pytest.mark.parametrize("case", ["own-wifi", "own-wifi-close"])
+def test_a_wifi_network_of_its_own_starts_on_the_button_and_ends_with_sharing(tmp_path, case):
+    seen = drive(case, tmp_path)
+    assert "leaves the Wi-Fi network “Home”" in seen["offer"] and seen["calls before"] == []
+    assert seen["sharing"] and seen["stop"] and seen["calls sharing"] == ["add"]
+    assert "AI-2 Knowledge Packs " in seen["words"] and "Password:" in seen["words"]
+    assert "http://127.0.0.1:" in seen["words"] and "without a password" not in seen["words"]
+    assert max(seen["height"]) <= 640
+    assert not seen["after"] and not seen["up"] and seen["calls"] == UP_DOWN_BACK
+
+
+def test_the_network_is_taken_down_when_sharing_cannot_start(tmp_path):
+    seen = drive("own-wifi-taken", tmp_path)
+    assert "already shared" in seen["message"] and seen["calls"] == UP_DOWN_BACK and not seen["stop"]
+
+
+def test_a_network_that_does_not_end_is_not_called_ended(tmp_path):
+    seen = drive("own-wifi-deaf", tmp_path)
+    text, button, answers, up = seen["still on"]
+    assert "may still be on" in text and "Nothing is shared" not in text and button and up and not answers
+    assert not seen["up"] and "Nothing is shared now." in seen["words after"]
+
+
+def test_neither_after_a_start_that_failed(tmp_path):
+    seen = drive("own-wifi-open", tmp_path)
+    assert not seen["sharing"] and seen["stop"] and "keep it apart" in seen["words"] and "may still be on" in seen["words"]
+    assert not seen["up"] and "Nothing is shared now." in seen["words after"]
+
+
+def test_closing_while_it_loads_never_touches_the_wifi(tmp_path):
+    assert drive("own-wifi-loading", tmp_path) == {"calls": [], "after": False}
+
+
+def test_a_network_chosen_meanwhile_is_shown_before_it_is_left(tmp_path):
+    seen = drive("own-wifi-changed", tmp_path)
+    assert seen["calls"] == [] and not seen["sharing"] and not seen["stop"]
+    assert "leaves the Wi-Fi network “School”" in seen["words"] and "has changed meanwhile" in seen["words"]
+
+
+def test_the_earlier_network_that_does_not_come_back_is_said(tmp_path):
+    seen = drive("own-wifi-no-way-back", tmp_path)
+    assert seen["calls"] == UP_DOWN_BACK and not seen["up"] and not seen["after"]
+    assert "Nothing is shared now." in seen["words after"] and "could not go back to the Wi-Fi" in seen["words after"]
+
+
+def test_a_network_that_is_no_longer_kept_apart_ends_with_the_right_reason(tmp_path):
+    seen = drive("own-wifi-apart", tmp_path)
+    assert not seen["up"] and not seen["after"]
+    assert "no longer keep the Wi-Fi network apart" in seen["words after"] and "the address" not in seen["words after"]

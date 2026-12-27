@@ -15,7 +15,7 @@ url="https://github.com/ProWoos-Devs/ai-2"
 license=('MIT')
 depends=('python' 'python-yaml' 'xdg-utils' 'hicolor-icon-theme' 'dconf' 'pamac' 'sqlite' 'ai-2-gopher>=1.6.3-1' 'firefox-esr'
          'firefox-esr-i18n-es-es' 'firefox-esr-i18n-de' 'firefox-esr-i18n-pl' 'smartmontools'
-         'udisks2' 'gvfs' 'gtk3' 'python-gobject' 'poppler' 'pulse-native-provider' 'qrencode')
+         'udisks2' 'gvfs' 'gtk3' 'python-gobject' 'poppler' 'pulse-native-provider' 'qrencode' 'dnsmasq' 'nftables')
 # pamac brings libpamac, whose pamac-checkupdates is the update check since 0.14.1 (pacman-contrib and
 # fakeroot were only there for checkupdates). sqlite: python only suggests it, ai-2 doc needs sqlite3.
 # ai-2-gopher: the app AI-2 Chat opens, on every AI-2 (Rafael, 2026-11-04). 1.5.0-2 brought Gopher Reader, which policies.json installs, 1.6.0-1 is what Search Knowledge Packs in the chat needs, 1.6.1-1 waits for a search without an animation, which gave the search about half a processor core back on a 2-core computer, 1.6.2-1 reads a long document without laying all of it out, and 1.6.3-1 waits for the answer when the chat's "ask the AI model" item is clicked (1.6.2 gave it 30 seconds in all and ended in "Connection timed out" while the model was starting, RMM-PC 2026-12-20).
@@ -31,6 +31,9 @@ depends=('python' 'python-yaml' 'xdg-utils' 'hicolor-icon-theme' 'dconf' 'pamac'
 # (pacman and /proc on RMM-PC, 2026-12-15).
 # qrencode: the QR code of the address in the Knowledge Packs window's Share on this network. 41 KiB to download, 106 KiB installed,
 # and it needs only libpng (pacman -Si on RMM-PC, 2026-12-26).
+# dnsmasq: gives the devices their addresses on the Wi-Fi network the Knowledge Packs window can make (NetworkManager starts it
+# only while that network is up). 501 KiB to download, 1.1 MiB installed. nftables: own-wifi-guard.sh, which keeps those devices
+# to the pages. dnsmasq needs it anyway (pacman -Si on RMM-PC, 2026-12-26).
 checkdepends=('python-pytest')
 optdepends=('pciutils: GPU detection via lspci'
             'tesseract: OCR of scans for ai-2 doc index'
@@ -125,6 +128,13 @@ for info in json.load(open("ai2/data/languages.json")).values():
   install -Dm755 packaging/ai-2/disk-health.sh "$pkgdir/usr/lib/ai2/disk-health.sh"
   install -Dm755 packaging/ai-2/cpu-guard.sh "$pkgdir/usr/lib/ai2/cpu-guard.sh"
   install -Dm755 packaging/ai-2/sv/ai2-boot/run "$pkgdir/etc/runit/sv/ai2-boot/run"
+
+  # the Wi-Fi network of the Knowledge Packs window (ai2/ownwifi.py): NetworkManager
+  # runs the guard, and waits for it before it calls the network ready (pre-up)
+  local dispatcher="$pkgdir/usr/lib/NetworkManager/dispatcher.d"
+  install -Dm755 packaging/ai-2/own-wifi-guard.sh "$dispatcher/90-ai2-own-wifi"
+  install -d "$dispatcher/pre-up.d"
+  ln -s ../90-ai2-own-wifi "$dispatcher/pre-up.d/90-ai2-own-wifi"
 
   # install for another owner (ai2/owner.py): the session the first boot logs
   # the temporary account into, and the script it runs

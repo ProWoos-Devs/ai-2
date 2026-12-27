@@ -92,6 +92,19 @@ ai-2 share
 
 It prints the address to open on the other devices, for example `http://192.168.1.20:7080/`, and the names of the Knowledge Packs it shares. If the computer has more than one network address, it lists them and you pick one with `--host ADDRESS`. The first page has a search box and the Knowledge Packs under their categories, the same ones as in the catalog, and every topic opens as one page to read. Where there is more than one language, links above the list show the Knowledge Packs in one of them.
 
+### Where there is no Wi-Fi
+
+A classroom without Wi-Fi, a power cut, a tent. In the same window choose **Share with a Wi-Fi network of its own**, then **Start the network**. The computer makes a small Wi-Fi network itself, with no router and no internet. The window shows two steps for the other devices: join the network, with its name, password and a QR code, and open the address, with a second QR code.
+
+- A phone may say that the network has no internet. That is right, stay connected to it.
+- The devices that join reach the Knowledge Packs and nothing else. They get no internet through the computer, even when it has it, and do not reach its other programs, its other networks or each other.
+- If the computer was on a Wi-Fi network, it leaves that one meanwhile and goes back to it afterwards. A connection by cable stays.
+- The name and the password are new each time, and the network ends with **Stop sharing**, when the window closes, or if the program stops for any other reason.
+- Not every Wi-Fi card can make a network. The window says so, and then a router with no internet or the hotspot of a phone does the same job: connect the computer and the other devices to it and choose **Share on this network**.
+- You have to be logged in at the computer itself. It does not work from a remote login, and `ai-2 share` does not make a network.
+
+### Who can read them, and what
+
 - **Who can read them:** everyone who can reach that address, without a password. On a shared Wi-Fi, that is everyone on it.
 - **What is shared:** the Knowledge Packs that were installed when you started it, as they were then, and nothing else. One that you update, replace or remove meanwhile stops being shared, and the window or the command says so; start it again to share the new one. Your own documents, your chats and the AI model cannot be reached from these pages. AI-2 up to 0.39.0 let you add documents of your own to an installed Knowledge Pack; one that holds such documents is left out, and the command says so and how to change it.
 - **When:** only while the window is open on that page or the command runs. It never starts by itself. Ctrl-C ends the command.
