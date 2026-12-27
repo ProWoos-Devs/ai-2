@@ -1315,7 +1315,16 @@ class Menus:
             model_id = doc.store_model(stores[name])
             if not model_id:
                 return False
-            group = {known: conn for known, conn in stores.items() if doc.store_model(conn) == model_id}
+            group = {name: stores[name]}
+            for known, conn in stores.items():
+                if known == name:
+                    continue
+                try:
+                    if doc.store_model(conn) == model_id:
+                        doc.check_parts(conn)
+                        group[known] = conn
+                except doc.DAMAGED:
+                    continue
 
             def standing(text: str) -> float | None:
                 hits = doc.search_collections(group, self.embed_query(model_id, text), top=1_000_000)

@@ -143,7 +143,7 @@ def test_a_topic_renamed_during_the_search_is_found(ask, monkeypatch):
     assert ("Revised", "Madrid") in titles(answer) and not answer.omitted
 
 
-@pytest.mark.parametrize("damage", ["text = NULL", "file"])
+@pytest.mark.parametrize("damage", ["text = NULL", "vec = substr(vec, 1, length(vec) - 1)", "file"])
 def test_the_chat_and_the_browser_search_the_others_too(packs, monkeypatch, damage):  # noqa: F811
     with Site() as site:                    # shared before it was damaged
         if damage == "file":
