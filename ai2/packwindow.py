@@ -22,6 +22,7 @@ LOOK_EVERY = 5      # seconds between looks at what is shared and at the network
 
 
 BACK = "go-previous-symbolic"
+LANGUAGE_BUTTONS = 4    # with more languages than this a list to choose from, so that it fits the window
 
 
 def icon(name, size=Gtk.IconSize.BUTTON):
@@ -355,15 +356,24 @@ class PackWindow(Gtk.Window):
     def installed(self, packs):
         """Under their categories, as on the shared pages, all of them or the ones in one language."""
         languages = webshare.languages_of(packs)
-        if self.language not in languages:
-            self.language = ""
-        if len(languages) > 1:
+        if self.language not in languages or len(languages) < 2:
+            self.language = ""                              # never a filter without the buttons to undo it
+        names = [("", tr("All languages")), *((code, webshare.language_name(code)) for code in languages)]
+        if len(languages) > LANGUAGE_BUTTONS:
+            pick = Gtk.ComboBoxText()
+            for code, name in names:
+                pick.append(code or "all", name)
+            pick.set_active_id(self.language or "all")
+            pick.connect("changed", lambda box: show("" if box.get_active_id() == "all" else box.get_active_id()))
+            pick.set_halign(Gtk.Align.START)
+            pick.get_accessible().set_name(tr("Language"))
+            self.add_to_page(pick)
+        elif len(languages) > 1:
             choose = self.add_to_page(Gtk.ButtonBox(layout_style=Gtk.ButtonBoxStyle.EXPAND, homogeneous=False))
             choose.set_halign(Gtk.Align.START)
             choose.get_accessible().set_name(tr("Language"))
             first = None
-            for code in ("", *languages):
-                name = webshare.language_name(code) if code else tr("All languages")
+            for code, name in names:
                 option = Gtk.RadioButton.new_with_label_from_widget(first, name)
                 first = first or option
                 option.set_mode(False)                      # drawn as a button, the chosen one pressed
@@ -415,6 +425,9 @@ class PackWindow(Gtk.Window):
         self.clear(tr("Share Knowledge Packs"), shown=True)
         self.line(tr("Phones, tablets and other computers nearby can read and search your Knowledge Packs in their "
                      "browser. They need no internet and nothing to install."))
+        if self.language:
+            self.line(tr("Knowledge Packs in every language are shared, not only the ones in {language} that the "
+                         "list shows now.").format(language=webshare.language_name(self.language)))
         self.choices([
             ("network-workgroup-symbolic", tr("On the network you are using"),
              tr("For devices on the same Wi-Fi or cable network as this computer."), self.share),
@@ -800,9 +813,10 @@ class PackWindow(Gtk.Window):
                     return
             self.job(tr("Saving…"), lambda: packcreator.save_pack(name, details, path),
                      lambda _: self.status.set_text(tr("Saved to {path}").format(path=path)))
-        self.row(button(tr("Save a Knowledge Pack file"), save, "document-save-symbolic"),
-                 button(tr("Prepare for community sharing"), lambda: self.community(name, details),
-                        "document-send-symbolic"))
+        # Below each other: side by side they are wider than the window in Spanish.
+        self.add_to_page(button(tr("Save a Knowledge Pack file"), save, "document-save-symbolic"))
+        self.add_to_page(button(tr("Prepare for community sharing"), lambda: self.community(name, details),
+                                "document-send-symbolic"))
         self.add_to_page(button(tr("Back"), self.home, BACK))
         self.page.show_all()
         question.grab_focus()

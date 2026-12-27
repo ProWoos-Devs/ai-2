@@ -34,6 +34,16 @@ def test_the_list_is_by_category_and_a_language_button_narrows_it(tmp_path):
     assert "Finanzas" in seen["Español"] and "First Aid" not in seen["Español"] and "Medicine" not in seen["Español"]
     assert "First Aid" in seen["English"] and "Finanzas" not in seen["English"]
     assert seen["back"] == seen["English"]
+    assert "every language are shared, not only the ones in English" in seen["share, English"]
+    # The language buttons are gone, and so is the filter they set.
+    assert "All languages" not in seen["one language"] and "No language given" in seen["one language"]
+    assert "No language given" not in seen["English"]
+    assert "every language" not in seen["share, all"]
+
+
+def test_nothing_is_wider_than_the_window(tmp_path):
+    seen = drive("width", tmp_path)
+    assert len(seen) == 1 + 3 * 3 + 5 * 3 and not {k: v for k, v in seen.items() if v}
 
 
 def test_closing_while_it_starts_shares_nothing(tmp_path):

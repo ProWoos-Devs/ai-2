@@ -159,6 +159,13 @@ def test_with_one_language_or_category_there_is_nothing_to_choose(packs):
         assert home.count("<select") == 1 and 'name="category"' in home
 
 
+def test_a_choice_that_cannot_be_seen_does_not_hide_anything(packs):
+    add_pack("plain", {"water.txt": ["Water\n\nwater of no language."]}, "No language", languages=[])
+    with Site() as site:                            # English is the only language, so there is no list of them
+        assert "No language" in site.get("/?language=en")[1]
+        assert "/pack/plain/" in site.search("water", language="en")[1]
+
+
 def test_a_search_can_be_narrowed_and_the_page_keeps_the_choice(more):
     def hits(page):
         return re.findall(r'<h2[^>]*><a href="/pack/([^/"]*)/', page)

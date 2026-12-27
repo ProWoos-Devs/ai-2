@@ -482,5 +482,6 @@
   "This computer has no address on a local network. Connect it to the Wi-Fi or by cable, then try again. Where there is no network, choose With a Wi-Fi network of its own.": "Dieser Computer hat keine Adresse in einem lokalen Netzwerk. Verbinde ihn mit dem WLAN oder per Kabel und versuche es noch einmal. Wo es kein Netzwerk gibt, wähle Mit einem eigenen WLAN.",
   "Install from a file": "Aus einer Datei installieren",
   "Browse and update": "Durchsuchen und aktualisieren",
-  "Share": "Teilen"
+  "Share": "Teilen",
+  "Knowledge Packs in every language are shared, not only the ones in {language} that the list shows now.": "Geteilt werden die Wissenspakete in allen Sprachen, nicht nur die, die die Liste gerade zeigt ({language})."
 }

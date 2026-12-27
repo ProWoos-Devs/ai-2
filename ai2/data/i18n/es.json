@@ -482,5 +482,6 @@
   "This computer has no address on a local network. Connect it to the Wi-Fi or by cable, then try again. Where there is no network, choose With a Wi-Fi network of its own.": "Este ordenador no tiene dirección en una red local. Conéctalo al wifi o por cable y vuelve a intentarlo. Donde no haya red, elige Con una red wifi propia.",
   "Install from a file": "Instalar desde un archivo",
   "Browse and update": "Explorar y actualizar",
-  "Share": "Compartir"
+  "Share": "Compartir",
+  "Knowledge Packs in every language are shared, not only the ones in {language} that the list shows now.": "Se comparten los Paquetes de Conocimiento en todos los idiomas, no solo los que muestra ahora la lista ({language})."
 }

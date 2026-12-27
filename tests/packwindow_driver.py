@@ -2,6 +2,7 @@
 Knowledge Packs window, pressed like a person would. Prints what it saw."""
 import json
 import pathlib
+import shutil
 import socket
 import subprocess
 import sys
@@ -89,6 +90,7 @@ seen["before"] = answers()
 if case == "home":
     t.add_pack("first-aid", {"a.txt": ["A"]}, "First Aid", languages=["en"])
     t.add_pack("real8-finanzas-es", {"a.txt": ["A"]}, "Finanzas", languages=["es"])
+    t.add_pack("plain", {"a.txt": ["A"]}, "No language given", languages=[])
     window.home()
     turn(0.3)
     seen["all"] = "\n".join(words(window))
@@ -99,6 +101,37 @@ if case == "home":
     window.share_choice()
     window.home()                                   # the choice is still there on the way back
     seen["back"] = "\n".join(words(window))
+    window.share_choice()
+    seen["share, English"] = "\n".join(words(window))
+    shutil.rmtree(pathlib.Path(doc.index_path("real8-finanzas-es")).parent)              # with it goes the last other language, and the buttons
+    window.home()
+    seen["one language"] = "\n".join(words(window))
+    window.share_choice()
+    seen["share, all"] = "\n".join(words(window))
+    print("SEEN" + json.dumps(seen))
+    sys.exit()
+if case == "width":
+    from ai2 import i18n
+    pane = window.page.get_ancestor(Gtk.ScrolledWindow)
+    details = {"title": "Notes", "language": "en"}
+
+    def too_wide(name, language):
+        turn(0.2)
+        across = pane.get_hadjustment()
+        seen[f"{name} {language}"] = across.get_upper() - across.get_page_size()
+
+    for n, count in ((0, 2), (1, 4), (2, 8)):
+        for code in ["en", "es", "de", "pl", "pt", "fr", "it", "nl"][:count]:
+            t.add_pack(f"in-{code}-{n}", {"a.txt": ["A"]}, f"In {code}", languages=[code])
+        for language in ("en", "es", "de"):
+            with i18n.speaking(language):
+                window.home()
+                too_wide(f"home, {count} languages", language)
+                for page in () if n else (window.share_choice, window.editor, lambda: window.ready("notes", details),
+                                          lambda: window.community("notes", details),
+                                          lambda: window.offer_wifi(bus, ownwifi.find_card(bus))):
+                    page()
+                    too_wide(window.get_title(), language)
     print("SEEN" + json.dumps(seen))
     sys.exit()
 if own:

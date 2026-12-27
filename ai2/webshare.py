@@ -217,6 +217,13 @@ def languages_of(packs: list[Shared]) -> list[str]:
     return sorted({lang for p in packs for lang in p.speaks}, key=lambda lang: language_name(lang).casefold())
 
 
+def offered(choice: Choice, packs: list[Shared]) -> Choice:
+    """The choice without what there is no list to choose from: a filter that
+    nobody can see or take back would hide Knowledge Packs for good."""
+    return Choice(choice.language if len(languages_of(packs)) > 1 else "",
+                  choice.category if len(categories_of(packs)) > 1 else "")
+
+
 def categories_of(packs: list[Shared]) -> list[str]:
     return sorted({p.category for p in packs}, key=lambda code: (code == OTHER, code))
 
@@ -608,7 +615,7 @@ def home_page(library: Library, lang: str, language: str = "") -> str:
     """The Knowledge Packs under their categories, all of them or the ones in one language."""
     packs = library.packs()
     languages = languages_of(packs)
-    choice = Choice(language if language in languages else "")
+    choice = offered(Choice(language if language in languages else ""), packs)
     body = (f"<h1>{escape(tr('Knowledge Packs'))}</h1>\n{_search_form(packs, lang, choice)}"
             f"<h2>{escape(tr('Browse Knowledge Packs'))}</h2>\n{_language_links(languages, choice.language)}")
     if packs:
@@ -784,6 +791,7 @@ class Handler(BaseHTTPRequestHandler):
         until = time.monotonic() + ANSWER_WAIT
         while True:
             packs = library.packs()
+            choice = offered(choice, packs)
             form = _search_form(packs, lang, choice, question)
             if packs and not choice.of(packs):
                 return 200, note_page(tr("Search"), tr("No Knowledge Pack here is in that language and category. "
