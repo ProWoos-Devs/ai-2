@@ -154,6 +154,9 @@ class Shared:
         self.speaks = speaks(manifest)
         self.category = category_of(name, manifest)
 
+    def open(self) -> sqlite3.Connection:
+        return doc.open_store_readonly(self.path)
+
 
 class Entry(NamedTuple):
     """An installed Knowledge Pack in the list of the window, which reads nothing but its manifest."""
@@ -262,6 +265,17 @@ def read_pack(name: str) -> Shared | str:
     return Shared(name, manifest, path, sorted(topics, key=_order), content.hexdigest())
 
 
+def stamp(name: str) -> tuple | None:
+    """Which files a Knowledge Pack is read from now; another stamp means they
+    were changed or replaced. None when they are not there."""
+    folder = doc.collection_dir(name)
+    try:
+        files = [os.stat(os.path.join(folder, f)) for f in (pack.INDEX, pack.MANIFEST)]
+    except OSError:
+        return None
+    return (folder, *((s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns) for s in files))
+
+
 class Library:
     """The Knowledge Packs being shared: the ones there when sharing began,
     with the content they had then. One that is removed, replaced, updated or
@@ -289,14 +303,7 @@ class Library:
             else:
                 self.held[name] = found
 
-    @staticmethod
-    def _stamp(name: str) -> tuple | None:
-        folder = doc.collection_dir(name)
-        try:
-            files = [os.stat(os.path.join(folder, f)) for f in (pack.INDEX, pack.MANIFEST)]
-        except OSError:
-            return None
-        return (folder, *((s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns) for s in files))
+    _stamp = staticmethod(stamp)
 
     def _read(self, name: str) -> tuple[tuple | None, Shared | str]:
         """The Knowledge Pack with the stamp of the files it was read from; a
@@ -374,24 +381,31 @@ def look_up(library: Library, embed_query, resident, question: str, choice: Choi
     packs = library.packs()
     state = tuple(p.name for p in packs)
     shared = {p.name: p for p in choice.of(packs)}
-    stores = {}
+    stores, damaged = {}, []
     try:
         for name, p in shared.items():
-            stores[name] = doc.open_store_readonly(p.path)
+            try:
+                stores[name] = p.open()
+            except doc.DAMAGED:
+                damaged.append(p.title)
         closest = knowledgesearch.closest(embed_query, question, {n: p.title for n, p in shared.items()},
                                           stores, resident)
         if closest is None:
-            return Answer([], [], state=state)
+            return Answer([], damaged, state=state)
         per_group, omitted, _, _ = closest
         hits = []
         for hit in doc.interleave(per_group)[:knowledgesearch.KNOWLEDGE_HITS]:
             p, document = shared[hit["collection"]], hit["doc"]
-            if document not in p.titles:            # replaced since; the state shows it
+            try:
+                if document not in p.titles:        # replaced since; the state shows it
+                    continue
+                text, cited, url = knowledgesearch.excerpt(stores[p.name], p.manifest, hit)
+            except doc.DAMAGED:
+                damaged.append(p.title)
                 continue
-            text, cited, url = knowledgesearch.excerpt(stores[p.name], p.manifest, hit)
             hits.append({"pack": p, "title": p.titles[document], "document": document, "cited": cited,
                          "url": url, "partway": hit["ord"] > 0, "paragraphs": doc.paragraphs(text)})
-        return Answer(hits, omitted, failed=not per_group, state=state)
+        return Answer(hits, list(dict.fromkeys(omitted + damaged)), failed=not per_group, state=state)
     finally:
         for conn in stores.values():
             conn.close()

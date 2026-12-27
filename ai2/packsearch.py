@@ -1,7 +1,8 @@
 """The search of the Knowledge Packs window: everything this computer can
 search, the person's own documents too, with the filters and the results of the
 shared web pages (webshare.py). Nothing here is shared with anybody, so nothing
-is left out for holding documents of one's own."""
+is left out for holding documents of one's own. Nothing is written or created
+either: the indexes are only read."""
 from __future__ import annotations
 
 from contextlib import closing
@@ -11,97 +12,133 @@ import sqlite3
 from . import doc, knowledgesearch, pack, packcreator, runtime, webshare
 from .i18n import tr
 
-OWN = "own"                 # the category of the collections that are not Knowledge Packs
+OWN = "own"                 # the category of what does not come from a Knowledge Pack
 MODELS = 180                # seconds a search model gets to start
+TRIES = 3                   # searches when a Knowledge Pack is replaced during one
+PUBLISHED, ADDED = "IS", "IS NOT"       # how the path of a document compares with its name
 
 
 class Source:
-    """A Knowledge Pack or a collection of one's own, with the names that a
-    Knowledge Pack has on the shared pages. Its topics are read when a result
-    or a topic asks for them."""
+    """A Knowledge Pack or documents of one's own, with the names that a
+    Knowledge Pack has on the shared pages. An older AI-2 let a person index
+    documents into a Knowledge Pack, over its topics too. Such a one is two
+    sources, by `only`: what was PUBLISHED, and what was ADDED here, which has
+    no author, license or address but the person's own."""
 
-    def __init__(self, name: str, manifest: dict, title: str, speaks: set[str], category: str):
-        self.name, self.manifest, self.title = name, manifest, title
+    def __init__(self, collection: str, manifest: dict, title: str, speaks: set[str], category: str,
+                 stamp: tuple | None, only: str = ""):
+        self.collection, self.manifest, self.title = collection, manifest, title
         self.speaks, self.category = speaks, category
-        self.path = doc.read_index_path(name)
+        self.stamp, self.only = stamp, only
+        self.name = collection + " (own)" * (only == ADDED)         # no collection can be called that
+        self.path = doc.read_index_path(collection)
+
+    def open(self) -> sqlite3.Connection:
+        """Its index for reading, with its own documents alone in it, and
+        with the page columns that an index of an older AI-2 does not have."""
+        conn = doc.open_store_readonly(self.path)
+        try:
+            if self.only:
+                conn.execute(f"CREATE TEMP VIEW docs AS SELECT * FROM main.docs WHERE path {self.only} name")
+            has = {row[1] for row in conn.execute("PRAGMA main.table_info(chunks)")}
+            lacks = [column for column in ("page", "page_end") if has and column not in has]
+            if lacks:
+                conn.execute("CREATE TEMP VIEW chunks AS SELECT *, "
+                             + ", ".join(f"NULL AS {column}" for column in lacks) + " FROM main.chunks")
+        except sqlite3.Error:
+            conn.close()
+            raise
+        return conn
 
     @functools.cached_property
     def titles(self) -> dict[str, str]:
-        with closing(doc.open_store_readonly(self.path)) as conn:
-            rows = conn.execute("SELECT docs.name, docs.path, chunks.text FROM docs LEFT JOIN chunks "
+        with closing(self.open()) as conn:
+            rows = conn.execute("SELECT docs.name, chunks.text FROM docs LEFT JOIN chunks "
                                 "ON chunks.doc_id = docs.id AND chunks.ord = 0").fetchall()
         # A file of one's own is known by its name; its first line can be anything.
-        return {d: knowledgesearch.topic_title(text, d, webshare.TITLE) if self.manifest and where == d else d
-                for d, where, text in rows}
+        return {d: knowledgesearch.topic_title(text, d, webshare.TITLE) if self.manifest else d for d, text in rows}
+
+    def read(self, document: str) -> list[str]:
+        """The paragraphs of a document, without the title it begins with."""
+        with closing(self.open()) as conn:
+            rows = conn.execute("SELECT chunks.text FROM chunks JOIN docs ON docs.id = chunks.doc_id "
+                                "WHERE docs.name = ? ORDER BY chunks.ord", (document,)).fetchall()
+        paragraphs = doc.join_paragraphs([r[0] for r in rows])
+        return paragraphs[1:] if paragraphs and paragraphs[0] == self.titles.get(document) else paragraphs
+
+    def changed(self) -> bool:
+        """Whether what is there now may be something else than what was read."""
+        if self.stamp:
+            return webshare.stamp(self.collection) != self.stamp
+        # Documents being indexed change their file all the time and stay the person's own.
+        return pack.manifest_of(self.collection) is not None or doc.read_index_path(self.collection) != self.path
 
 
 class Sources:
-    """What a search reads, as webshare.look_up() asks for it."""
+    """What a search reads, as webshare.look_up() asks for it: what is
+    installed at this moment."""
 
     def __init__(self):
         details = packcreator.private_collections()
         self._all = []
         for name in doc.list_collections():
+            stamp = webshare.stamp(name)                # before the manifest, see changed()
             manifest = pack.manifest_of(name)
             if manifest:
-                self._all.append(Source(name, manifest, str(manifest.get("title") or name),
-                                        webshare.speaks(manifest), webshare.category_of(name, manifest)))
+                added = pack.local_documents(name)
+                self._all.append(Source(name, manifest, str(manifest.get("title") or name), webshare.speaks(manifest),
+                                        webshare.category_of(name, manifest), stamp, PUBLISHED if added else ""))
+                if added:
+                    self._all.append(Source(name, {}, tr("My documents"), set(), OWN, stamp, ADDED))
             else:
                 known = details.get(name, {})
                 title = known.get("title") or (tr("My documents") if name == doc.DEFAULT_COLLECTION else name)
-                self._all.append(Source(name, {}, title, webshare.speaks(known), OWN))
+                self._all.append(Source(name, {}, title, webshare.speaks(known), OWN, None))
         self._all.sort(key=lambda s: (s.title.casefold(), s.name))
 
     def packs(self) -> list[Source]:
         return self._all
-
-    def without(self, left_out: list[Source]) -> Sources:
-        some = object.__new__(Sources)
-        some._all = [s for s in self._all if s not in left_out]
-        return some
 
 
 def category_name(code: str, lang: str) -> str:
     return tr("My documents") if code == OWN else webshare.category_name(code, lang)
 
 
-def missing_models(sources: list[Source]) -> list[dict]:
-    """The search models these need that are not on this computer."""
+def missing_models(choice: webshare.Choice) -> list[dict]:
+    """The search models that a search with this choice needs and that are not
+    on this computer."""
     needed = set()
-    for source in sources:
+    for source in choice.of(Sources().packs()):
         try:
-            with closing(doc.open_store_readonly(source.path)) as conn:
+            with closing(source.open()) as conn:
                 needed.add(doc.store_model(conn))
         except sqlite3.Error:
             continue
     return [m for m in pack.embedding_models() if m["id"] in needed and runtime.find_model_file(m["file"]) is None]
 
 
-def search(sources: Sources, question: str, choice: webshare.Choice) -> webshare.Answer:
+def search(question: str, choice: webshare.Choice) -> webshare.Answer:
+    """The closest passages, each with its complete topic, read with the
+    author and the license of the same Knowledge Pack. One that is replaced
+    meanwhile is searched again, and left out when that does not end."""
     from . import cli
     from .detect import detect
-    broken = [s for s in sources.packs() if not _readable(s)]       # one bad index must not end the search
-    answer = webshare.look_up(sources.without(broken),
-                              cli._question_embedder(detect(), MODELS, None),
-                              cli._resident_embedder, question[:webshare.MAX_QUESTION], choice)
-    answer.omitted.extend(s.title for s in choice.of(broken))
+    embed = functools.cache(cli._question_embedder(detect(), MODELS, None))
+    for _ in range(TRIES):
+        answer = webshare.look_up(Sources(), embed, cli._resident_embedder, question[:webshare.MAX_QUESTION], choice)
+        unread = [hit["pack"] for hit in answer.hits if not _read_topic(hit)]
+        changed = [hit["pack"] for hit in answer.hits if hit["pack"].changed()]
+        if not changed:
+            break
+    left_out = unread + changed
+    answer.hits = [hit for hit in answer.hits if hit["pack"] not in left_out]
+    answer.omitted = list(dict.fromkeys(answer.omitted + [source.title for source in left_out]))
     return answer
 
 
-def _readable(source: Source) -> bool:
+def _read_topic(hit: dict) -> bool:
     try:
-        doc.open_store(source.path).close()             # gives an index of an older AI-2 the columns of today
-        with closing(doc.open_store_readonly(source.path)) as conn:
-            doc.store_model(conn), doc.list_documents(conn)
-    except sqlite3.Error:
+        hit["topic"] = hit["pack"].read(hit["document"])
+    except doc.DAMAGED:
         return False
     return True
-
-
-def read(source: Source, document: str) -> list[str]:
-    """The paragraphs of a document, without the title it begins with."""
-    with closing(doc.open_store_readonly(source.path)) as conn:
-        rows = conn.execute("SELECT chunks.text FROM chunks JOIN docs ON docs.id = chunks.doc_id "
-                            "WHERE docs.name = ? ORDER BY chunks.ord", (document,)).fetchall()
-    paragraphs = doc.join_paragraphs([r[0] for r in rows])
-    return paragraphs[1:] if paragraphs and paragraphs[0] == source.titles.get(document) else paragraphs

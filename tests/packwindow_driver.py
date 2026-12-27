@@ -146,6 +146,13 @@ if case == "search":
         turn(0.2)
         return "\n".join(words(window.page))
 
+    def whole():
+        press("Read the complete topic", window.page)
+        turn(0.2)
+        topic = "\n".join(words(window.page))
+        press("Back", window.page)
+        return topic
+
     window.home()
     seen["home"] = "\n".join(words(window.page))
     seen["no model"], seen["no model again"] = ask("capital"), ask("capital")
@@ -164,6 +171,43 @@ if case == "search":
     seen["own"] = ask("secret", category="own")
     assert press("Read the complete topic", window.page)
     seen["own topic"] = "\n".join(words(window.page))
+
+    # another Knowledge Pack takes the name of the one on the screen
+    window.home()
+    seen["to be replaced"] = ask("capital of Madrid")
+    t.replace("everyday", {"spain.txt": ["Sums\n\nThe capital of sums."]}, "Basic Math", attribution="Made by a teacher.")
+    seen["replaced, topic"] = whole()
+    seen["replaced, again"] = ask("capital")
+    seen["replaced, again, topic"] = whole()
+
+    # a topic shorter than the results it is read from, at the bottom of the page
+    t.add_pack("long", {"rain.txt": ["Rain\n\n" + "\n\n".join(["Water falls."] * 9)], "sea.txt": ["Sea\n\nWater."],
+                        "ice.txt": ["Ice\n\nCold water."]}, "Long")
+    window.resize(600, 300)
+    ask("water x")
+    scroll = window.pane.get_vadjustment()
+    seen["places"] = []
+    for n in range(20):
+        turn(0.05)
+        scroll.set_value(scroll.get_upper())
+        place = scroll.get_value()
+        [b for b in find(Gtk.Button, window.page) if b.get_label() == "Read the complete topic"][-1].clicked()
+        turn(0.05)
+        above = scroll.get_upper() - scroll.get_page_size()
+        [b for b in find(Gtk.Button, window.page) if b.get_label() == "Back"][-1].clicked()
+        turn(0.05 + n % 3 * 0.02)
+        seen["places"].append([place, scroll.get_value(), above])
+
+    # the last Knowledge Pack of a category goes while its category is chosen
+    window.home()
+    ask("burn", language="es")
+    shutil.rmtree(pathlib.Path(doc.index_path("first-aid")).parent)
+    find(Gtk.Entry, window.page)[0].set_text("burn")
+    assert press("Search", window.page)
+    turn(until=lambda: not window.busy)
+    seen["gone"] = "\n".join(words(window.page))
+
+    t.add_pack("first-aid", {"burns.txt": ["Burns"]}, "First Aid")
     window.home()
     pathlib.Path(doc.index_path("first-aid")).write_bytes(b"not an index " * 99)
     seen["broken"] = ask("capital of Madrid")
@@ -177,14 +221,14 @@ if case == "width":
                "A Knowledge Pack " * 5, sources=[{"file": "a.txt", "url": "https://example.org/" + "a" * 200}])
 
     def results(read=False):
-        sources = packwindow.packsearch.Sources()
-        source = next(s for s in sources.packs() if s.name == "long")
+        source = next(s for s in packwindow.packsearch.Sources().packs() if s.name == "long")
         hit = {"pack": source, "title": source.titles["a.txt"], "document": "a.txt", "cited": "a.txt, part 1 of 9",
-               "url": "https://example.org/" + "a" * 200, "partway": True, "paragraphs": ["word" * 60, "Text " * 60]}
-        window.results(sources, "question " * 30, webshare.Choice(),
+               "url": "https://example.org/" + "a" * 200, "partway": True, "paragraphs": ["word" * 60, "Text " * 60],
+               "topic": ["word" * 60]}
+        window.results("question " * 30, webshare.Choice(),
                        webshare.Answer([hit], ["A Knowledge Pack " * 5], state=()))
         if read:
-            window.topic(source, "a.txt", window.home)
+            window.topic(hit, window.home)
 
     def too_wide(name, language):
         turn(0.2)

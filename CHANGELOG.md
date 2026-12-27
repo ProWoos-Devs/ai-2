@@ -14,6 +14,9 @@ All notable changes to AI-2: the `ai-2` tool (semantic versions, matching the `a
 - **Searching and managing Knowledge Packs are one window, and the menu has one entry for it.** **Applications > AI-2 > Knowledge Packs** now begins with a search box, with the same **Language** and **Category** lists as the shared pages. A result shows its passage and source, and **Read the complete topic** opens the whole topic in the window. It searches your own documents too, asks before it downloads a search model, and says when a newer version of a Knowledge Pack is available. The menu entry **Search Knowledge Packs** is gone; `ai-2 doc search` in a terminal and the button in AI-2 Chat are unchanged.
 - **The Knowledge Packs window lists what is installed by category, and its buttons have icons.** The categories are the ones of the catalog and of the shared pages, and where there is more than one language, buttons above the list show one of them. The buttons at the top are shorter and pointing at one says it in full. The one for what a page is about stands out.
 
+### Fixed
+- **A damaged Knowledge Pack no longer stops a search of the others.** In AI-2 Chat, on the shared pages and in the Knowledge Packs window the healthy ones are searched, and the damaged one is named as not searched where that is shown.
+
 ## [0.41.1] - 2026-12-23
 
 ### Fixed

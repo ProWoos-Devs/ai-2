@@ -20,13 +20,21 @@ def closest(embed_query, query: str, titles: dict, stores: dict, resident=None
     why, and what was asked. That last one holds, for every search model a
     question vector was computed with, (the vector, the sum of the scores
     of the parts read, how many parts). None when no Knowledge Pack here has
-    anything in it. `resident()` names the embedding model loaded now."""
+    anything in it. One with a damaged index is among those that could not be
+    searched, and the others are searched all the same. `resident()` names
+    the embedding model loaded now."""
     # By collection name, whatever order the caller lists them in: where two
     # groups cannot be weighed against each other the first one goes first, and
     # the same question has to find the same topics everywhere.
-    models = {name: doc.store_model(stores[name]) for name in sorted(stores)}
-    usable = {name: model for name, model in models.items() if model and doc.list_documents(stores[name])}
-    if not usable:
+    usable, damaged = {}, {}
+    for name in sorted(stores):
+        try:
+            model = doc.store_model(stores[name])
+            if model and doc.list_documents(stores[name]):
+                usable[name] = model
+        except doc.DAMAGED as exc:
+            damaged[name] = exc
+    if not usable and not damaged:
         return None
     groups = doc.group_by_model(usable)
     # The model already loaded goes first, which saves loading it again.
@@ -40,12 +48,17 @@ def closest(embed_query, query: str, titles: dict, stores: dict, resident=None
             reason = str(exc)
             continue
         tally = [0.0, 0]
-        found[model_id] = doc.closest_documents({name: stores[name] for name in groups[model_id]},
-                                                vector, top=KNOWLEDGE_HITS, tally=tally)
+        hits = doc.closest_documents({name: stores[name] for name in groups[model_id]},
+                                     vector, top=KNOWLEDGE_HITS, tally=tally, failed=damaged)
+        if all(name in damaged for name in groups[model_id]):
+            continue
+        found[model_id] = hits
         asked[model_id] = (vector, tally[0], tally[1])
     per_group = [found[model_id] for model_id in groups if model_id in found]
-    omitted = [titles[name] for model_id in groups if model_id not in found for name in groups[model_id]]
-    return per_group, omitted, reason, asked
+    omitted = [titles[name] for model_id in groups for name in groups[model_id]
+               if model_id not in found or name in damaged]
+    omitted += [titles[name] for name in damaged if name not in usable]
+    return per_group, omitted, reason or next(map(str, damaged.values()), ""), asked
 
 
 def topic_title(first_part: str | None, doc_name: str, limit: int = TOPIC_TITLE) -> str:

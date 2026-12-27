@@ -1,0 +1,139 @@
+"""The search of the Knowledge Packs window, without its window: what it reads,
+whose it says it is, and that it leaves everything as it was."""
+import pathlib
+import shutil
+import sqlite3
+
+import pytest
+from test_webshare import add_own, add_pack, packs, replace, vec  # noqa: F401
+
+from ai2 import cli, doc, knowledgesearch, packsearch, webshare
+from ai2.webshare import Choice
+
+
+@pytest.fixture
+def ask(packs, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(cli, "_question_embedder", lambda *a: lambda model, text: vec(text))
+    monkeypatch.setattr(cli, "_resident_embedder", lambda: None)
+    return lambda question, **choice: packsearch.search(question, Choice(**choice))
+
+
+def titles(answer):
+    return [(hit["pack"].title, hit["title"]) for hit in answer.hits]
+
+
+def index(name):
+    return pathlib.Path(doc.index_path(name))
+
+
+def own_over(name, document, text):
+    """What an older AI-2 allowed: a document of one's own indexed into a Knowledge Pack."""
+    conn = doc.open_store(doc.index_path(name))
+    doc.forget(conn, document)
+    conn.close()
+    add_own(name, document, text)
+
+
+def files(folder):
+    return {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+
+
+def test_a_result_carries_its_topic_and_its_source(ask):
+    hit = ask("capital of Madrid").hits[0]
+    assert hit["topic"] == ["The capital of Spain is Madrid.", "MONEY", "The euro is used."]
+    replace("everyday", {"spain.txt": ["Sums\n\nThe capital of sums."]}, "Basic Math")
+    assert hit["pack"].title == "Everyday Reference" and hit["url"] == "https://example.org/spain"
+    new = next(h for h in ask("capital").hits if h["document"] == "spain.txt")
+    assert (new["pack"].title, new["title"], new["topic"], new["url"]) == ("Basic Math", "Sums",
+                                                                          ["The capital of sums."], None)
+
+
+@pytest.mark.parametrize("times", [1, 99])
+def test_a_pack_replaced_during_the_search_is_never_mixed(ask, monkeypatch, times):
+    excerpt, done = knowledgesearch.excerpt, []
+
+    def replaced(conn, manifest, hit):
+        if hit["doc"] == "spain.txt" and len(done) < times:
+            shutil.rmtree(index("everyday").parent.with_name(".old-everyday"), ignore_errors=True)
+            done.append(1)
+            replace("everyday", {"spain.txt": [f"Sums\n\nThe capital of sums {len(done)}."]}, "Basic Math")
+        return excerpt(conn, manifest, hit)
+    monkeypatch.setattr(knowledgesearch, "excerpt", replaced)
+    answer = ask("capital")
+    found = [h for h in answer.hits if h["document"] == "spain.txt"]
+    if times == 1:
+        assert [(h["pack"].title, h["topic"], h["url"]) for h in found] == [("Basic Math", ["The capital of sums 1."], None)]
+    else:
+        assert not found and answer.omitted == ["Basic Math"] and len(done) == packsearch.TRIES
+
+
+def test_a_search_does_not_bring_back_a_removed_pack(ask, packs):  # noqa: F811
+    home = index("first-aid").parent
+    shutil.copytree(home, packs / "system" / "first-aid")
+    packsearch.Sources()
+    shutil.rmtree(home)
+    before = files(packs)
+    everyday = webshare.category_of("everyday", {"id": "everyday"})
+    assert titles(ask("burn", category=everyday)) and not home.exists()
+    assert ("First Aid", "Burns") in titles(ask("burn")) and not home.exists()
+    assert webshare.Library().get("first-aid").path.startswith(str(packs / "system"))
+    assert files(packs) == before
+
+
+def test_what_is_ones_own_in_a_pack_of_an_older_ai2_is_not_its_makers(ask):
+    own_over("everyday", "spain.txt", "My secret trip to the capital.")
+    published = webshare.category_of("everyday", {"id": "everyday"})
+    theirs, mine = ask("capital secret", category=published), ask("capital secret", category=packsearch.OWN)
+    assert titles(theirs) == [("Everyday Reference", "Start here")]
+    hit = next(h for h in mine.hits if h["document"] == "spain.txt")
+    assert hit["pack"].title == "My documents" and hit["topic"] == ["My secret trip to the capital."]
+    assert not hit["pack"].manifest and hit["url"] is None
+    assert {h["pack"].name for h in mine.hits} == {"everyday (own)", "my-notes"}
+    assert "spain.txt" not in {h["document"] for h in ask("capital secret", language="en").hits}
+    assert webshare.Library().get("everyday") is None           # and in a browser all of it stays out
+
+
+def test_an_index_from_before_page_numbers_is_read_as_it_is(ask):
+    conn = sqlite3.connect(index("first-aid"))
+    conn.executescript("ALTER TABLE chunks DROP COLUMN page; ALTER TABLE chunks DROP COLUMN page_end;")
+    conn.close()
+    own_before = index("first-aid").read_bytes()
+    assert ("First Aid", "Burns") in titles(ask("burn water"))
+    assert index("first-aid").read_bytes() == own_before
+
+
+@pytest.mark.parametrize("damage", ["UPDATE chunks SET vec = substr(vec, 1, length(vec) - 1)",
+                                    "UPDATE chunks SET vec = NULL", "UPDATE chunks SET text = x'ff'",
+                                    "DROP TABLE chunks", "DROP TABLE meta"])
+def test_a_damaged_pack_does_not_stop_the_others(ask, damage):
+    conn = sqlite3.connect(index("first-aid"))
+    conn.execute(damage)
+    conn.commit()
+    conn.close()
+    answer = ask("burn water capital")
+    assert "Everyday Reference" in [t for t, _ in titles(answer)] and "First Aid" not in [t for t, _ in titles(answer)]
+    assert answer.omitted == ["First Aid"] and not answer.failed
+    assert not ask("burn", category=webshare.category_of("everyday", {"id": "everyday"})).omitted
+
+
+def test_a_damaged_store_counts_for_nothing_in_the_ordinary_score(packs):  # noqa: F811
+    stores = {name: doc.open_store_readonly(doc.index_path(name)) for name in ("everyday", "first-aid")}
+    alone, both, failed = [0.0, 0], [0.0, 0], {}
+    doc.closest_documents({"everyday": stores["everyday"]}, vec("burn"), tally=alone)
+    conn = sqlite3.connect(index("first-aid"))
+    doc.add_document(conn, "z.txt", "z.txt", ["Z"], [vec("z")], words=1)
+    conn.execute("UPDATE chunks SET vec = x'00' WHERE id = 2")
+    conn.commit()
+    conn.close()
+    doc.closest_documents(stores, vec("burn"), tally=both, failed=failed)
+    assert both == alone and list(failed) == ["first-aid"]
+    with pytest.raises(ValueError):
+        doc.closest_documents(stores, vec("burn"))
+    for conn in stores.values():
+        conn.close()
+
+
+def test_the_models_asked_for_are_those_of_what_is_there_now(ask, monkeypatch):
+    monkeypatch.setattr(packsearch.runtime, "find_model_file", lambda name: None)
+    assert [m["id"] for m in packsearch.missing_models(Choice())] == ["nomic-embed-text-v1.5"]
+    assert packsearch.missing_models(Choice(language="de")) == []

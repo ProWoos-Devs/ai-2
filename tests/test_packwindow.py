@@ -56,13 +56,28 @@ def test_a_question_is_searched_in_the_window(tmp_path):
     for text in ("Spain", "MONEY", "The euro is used.", "Everyday Reference (MIT)", "Made by somebody.", "example.org/spain"):
         assert text in seen["topic"]
     assert seen["back"] == seen["capital"]
+    # The license and the author are on the page where the passage is read, once, and not under one's own.
+    assert seen["capital"].count("Everyday Reference (MIT)") == 1
+    assert seen["capital"].count("Made by somebody.") == seen["capital"].count("From the Knowledge Pack ")
+    assert "(MIT)" not in seen["own"] and "Made by" not in seen["own"]
     burn = seen["burn"]
     assert burn.index("starts partway") < burn.index("Read the complete topic") < burn.index("… Cool a burn")
     assert "First Aid: " in seen["Spanish"] and "Everyday Reference" not in seen["Spanish"]
     # Nothing here is shared, so documents of one's own are searched too.
     assert "My secret notes." in seen["own"] and "Everyday Reference" not in seen["own"]
     assert "My secret notes." in seen["own topic"] and "license" not in seen["own topic"]
-    assert "Not searched this time: First Aid" in seen["broken"] and "The capital of Spain" in seen["broken"]
+    assert "Not searched this time: First Aid" in seen["broken"] and "The capital of sums" in seen["broken"]
+    # A topic opened after its Knowledge Pack was replaced is the one that was found; the next search finds the new one.
+    for page in (seen["to be replaced"], seen["replaced, topic"]):
+        assert "The capital of Spain" in page and "Made by somebody." in page and "sums" not in page
+    for page in (seen["replaced, again"], seen["replaced, again, topic"]):
+        assert "The capital of sums." in page and "Basic Math (MIT)" in page and "Made by a teacher." in page
+        assert "Spain" not in page and "example.org" not in page and "Everyday" not in page
+    # Back finds the place, however short the topic was.
+    assert len(seen["places"]) == 20
+    for left, found, above in seen["places"]:
+        assert left > 100 and above < left and abs(found - left) < 1, seen["places"]
+    assert "No Knowledge Pack here is in that language" in seen["gone"]
 
 
 def test_nothing_is_wider_than_the_window(tmp_path):
