@@ -21,8 +21,25 @@ from .models import RAM_HEADROOM_MIB
 LOOK_EVERY = 5      # seconds between looks at what is shared and at the network, while sharing
 
 
-def button(label, action):
+BACK = "go-previous-symbolic"
+
+
+def icon(name, size=Gtk.IconSize.BUTTON):
+    """From the icon set of the desktop, None where it has no such icon."""
+    return Gtk.Image.new_from_icon_name(name, size) if Gtk.IconTheme.get_default().has_icon(name) else None
+
+
+def button(label, action, symbol=None, main=False):
+    """At its own width. `main` is the one that does what the page is for."""
     widget = Gtk.Button.new_with_label(label)
+    widget.set_halign(Gtk.Align.START)
+    image = icon(symbol) if symbol else None
+    if image:
+        image.set_margin_end(5)
+        widget.set_image(image)
+        widget.set_always_show_image(True)
+    if main:
+        widget.get_style_context().add_class("suggested-action")
     widget.connect("clicked", lambda *_: action())
     return widget
 
@@ -67,12 +84,13 @@ class PackWindow(Gtk.Window):
         self.cancel_button = button(tr("Cancel"), self.cancel)
         outer.pack_start(self.cancel_button, False, False, 0)
         self.cancel_button.set_no_show_all(True)
-        self.stop_button = button(tr("Stop sharing"), self.stop_sharing)    # always in sight while sharing
-        self.stop_button.set_halign(Gtk.Align.START)
+        self.stop_button = button(tr("Stop sharing"), self.stop_sharing,    # always in sight while sharing
+                                  "media-playback-stop-symbolic")
         self.stop_button.set_no_show_all(True)
         outer.pack_start(self.stop_button, False, False, 0)
         self.busy = self.cancelled = self.close_after = self.pulsing = False
         self.process = None
+        self.language = ""                  # the list of Knowledge Packs shows this one only, "" is all
         self.sharing = self.wifi = self.starting = None         # webshare.Sharing while the Knowledge Packs are shared
         if create:
             self.editor()
@@ -80,11 +98,22 @@ class PackWindow(Gtk.Window):
             self.home()
         self.show_all()
 
-    def clear(self, heading):
+    def clear(self, heading, shown=False):
         for child in self.page.get_children():
             child.destroy()
         self.status.set_text("")
         self.set_title(heading)
+        if shown:
+            self.heading(heading, "x-large")
+
+    def line(self, text):
+        return self.add_to_page(Gtk.Label(xalign=0, wrap=True, max_width_chars=70, label=text))
+
+    def row(self, *widgets):
+        box = self.add_to_page(Gtk.Box(spacing=8))
+        for widget in widgets:
+            box.pack_start(widget, False, False, 0)
+        return box
 
     def add_to_page(self, widget, expand=False):
         self.page.pack_start(widget, expand, expand, 0)
@@ -241,11 +270,29 @@ class PackWindow(Gtk.Window):
         if line.startswith("Downloading ") or re.match(r"\d+ MB\s", line):
             GLib.idle_add(self.status.set_text, line[:260])
 
-    def heading(self, text):
-        label = Gtk.Label(xalign=0)
-        label.set_markup("<b>" + GLib.markup_escape_text(text) + "</b>")
+    def heading(self, text, size="medium"):
+        label = Gtk.Label(xalign=0, wrap=True)
+        label.set_markup(f"<span size='{size}' weight='bold'>" + GLib.markup_escape_text(text) + "</span>")
         label.set_margin_top(6)
         return self.add_to_page(label)
+
+    def choices(self, rows):
+        """Large buttons below each other: an icon, what it does and one line about it."""
+        for symbol, title, about_it, action in rows:
+            widget = Gtk.Button()
+            widget.connect("clicked", lambda _, a=action: a())
+            line = Gtk.Box(spacing=14)
+            line.set_border_width(8)
+            image = icon(symbol, Gtk.IconSize.DIALOG)
+            if image:
+                line.pack_start(image, False, False, 0)
+            words = Gtk.Label(xalign=0, wrap=True, max_width_chars=60)
+            words.set_markup("<b>" + GLib.markup_escape_text(title) + "</b>\n" + GLib.markup_escape_text(about_it))
+            line.pack_start(words, True, True, 0)
+            widget.add(line)
+            widget.get_accessible().set_name(title)
+            widget.get_accessible().set_description(about_it)
+            self.add_to_page(widget)
 
     def listing(self, rows):
         """Rows of (title, details, button or None), each button at its own
@@ -265,48 +312,92 @@ class PackWindow(Gtk.Window):
             box.add(line)
         frame = Gtk.Frame()
         frame.add(box)
+        frame.show_all()
         return self.add_to_page(frame)
 
     def home(self):
         self.clear(tr("Knowledge Packs"))
-        # Buttons at their own width, in one row (Rafael, 2026-11-26: not across the whole window)
+        # Buttons at their own width, in one row where they fit (Rafael, 2026-11-26: not across the
+        # whole window). Short, as the window names the Knowledge Packs already; pointing at one says it in full.
         actions = Gtk.FlowBox()
         actions.set_selection_mode(Gtk.SelectionMode.NONE)
         actions.set_homogeneous(False)
-        actions.set_max_children_per_line(3)
-        for label, action in ((tr("Create a Knowledge Pack"), self.editor),
-                              (tr("Install a Knowledge Pack from a file"), self.install),
-                              (tr("Browse and update community Knowledge Packs"), self.browse),
-                              (tr("Share on this network"), self.share),
-                              (tr("Share with a Wi-Fi network of its own"), self.own_wifi)):
-            widget = button(label, action)
-            widget.set_halign(Gtk.Align.START)
+        actions.set_max_children_per_line(4)
+        for label, about_it, action, symbol in (
+                (tr("Create"), tr("Create a Knowledge Pack"), self.editor, "document-new-symbolic"),
+                (tr("Install from a file"), tr("Install a Knowledge Pack from a file"), self.install,
+                 "document-open-symbolic"),
+                (tr("Browse and update"), tr("Browse and update community Knowledge Packs"), self.browse,
+                 "folder-download-symbolic"),
+                (tr("Share"), tr("Share Knowledge Packs"), self.share_choice, "network-workgroup-symbolic")):
+            widget = button(label, action, symbol)
+            widget.set_tooltip_text(about_it)
+            widget.get_accessible().set_name(about_it)
             actions.add(widget)
         self.add_to_page(actions)
 
-        self.heading(tr("Installed Knowledge Packs"))
-        rows = []
-        for name, manifest in sorted(pack.installed_packs(), key=lambda p: str(p[1].get("title") or p[0]).lower()):
-            details = tr("{id}, version {version}, {documents} documents").format(
-                id=name, version=manifest.get("version", "?"),
-                documents=(manifest.get("index") or {}).get("documents", "?"))
-            if doc.is_system(name):
-                rows.append((str(manifest.get("title") or name), details + "\n" + tr("Comes with AI-2"), None))
-            else:
-                rows.append((str(manifest.get("title") or name), details,
-                             button(tr("Remove"), lambda n=name, m=manifest: self.remove(n, m))))
-        if rows:
-            self.listing(rows)
+        self.heading(tr("Installed Knowledge Packs"), "large")
+        packs = webshare.installed()
+        if packs:
+            self.installed(packs)
         else:
-            self.add_to_page(Gtk.Label(label=tr("No Knowledge Packs are installed."), xalign=0))
+            self.line(tr("No Knowledge Packs are installed."))
 
         collections = packcreator.private_collections()
         if collections:
-            self.heading(tr("My private collections"))
+            self.heading(tr("My private collections"), "large")
             self.listing([(details["title"], name,
-                           button(tr("Open collection"), lambda n=name, d=details: self.ready(n, d)))
+                           button(tr("Open collection"), lambda n=name, d=details: self.ready(n, d),
+                                  "document-open-symbolic"))
                           for name, details in collections.items()])
         self.page.show_all()
+
+    def installed(self, packs):
+        """Under their categories, as on the shared pages, all of them or the ones in one language."""
+        languages = webshare.languages_of(packs)
+        if self.language not in languages:
+            self.language = ""
+        if len(languages) > 1:
+            choose = self.add_to_page(Gtk.ButtonBox(layout_style=Gtk.ButtonBoxStyle.EXPAND, homogeneous=False))
+            choose.set_halign(Gtk.Align.START)
+            choose.get_accessible().set_name(tr("Language"))
+            first = None
+            for code in ("", *languages):
+                name = webshare.language_name(code) if code else tr("All languages")
+                option = Gtk.RadioButton.new_with_label_from_widget(first, name)
+                first = first or option
+                option.set_mode(False)                      # drawn as a button, the chosen one pressed
+                option.set_active(code == self.language)
+                option.connect("toggled", lambda o, c=code: o.get_active() and show(c))
+                choose.add(option)
+        page, shown = self.page, self.add_to_page(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8))
+
+        def show(language):
+            self.language = language
+            for child in shown.get_children():
+                child.destroy()
+            listed = webshare.Choice(language).of(packs)
+            self.page = shown
+            try:
+                for code in webshare.categories_of(listed):
+                    self.heading(webshare.category_name(code, i18n._lang()))
+                    self.listing([self.installed_row(p, len(languages) > 1 and p.speaks != {language})
+                                  for p in webshare.Choice(category=code).of(listed)])
+            finally:
+                self.page = page
+            shown.show_all()
+        show(self.language)
+
+    def installed_row(self, entry, told):
+        details = tr("{id}, version {version}, {documents} documents").format(
+            id=entry.name, version=entry.manifest.get("version", "?"),
+            documents=(entry.manifest.get("index") or {}).get("documents", "?"))
+        if told and entry.speaks:
+            details = ", ".join(webshare.language_name(x) for x in sorted(entry.speaks)) + "  ·  " + details
+        if doc.is_system(entry.name):
+            return entry.title, details + "\n" + tr("Comes with AI-2"), None
+        return entry.title, details, button(tr("Remove"), lambda: self.remove(entry.name, entry.manifest),
+                                            "user-trash-symbolic")
 
     def remove(self, name, manifest):
         title = str(manifest.get("title") or name)
@@ -320,25 +411,37 @@ class PackWindow(Gtk.Window):
         if not about.open_window(cmd):
             self.message(tr("A terminal is needed to open the community catalog."))
 
+    def share_choice(self):
+        self.clear(tr("Share Knowledge Packs"), shown=True)
+        self.line(tr("Phones, tablets and other computers nearby can read and search your Knowledge Packs in their "
+                     "browser. They need no internet and nothing to install."))
+        self.choices([
+            ("network-workgroup-symbolic", tr("On the network you are using"),
+             tr("For devices on the same Wi-Fi or cable network as this computer."), self.share),
+            ("network-wireless-symbolic", tr("With a Wi-Fi network of its own"),
+             tr("For places without Wi-Fi. This computer makes a network that the other devices join."), self.own_wifi)])
+        self.add_to_page(button(tr("Back"), self.home, BACK))
+        self.page.show_all()
+
     def share(self):
         """Lets the browsers on the local network read the Knowledge Packs, as
         `ai-2 share` does, until Stop sharing or until this window closes."""
         found = webshare.addresses()
         if not found:
             self.message(tr("This computer has no address on a local network. Connect it to the Wi-Fi or by cable, "
-                            "then try again. Where there is no network, choose Share with a Wi-Fi network of its own."))
+                            "then try again. Where there is no network, choose With a Wi-Fi network of its own."))
         elif len(found) == 1:
             self.start_sharing(found[0][1])
         else:
             self.choose_network(found)
 
     def choose_network(self, found):
-        self.clear(tr("Share on this network"))
-        self.heading(tr("This computer has more than one network address. Choose the one to share on."))
+        self.clear(tr("Share Knowledge Packs"), shown=True)
+        self.line(tr("This computer has more than one network address. Choose the one to share on."))
         self.listing([(tr("Wi-Fi") if webshare.is_wireless(card) else tr("Cable"), f"{address} ({card})",
                        button(tr("Share here"), lambda a=address: self.start_sharing(a)))
                       for card, address in found])
-        self.add_to_page(button(tr("Back"), self.home)).set_halign(Gtk.Align.START)
+        self.add_to_page(button(tr("Back"), self.share_choice, BACK))
         self.page.show_all()
 
     def own_wifi(self, note=""):
@@ -349,23 +452,28 @@ class PackWindow(Gtk.Window):
         self.job(tr("Looking at the Wi-Fi of this computer…"), look, lambda found: self.offer_wifi(*found, note))
 
     def offer_wifi(self, bus, card, note=""):
-        self.clear(tr("Share with a Wi-Fi network of its own"))
-        lines = [tr("This computer makes a Wi-Fi network with a password. Phones, tablets and computers nearby join it and "
-                    "read the Knowledge Packs in their browser. It needs no router and no internet."),
-                 tr("The devices that join reach the Knowledge Packs and nothing else: no internet, and nothing else on "
-                    "this computer or its other networks.")]
+        self.clear(tr("With a Wi-Fi network of its own"), shown=True)
         if card.network:
-            lines.append(tr("Meanwhile this computer leaves the Wi-Fi network “{name}”. It goes back to it "
+            self.warning(tr("This computer leaves the Wi-Fi network “{name}” while it shares, and goes back to it "
                             "afterwards.").format(name=card.network))
-        lines.append(tr("The network ends when you choose Stop sharing or close this window."))
-        for line in lines:
-            self.add_to_page(Gtk.Label(xalign=0, wrap=True, max_width_chars=70, label=line))
-        buttons = self.add_to_page(Gtk.Box(spacing=8))
-        buttons.pack_start(button(tr("Start the network"),
-                                  lambda: self.start_sharing(wifi=ownwifi.OwnWifi(bus, card))), False, False, 0)
-        buttons.pack_start(button(tr("Back"), self.home), False, False, 0)
+        self.line(tr("This computer makes a Wi-Fi network with a password, with no router and no internet. The devices "
+                     "that join it can read the Knowledge Packs and reach nothing else."))
+        self.row(button(tr("Start the network"), lambda: self.start_sharing(wifi=ownwifi.OwnWifi(bus, card)),
+                        "network-wireless-symbolic", main=True),
+                 button(tr("Back"), self.share_choice, BACK))
         self.page.show_all()
         self.status.set_text(note)
+
+    def warning(self, text):
+        bar = Gtk.InfoBar(message_type=Gtk.MessageType.WARNING)
+        content = bar.get_content_area()
+        image = icon("dialog-warning-symbolic", Gtk.IconSize.LARGE_TOOLBAR)
+        if image:
+            content.pack_start(image, False, False, 0)
+        label = Gtk.Label(xalign=0, wrap=True, max_width_chars=60)
+        label.set_markup("<b>" + GLib.markup_escape_text(text) + "</b>")
+        content.pack_start(label, True, True, 0)
+        self.add_to_page(bar)
 
     def start_sharing(self, host=None, wifi=None):
         """On the address `host`, or on the network that `wifi` makes."""
@@ -430,11 +538,11 @@ class PackWindow(Gtk.Window):
             else:
                 self.message(trouble)
             return
-        self.clear(tr("Share on this network"))
+        self.clear(tr("Share Knowledge Packs"))
         if sharing is None:
             self.add_to_page(Gtk.Label(xalign=0, wrap=True, label=tr("There is no Knowledge Pack to share.")))
             self.held_back(library)
-            self.add_to_page(button(tr("Back"), self.home)).set_halign(Gtk.Align.START)
+            self.add_to_page(button(tr("Back"), self.home, BACK))
             self.page.show_all()
             return
         self.sharing, self.wifi = sharing, wifi
@@ -567,7 +675,7 @@ class PackWindow(Gtk.Window):
 
     def wifi_still_on(self, trouble):
         """The pages are closed, but the network may not be. Stop sharing stays to try again."""
-        self.clear(tr("Share with a Wi-Fi network of its own"))
+        self.clear(tr("Share Knowledge Packs"))
         self.add_to_page(Gtk.Label(xalign=0, wrap=True, max_width_chars=70, label=trouble))
         self.page.show_all()
         self.status.set_text(tr("The Knowledge Packs are no longer shared."))
@@ -628,13 +736,13 @@ class PackWindow(Gtk.Window):
         files.connect("drag-data-received", dropped)
         row = self.add_to_page(Gtk.Box(spacing=6))
         row.add(button(tr("Add documents…"), lambda: add_paths(self.choose(
-            tr("PDF and text documents"), Gtk.FileChooserAction.OPEN, multiple=True))))
+            tr("PDF and text documents"), Gtk.FileChooserAction.OPEN, multiple=True)), "list-add-symbolic"))
 
         def remove():
             model, selected = files.get_selection().get_selected()
             if selected:
                 model.remove(selected)
-        row.add(button(tr("Remove selected"), remove))
+        row.add(button(tr("Remove selected"), remove, "list-remove-symbolic"))
         notes = Gtk.TextView(wrap_mode=Gtk.WrapMode.WORD_CHAR)
         notes.get_accessible().set_name(tr("Paste notes (optional)"))
         self.add_to_page(Gtk.Label(label=tr("Paste notes (optional)"), xalign=0))
@@ -662,8 +770,8 @@ class PackWindow(Gtk.Window):
                     name, language, chosen, text, self.download_progress, self.started,
                     progress=self.index_progress), lambda result: self.ready(*result),
                     cancellable=True, bar=True)
-        self.add_to_page(button(tr("Create"), build))
-        self.add_to_page(button(tr("Back"), self.home))
+        self.row(button(tr("Create"), build, "document-new-symbolic", main=True),
+                 button(tr("Back"), self.home, BACK))
         self.page.show_all()
         title.grab_focus()
 
@@ -678,7 +786,7 @@ class PackWindow(Gtk.Window):
                 self.job(tr("Searching…"), lambda: packcreator.try_question(name, query),
                          answers.get_buffer().set_text)
         question.connect("activate", lambda *_: search())
-        self.add_to_page(button(tr("Search"), search))
+        self.add_to_page(button(tr("Search"), search, "system-search-symbolic", main=True))
         self.add_to_page(scroll(answers, 100), expand=True)
 
         def save():
@@ -692,9 +800,10 @@ class PackWindow(Gtk.Window):
                     return
             self.job(tr("Saving…"), lambda: packcreator.save_pack(name, details, path),
                      lambda _: self.status.set_text(tr("Saved to {path}").format(path=path)))
-        self.add_to_page(button(tr("Save a Knowledge Pack file"), save))
-        self.add_to_page(button(tr("Prepare for community sharing"), lambda: self.community(name, details)))
-        self.add_to_page(button(tr("Back"), self.home))
+        self.row(button(tr("Save a Knowledge Pack file"), save, "document-save-symbolic"),
+                 button(tr("Prepare for community sharing"), lambda: self.community(name, details),
+                        "document-send-symbolic"))
+        self.add_to_page(button(tr("Back"), self.home, BACK))
         self.page.show_all()
         question.grab_focus()
 
@@ -737,8 +846,8 @@ class PackWindow(Gtk.Window):
                          lambda: packcreator.prepare_community(name, details, chosen[0], *values, ages=selected_ages),
                          lambda folder: self.status.set_text(tr("Files ready in {path}. Use the guide to submit them.")
                                                             .format(path=folder)))
-        self.add_to_page(button(tr("Prepare submission files"), prepare))
-        self.add_to_page(button(tr("Back"), lambda: self.ready(name, details)))
+        self.row(button(tr("Prepare submission files"), prepare, "document-save-symbolic", main=True),
+                 button(tr("Back"), lambda: self.ready(name, details), BACK))
         self.page.show_all()
 
 

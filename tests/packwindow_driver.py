@@ -44,7 +44,7 @@ def answers():
 def words(widget):
     if not widget.get_visible():
         return []
-    if isinstance(widget, (Gtk.Label, Gtk.Button)):
+    if isinstance(widget, Gtk.Label) or isinstance(widget, Gtk.Button) and widget.get_label():
         return [widget.get_label() or ""]
     return sum((words(c) for c in widget.get_children()), []) if isinstance(widget, Gtk.Container) else []
 
@@ -76,7 +76,7 @@ packwindow.PackWindow.message = lambda self, text, confirm=False: seen.setdefaul
 
 
 def press(label, widget):
-    if isinstance(widget, Gtk.Button) and widget.get_label() == label:
+    if isinstance(widget, Gtk.Button) and label in (widget.get_label(), widget.get_accessible().get_name()):
         widget.clicked()
         return True
     return isinstance(widget, Gtk.Container) and any(press(label, c) for c in widget.get_children())
@@ -86,8 +86,23 @@ window = packwindow.PackWindow()
 window.present()
 turn(0.3)
 seen["before"] = answers()
+if case == "home":
+    t.add_pack("first-aid", {"a.txt": ["A"]}, "First Aid", languages=["en"])
+    t.add_pack("real8-finanzas-es", {"a.txt": ["A"]}, "Finanzas", languages=["es"])
+    window.home()
+    turn(0.3)
+    seen["all"] = "\n".join(words(window))
+    for language in ("Español", "English"):
+        assert press(language, window)
+        turn(0.3)
+        seen[language] = "\n".join(words(window))
+    window.share_choice()
+    window.home()                                   # the choice is still there on the way back
+    seen["back"] = "\n".join(words(window))
+    print("SEEN" + json.dumps(seen))
+    sys.exit()
 if own:
-    assert press(packwindow.tr("Share with a Wi-Fi network of its own"), window)
+    assert press("Share Knowledge Packs", window) and press("With a Wi-Fi network of its own", window)
     turn(until=lambda: not window.busy)
     turn(0.3)
     seen["offer"], seen["calls before"] = "\n".join(words(window)), [c[0] for c in bus.calls]

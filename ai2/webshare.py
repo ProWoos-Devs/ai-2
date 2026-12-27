@@ -151,8 +151,32 @@ class Shared:
         self.titles = dict(topics)
         known = manifest.get("languages")
         self.languages = [str(lang) for lang in known] if isinstance(known, list) else []
-        self.speaks = {lang.split("-")[0].lower() for lang in self.languages}       # "en" for "en-US" too
-        self.category = catalog_classes().get(str(manifest.get("id") or name), OTHER)
+        self.speaks = speaks(manifest)
+        self.category = category_of(name, manifest)
+
+
+class Entry(NamedTuple):
+    """An installed Knowledge Pack in the list of the window, which reads nothing but its manifest."""
+    name: str
+    manifest: dict
+    title: str
+    speaks: set[str]
+    category: str
+
+
+def installed() -> list[Entry]:
+    return sorted((Entry(name, m, str(m.get("title") or name), speaks(m), category_of(name, m))
+                   for name, m in pack.installed_packs()), key=lambda e: e.title.casefold())
+
+
+def speaks(manifest: dict) -> set[str]:
+    """The languages of a Knowledge Pack without their region, "en" for "en-US" too."""
+    known = manifest.get("languages")
+    return {str(lang).split("-")[0].lower() for lang in known} if isinstance(known, list) else set()
+
+
+def category_of(name: str, manifest: dict) -> str:
+    return catalog_classes().get(str(manifest.get("id") or name), OTHER)
 
 
 OTHER = "other"             # the category of a Knowledge Pack that the catalog does not know

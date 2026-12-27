@@ -101,7 +101,7 @@ def no_answer() -> str:
 
 def other_ways() -> str:
     return tr("Other ways: a router, which needs no internet for this, or the hotspot of a phone. Connect this "
-              "computer and the other devices to it, then choose Share on this network.")
+              "computer and the other devices to it, then choose On the network you are using.")
 
 
 def read_card(bus, path: str) -> Card | None:

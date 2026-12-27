@@ -36,7 +36,7 @@ From the release after 0.29.5, when you ask the chat a question and no Knowledge
 
 Open **Applications > AI-2 > Knowledge Packs > Create a Knowledge Pack**. Give it a title, choose the language of the documents, then drop in text files or PDFs and paste any notes. For a scanned PDF, run text recognition first. **Create** indexes the documents on this computer. If the search model is missing, the window shows the download size first. Once the model is on disk you can create and search offline. Indexing in Spanish and other languages that use the multilingual model needs more memory than indexing in English.
 
-Try a question in the new collection. You can reopen it under **My private collections** or in the chat's **Ask this collection**. A collection you create stays in your own account on this computer. **Save a Knowledge Pack file** makes a portable copy with the documents' searchable text. On another AI-2 computer, open **Knowledge Packs > Install a Knowledge Pack from a file** and choose the copy on your USB stick. That computer also needs the matching search model.
+Try a question in the new collection. You can reopen it under **My private collections** or in the chat's **Ask this collection**. A collection you create stays in your own account on this computer. **Save a Knowledge Pack file** makes a portable copy with the documents' searchable text. On another AI-2 computer, open **Knowledge Packs > Install from a file** and choose the copy on your USB stick. That computer also needs the matching search model.
 
 **Prepare for community sharing** is optional. Supply the author, source credits, redistribution license and category. The window saves the Knowledge Pack file under `packs/` and a `catalog-entry.yml` with the checksum and catalog metadata. It tests the candidate with the bundled catalog validator, including a fresh install. Nothing is uploaded. To submit it, add the Knowledge Pack file and its entry to the catalog following the [community guide](https://github.com/ProWoos-Devs/ai2-knowledge/blob/main/CONTRIBUTING.md).
 
@@ -82,7 +82,7 @@ These three are there to show what a pack does. Every other pack comes from the 
 
 One computer with AI-2 can let every phone, tablet and computer on the same network read its Knowledge Packs. Those devices need only a browser, and none of it needs the internet.
 
-On the computer with AI-2, open **Applications > AI-2 > Knowledge Packs** and choose **Share on this network**. The window shows the address to open on the other devices, a QR code that a phone's camera can read, and the Knowledge Packs it shares. **Stop sharing**, or closing the window, ends it, and so does losing that network address.
+On the computer with AI-2, open **Applications > AI-2 > Knowledge Packs** and choose **Share**, then **On the network you are using**. The window shows the address to open on the other devices, a QR code that a phone's camera can read, and the Knowledge Packs it shares. **Stop sharing**, or closing the window, ends it, and so does losing that network address.
 
 The same from a terminal, without the QR code:
 
@@ -94,13 +94,13 @@ It prints the address to open on the other devices, for example `http://192.168.
 
 ### Where there is no Wi-Fi
 
-A classroom without Wi-Fi, a power cut, a tent. In the same window choose **Share with a Wi-Fi network of its own**, then **Start the network**. The computer makes a small Wi-Fi network itself, with no router and no internet. The window shows two steps for the other devices: join the network, with its name, password and a QR code, and open the address, with a second QR code.
+A classroom without Wi-Fi, a power cut, a tent. In the same window choose **Share**, **With a Wi-Fi network of its own**, then **Start the network**. The computer makes a small Wi-Fi network itself, with no router and no internet. The window shows two steps for the other devices: join the network, with its name, password and a QR code, and open the address, with a second QR code.
 
 - A phone may say that the network has no internet. That is right, stay connected to it.
 - The devices that join reach the Knowledge Packs and nothing else. They get no internet through the computer, even when it has it, and do not reach its other programs, its other networks or each other.
 - If the computer was on a Wi-Fi network, it leaves that one meanwhile and goes back to it afterwards. A connection by cable stays.
 - The name and the password are new each time, and the network ends with **Stop sharing**, when the window closes, or if the program stops for any other reason.
-- Not every Wi-Fi card can make a network. The window says so, and then a router with no internet or the hotspot of a phone does the same job: connect the computer and the other devices to it and choose **Share on this network**.
+- Not every Wi-Fi card can make a network. The window says so, and then a router with no internet or the hotspot of a phone does the same job: connect the computer and the other devices to it and choose **On the network you are using**.
 - You have to be logged in at the computer itself. It does not work from a remote login, and `ai-2 share` does not make a network.
 
 ### Who can read them, and what

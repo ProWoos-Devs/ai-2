@@ -25,6 +25,17 @@ def drive(case, home):
     return json.loads(line[4:])
 
 
+def test_the_list_is_by_category_and_a_language_button_narrows_it(tmp_path):
+    seen = drive("home", tmp_path)
+    order = ["Economics, business and work", "Finanzas", "Español  ·  real8-finanzas-es", "Medicine and health",
+             "First Aid", "English  ·  first-aid", "Other Knowledge Packs", "Knowledge Pack number 0"]
+    at = [seen["all"].index(x) for x in order]
+    assert at == sorted(at)
+    assert "Finanzas" in seen["Español"] and "First Aid" not in seen["Español"] and "Medicine" not in seen["Español"]
+    assert "First Aid" in seen["English"] and "Finanzas" not in seen["English"]
+    assert seen["back"] == seen["English"]
+
+
 def test_closing_while_it_starts_shares_nothing(tmp_path):
     assert drive("close", tmp_path) == {"before": False, "while closing": False, "after": False}
 
