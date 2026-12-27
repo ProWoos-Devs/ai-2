@@ -55,3 +55,19 @@ def test_when_every_pack_is_left_out_it_says_why(tmp_path):
     assert not seen["sharing"] and not seen["stop"]
     assert "There is no Knowledge Pack to share." in seen["words"]
     assert seen["words"].count("it also holds documents of your own") == 8
+
+
+def test_a_wifi_network_of_its_own_starts_on_the_button_and_ends_with_sharing(tmp_path):
+    for case in ("own-wifi", "own-wifi-close"):
+        seen = drive(case, tmp_path)
+        assert "leaves the Wi-Fi network “Home”" in seen["offer"] and seen["calls before"] == []
+        assert seen["sharing"] and seen["stop"] and seen["calls sharing"] == ["start"]
+        assert "AI-2 Knowledge Packs " in seen["words"] and "Password:" in seen["words"]
+        assert "http://127.0.0.1:" in seen["words"] and "without a password" not in seen["words"]
+        assert max(seen["height"]) <= 640
+        assert not seen["after"] and seen["calls"] == ["start", "stop"]
+
+
+def test_the_network_is_taken_down_when_sharing_cannot_start(tmp_path):
+    seen = drive("own-wifi-taken", tmp_path)
+    assert "already shared" in seen["message"] and seen["calls"] == ["start", "stop"] and not seen["stop"]
