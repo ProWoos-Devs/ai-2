@@ -589,20 +589,87 @@ def test_the_default_port_is_the_one_of_the_module():
 
 # ------------------------------------------- the Knowledge Packs window's side
 
-def test_stopping_closes_the_address_also_with_a_silent_reader(packs, monkeypatch):
-    monkeypatch.setattr(webshare, "CONNECTIONS", 1)
-    sharing = webshare.Sharing(webshare.serve("127.0.0.1", 0, webshare.Library(), lambda m, t: vec(t)))
-    address = sharing.server.server_address
-    assert sharing.url == f"http://127.0.0.1:{address[1]}/"
-    readers = [socket.create_connection(address, timeout=5) for _ in range(3)]      # they say nothing
+def sharing(port=0, embed=None):
+    s = webshare.Sharing(webshare.serve("127.0.0.1", port, webshare.Library(), embed or (lambda m, t: vec(t))))
+    s.start()
+    return s
+
+
+def got(reader):
+    """Everything the server still sends on this connection."""
+    data = b""
+    try:
+        while more := reader.recv(65536):
+            data += more
+    except OSError:
+        pass
+    return data
+
+
+@pytest.mark.parametrize("places", [1, 64])
+def test_stopping_cuts_off_readers_who_are_connected_already(packs, monkeypatch, places):
+    """Review of 2026-12-27: a connection opened before Stop still got a page
+    after it. With one place the others wait for theirs."""
+    monkeypatch.setattr(webshare, "CONNECTIONS", places)
+    s = sharing()
+    address = s.server.server_address
+    assert s.url == f"http://127.0.0.1:{address[1]}/"
+    readers = [socket.create_connection(address, timeout=5) for _ in range(3)]      # they say nothing yet
     time.sleep(0.3)
     started = time.monotonic()
-    sharing.stop()
-    assert time.monotonic() - started < 5
+    s.stop()
+    assert time.monotonic() - started < 1.5
+    for r in readers:
+        try:
+            r.sendall(b"GET /pack/first-aid HTTP/1.0\r\n\r\n")
+        except OSError:
+            pass
+        assert got(r) == b""
+        r.close()
     with pytest.raises(OSError):
         socket.create_connection(address, timeout=2)
-    for r in readers:
-        r.close()
+
+
+def test_stopping_during_a_search_and_starting_again_at_once(packs):
+    asked, go_on = threading.Event(), threading.Event()
+
+    def embed(model_id, text):
+        asked.set()
+        go_on.wait(10)
+        return vec(text)
+    s = sharing(embed=embed)
+    address = s.server.server_address
+    reader = socket.create_connection(address, timeout=5)
+    reader.sendall(f"GET /found/{s.server.results.add('burn')} HTTP/1.0\r\n\r\n".encode())
+    assert asked.wait(5)
+    s.stop()
+    again = sharing(address[1])
+    try:
+        go_on.set()
+        assert got(reader) == b""
+        c = http.client.HTTPConnection(*address, timeout=5)
+        c.request("GET", "/")
+        assert c.getresponse().status == 200
+        c.close()
+    finally:
+        go_on.set()
+        reader.close()
+        again.stop()
+
+
+def test_one_that_never_started_can_be_stopped(packs):
+    s = webshare.Sharing(webshare.serve("127.0.0.1", 0, webshare.Library(), lambda m, t: vec(t)))
+    s.stop()
+    with pytest.raises(OSError):
+        socket.create_connection(s.server.server_address, timeout=2)
+
+
+def test_not_knowing_the_addresses_is_not_having_lost_one(monkeypatch):
+    out = subprocess.CompletedProcess([], 0, stdout='[{"ifname": "wlan0", "addr_info": [{"local": "192.168.1.20"}]}]')
+    monkeypatch.setattr(webshare.subprocess, "run", lambda *a, **k: out)
+    assert webshare.has_address("192.168.1.20") is True and webshare.has_address("192.168.1.21") is False
+    out.returncode = 1
+    assert webshare.has_address("192.168.1.20") is None and webshare.addresses() == []
 
 
 def test_the_code_is_a_picture_of_the_address_or_nothing(monkeypatch):

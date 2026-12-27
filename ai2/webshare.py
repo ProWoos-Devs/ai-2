@@ -30,6 +30,7 @@ import ipaddress
 import json
 import os
 import secrets
+import socket
 import socketserver
 import sqlite3
 import subprocess
@@ -61,18 +62,36 @@ TITLE = 100                 # characters of a topic's title in a list
 
 # ------------------------------------------------------------- the network
 
+def _cards() -> list[dict] | None:
+    """The network cards that are up, with their addresses; None when that
+    cannot be found out."""
+    try:
+        out = subprocess.run(["ip", "-j", "-4", "addr", "show", "up"], capture_output=True, text=True, timeout=10)
+        return json.loads(out.stdout or "[]") if out.returncode == 0 else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def has_address(address: str) -> bool | None:
+    """Whether this computer has the address now; None when that cannot be
+    found out, which is not the same as no."""
+    cards = _cards()
+    if cards is None:
+        return None
+    return any(a.get("local") == address for card in cards for a in card.get("addr_info", []))
+
+
+def page_address(host: str, port: int) -> str:
+    return f"http://{host}:{port}/"
+
+
 def addresses() -> list[tuple[str, str]]:
     """The addresses another device on the local network can use, with the
     name of the network card: [("wlan0", "192.168.1.20")]. Only real cards
     (Wi-Fi, cable, USB), so not those of containers, virtual machines or a
     VPN, and only private addresses."""
-    try:
-        out = subprocess.run(["ip", "-j", "-4", "addr", "show", "up"], capture_output=True, text=True, timeout=10)
-        cards = json.loads(out.stdout or "[]")
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return []
     found = []
-    for card in cards:
+    for card in _cards() or []:
         name = str(card.get("ifname", ""))
         if not name or not os.path.exists(f"/sys/class/net/{name}/device"):
             continue
@@ -181,6 +200,7 @@ class Library:
         self._shared: dict[str, Shared] = {}
         self._stamps: dict[str, tuple] = {}     # the files last seen with that content
         self.held: dict[str, str] = {}          # Knowledge Packs left out, and why
+        self.stopped: list[str] = []            # titles of those no longer shared
         for name in doc.list_collections(migrate=False):
             if pack.manifest_of(name) is None:
                 continue
@@ -224,6 +244,7 @@ class Library:
                 else:
                     del self._shared[name]
                     stopped.append(shared.title)
+            self.stopped += stopped
             now = list(self._shared.values())
         for title in stopped:
             if self.on_stop:
@@ -697,6 +718,9 @@ class Server(socketserver.ThreadingTCPServer):
     def __init__(self, address: tuple[str, int], library: Library, embed_query, resident=None):
         self.library = library
         self._free = threading.BoundedSemaphore(CONNECTIONS)
+        self._ended = False
+        self._connected: set = set()            # every connection taken and not closed yet
+        self._connections = threading.Lock()
         super().__init__(address, Handler)
         self.results = ResultPages()
         self._looked = time.monotonic()
@@ -709,8 +733,31 @@ class Server(socketserver.ThreadingTCPServer):
             self.library.packs()
             self._looked = time.monotonic()
 
+    def end(self) -> None:
+        """Cuts off everybody who is connected. A browser keeps connections
+        open that it has not used yet, and without this one of them could
+        still ask for a page after sharing was stopped."""
+        with self._connections:
+            self._ended = True
+            for request in self._connected:
+                try:
+                    request.shutdown(socket.SHUT_RDWR)
+                except OSError:                 # the reader was gone first
+                    pass
+
+    def shutdown_request(self, request):
+        with self._connections:
+            self._connected.discard(request)
+        super().shutdown_request(request)
+
     def process_request(self, request, client_address):
-        self._free.acquire()
+        with self._connections:
+            self._connected.add(request)
+        while not self._ended and not self._free.acquire(timeout=0.2):
+            pass
+        if self._ended:                         # the place, if it got one, is not needed any more
+            self.shutdown_request(request)
+            return
         try:
             super().process_request(request, client_address)
         except BaseException:
@@ -727,6 +774,7 @@ class Server(socketserver.ThreadingTCPServer):
         """A reader who closes the page early is no error worth a report."""
 
     def server_close(self):
+        self.end()
         searches = getattr(self, "searches", None)
         if searches is not None:
             searches.close()
@@ -743,19 +791,25 @@ def serve(address: str, port: int, library: Library, embed_query, resident=None)
 
 
 class Sharing:
-    """A server at work beside a window, until stop(). It is a thread of the
-    window's own process, so it cannot go on after the window is gone."""
+    """A server beside a window, from start() until stop(). It is a thread of
+    the window's own process, so it cannot go on after the window is gone."""
 
     def __init__(self, server: Server):
         self.server, self.library = server, server.library
         self.host, port = server.server_address[:2]
-        self.url = f"http://{self.host}:{port}/"
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.url = page_address(self.host, port)
+        self._loop: threading.Thread | None = None
+
+    def start(self) -> None:
+        self._loop = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self._loop.start()
 
     def stop(self) -> None:
-        """Not more than a moment, also while the server is waiting for one of
-        many slow readers: the address is closed either way."""
-        ending = threading.Thread(target=self.server.shutdown, daemon=True)
-        ending.start()
-        ending.join(2.0)
+        """Nobody gets another page from here on, whoever is connected
+        already included. Also right for one that was never started."""
+        self.server.end()
+        if self._loop is not None:
+            ending = threading.Thread(target=self.server.shutdown, daemon=True)
+            ending.start()
+            ending.join(2.0)
         self.server.server_close()

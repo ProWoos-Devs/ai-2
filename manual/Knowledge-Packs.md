@@ -82,7 +82,7 @@ These three are there to show what a pack does. Every other pack comes from the 
 
 One computer with AI-2 can let every phone, tablet and computer on the same network read its Knowledge Packs. Those devices need only a browser, and none of it needs the internet.
 
-On the computer with AI-2, open **Applications > AI-2 > Knowledge Packs** and choose **Share on this network**. The window shows the address to open on the other devices, a QR code that a phone's camera can read, and the Knowledge Packs it shares. **Stop sharing**, or closing the window, ends it.
+On the computer with AI-2, open **Applications > AI-2 > Knowledge Packs** and choose **Share on this network**. The window shows the address to open on the other devices, a QR code that a phone's camera can read, and the Knowledge Packs it shares. **Stop sharing**, or closing the window, ends it, and so does losing that network address.
 
 The same from a terminal, without the QR code:
 

@@ -18,11 +18,25 @@ from .detect import detect
 from .i18n import tr
 from .models import RAM_HEADROOM_MIB
 
+LOOK_EVERY = 5      # seconds between looks at what is shared and at the network, while sharing
+
 
 def button(label, action):
     widget = Gtk.Button.new_with_label(label)
     widget.connect("clicked", lambda *_: action())
     return widget
+
+
+def picture(png):
+    """The image, None when it cannot be read."""
+    try:
+        loader = GdkPixbuf.PixbufLoader()
+        loader.write(png)
+        loader.close()
+        pixbuf = loader.get_pixbuf()
+    except GLib.Error:
+        return None
+    return Gtk.Image.new_from_pixbuf(pixbuf) if pixbuf else None
 
 
 def scroll(widget, height):
@@ -53,9 +67,12 @@ class PackWindow(Gtk.Window):
         self.cancel_button = button(tr("Cancel"), self.cancel)
         outer.pack_start(self.cancel_button, False, False, 0)
         self.cancel_button.set_no_show_all(True)
+        self.stop_button = button(tr("Stop sharing"), self.stop_sharing)    # always in sight while sharing
+        self.stop_button.set_halign(Gtk.Align.START)
+        self.stop_button.set_no_show_all(True)
+        outer.pack_start(self.stop_button, False, False, 0)
         self.busy = self.cancelled = self.close_after = self.pulsing = False
         self.process = None
-        self.notices = []
         self.sharing = None         # webshare.Sharing while the Knowledge Packs are shared
         if create:
             self.editor()
@@ -132,16 +149,15 @@ class PackWindow(Gtk.Window):
             process.terminate()
 
     def closing(self, *_):
-        if self.sharing:
-            self.sharing.stop()
-            self.sharing = None
+        self.end_sharing()
         if self.busy:
             self.close_after = True
             if self.cancel_button.get_visible():
                 self.cancel()
         return self.busy
 
-    def job(self, status, work, finished, cancellable=False, bar=False):
+    def job(self, status, work, finished, cancellable=False, bar=False, closed=None):
+        """`closed` gets the result instead of `finished` when the window was closed meanwhile."""
         self.busy, self.cancelled, self.process = True, False, None
         self.page.set_sensitive(False)
         self.status.set_text(status)
@@ -160,6 +176,8 @@ class PackWindow(Gtk.Window):
             self.pulsing = False
             self.bar.hide()
             if self.close_after:
+                if closed and not error:
+                    closed(result)
                 self.destroy()
             elif error:
                 self.status.set_text(tr("Canceled.") if self.cancelled else tr("Please check the details and try again."))
@@ -318,10 +336,13 @@ class PackWindow(Gtk.Window):
 
     def start_sharing(self, host):
         def work():
+            """Everything except answering: that begins in shared(), when the
+            page with its Stop button is there."""
             from .cli import share_server
-            library = webshare.Library(on_stop=lambda title: GLib.idle_add(self.share_stopped, title))
+            library = webshare.Library()
             if not library.packs():
-                raise RuntimeError(tr("There is no Knowledge Pack to share."))
+                return library, None, None
+            code = webshare.qr_png(webshare.page_address(host, webshare.PORT))
             try:
                 server = share_server(host, webshare.PORT, library)
             except OSError as exc:
@@ -329,71 +350,96 @@ class PackWindow(Gtk.Window):
                     raise
                 raise RuntimeError(tr("The Knowledge Packs are already shared from this computer, or another "
                                       "program uses port {port}.").format(port=webshare.PORT)) from exc
-            sharing = webshare.Sharing(server)
-            return sharing, webshare.qr_png(sharing.url)
-        self.job(tr("Starting to share…"), work, lambda result: self.shared(*result))
+            return library, webshare.Sharing(server), code
 
-    def shared(self, sharing, code):
-        self.sharing, self.notices = sharing, []
+        def closed(result):
+            if result[1]:
+                result[1].stop()
+        self.job(tr("Starting to share…"), work, lambda result: self.shared(*result), closed=closed)
+
+    def shared(self, library, sharing, code):
         self.clear(tr("Share on this network"))
+        if sharing is None:
+            self.add_to_page(Gtk.Label(xalign=0, wrap=True, label=tr("There is no Knowledge Pack to share.")))
+            self.held_back(library)
+            self.add_to_page(button(tr("Back"), self.home)).set_halign(Gtk.Align.START)
+            self.page.show_all()
+            return
+        self.sharing = sharing
+        try:
+            self.sharing_page(sharing, code)
+            sharing.start()
+        except Exception as exc:
+            self.stop_sharing()
+            self.message(str(exc))
+
+    def sharing_page(self, sharing, code):
         self.add_to_page(Gtk.Label(xalign=0, wrap=True, label=tr(
             "Open this address in the browser of a phone, tablet or computer on the same network:")))
         address = Gtk.Label(xalign=0, selectable=True)
         address.set_markup("<span size='xx-large' weight='bold'>" + GLib.markup_escape_text(sharing.url) + "</span>")
         self.add_to_page(address)
-        if code:
-            loader = GdkPixbuf.PixbufLoader()
-            loader.write(code)
-            loader.close()
-            picture = Gtk.Image.new_from_pixbuf(loader.get_pixbuf())
-            picture.set_halign(Gtk.Align.START)
-            picture.get_accessible().set_name(tr("QR code of the address"))
-            self.add_to_page(picture)
+        image = picture(code) if code else None
+        if image:
+            image.set_halign(Gtk.Align.START)
+            image.get_accessible().set_name(tr("QR code of the address"))
+            self.add_to_page(image)
         self.add_to_page(Gtk.Label(xalign=0, wrap=True, max_width_chars=70, label=tr(
             "Everyone who can reach this address can read the Knowledge Packs below, without a password. "
             "Your own documents and your chats are not shared. Sharing ends when you close this window.")))
-        stop = self.add_to_page(button(tr("Stop sharing"), self.stop_sharing))
-        stop.set_halign(Gtk.Align.START)
         self.heading(tr("Shared Knowledge Packs"))
         titles = self.add_to_page(Gtk.Label(xalign=0, wrap=True))
+        gone_heading = self.heading(tr("No longer shared"))
+        gone = self.add_to_page(Gtk.Label(xalign=0, wrap=True, max_width_chars=70))
+        self.held_back(sharing.library)
+        self.page.show_all()
+        gone_heading.hide()
+        gone.hide()
+        missed = 0
 
         def look():
             """Every few seconds: what is shared now, and whether the address still is this computer's."""
+            nonlocal missed
             if self.sharing is not sharing:
                 return False
             titles.set_text("\n".join(p.title for p in sharing.library.packs()))
-            if sharing.host not in [a for _, a in webshare.addresses()]:
-                self.notice(tr("This computer no longer has the address {address}. Stop sharing and "
-                               "start it again.").format(address=sharing.host))
+            if sharing.library.stopped:
+                gone.set_text(tr("Changed or removed since you started. To share them as they are now, stop sharing "
+                                 "and start it again.") + "\n" + "\n".join(sharing.library.stopped))
+                gone_heading.show()
+                gone.show()
+                self.status.set_text(tr("Some Knowledge Packs are no longer shared. The list above names them."))
+            # Twice in a row, so that a moment without the network does not end it; not knowing is not a no.
+            missed = missed + 1 if webshare.has_address(sharing.host) is False else 0
+            if missed >= 2:
+                self.stop_sharing()
+                self.status.set_text(tr("Sharing has ended, because this computer no longer has the address "
+                                        "{address}. You can start it again.").format(address=sharing.host))
+                return False
             return True
         look()
-        GLib.timeout_add_seconds(5, look)
-        if sharing.library.held:
+        GLib.timeout_add_seconds(LOOK_EVERY, look)
+        self.stop_button.show()
+        self.stop_button.grab_focus()
+
+    def held_back(self, library):
+        """The Knowledge Packs that are left out, and why."""
+        if library.held:
             self.heading(tr("Not shared"))
-            for name in sharing.library.held:
-                title = str((pack.manifest_of(name) or {}).get("title") or name)
-                why = (tr("{title}: it also holds documents of your own. The command ai-2 share, typed in a terminal, "
-                          "says how to change that.") if pack.local_documents(name) else tr("{title}: it cannot be read."))
-                self.add_to_page(Gtk.Label(xalign=0, wrap=True, max_width_chars=70, label=why.format(title=title)))
-        self.page.show_all()
-        stop.grab_focus()
+        for name in library.held:
+            title = str((pack.manifest_of(name) or {}).get("title") or name)
+            why = (tr("{title}: it also holds documents of your own. The command ai-2 share, typed in a terminal, "
+                      "says how to change that.") if pack.local_documents(name) else tr("{title}: it cannot be read."))
+            self.add_to_page(Gtk.Label(xalign=0, wrap=True, max_width_chars=70, label=why.format(title=title)))
 
-    def notice(self, text):
-        """Under the page while sharing; a second one does not hide the first."""
-        if text not in self.notices:
-            self.notices.append(text)
-            self.status.set_text("\n".join(self.notices))
-
-    def share_stopped(self, title):
-        if self.sharing:
-            self.notice(tr("No longer shared: {title}. It was changed or removed. To share it as it is now, "
-                           "stop sharing and start it again.").format(title=title))
-        return False
+    def end_sharing(self):
+        sharing, self.sharing = self.sharing, None
+        if sharing:
+            sharing.stop()
+        self.stop_button.hide()
 
     def stop_sharing(self):
-        if self.sharing:
-            self.sharing.stop()
-            self.sharing = None
+        self.end_sharing()
         self.home()
         self.status.set_text(tr("Nothing is shared now."))
 

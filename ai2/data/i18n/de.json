@@ -436,10 +436,12 @@
   "Everyone who can reach this address can read the Knowledge Packs below, without a password. Your own documents and your chats are not shared. Sharing ends when you close this window.": "Alle, die diese Adresse erreichen, können die Wissenspakete unten ohne Passwort lesen. Deine eigenen Dokumente und deine Chats werden nicht geteilt. Das Teilen endet, wenn du dieses Fenster schließt.",
   "Stop sharing": "Teilen beenden",
   "Shared Knowledge Packs": "Geteilte Wissenspakete",
-  "This computer no longer has the address {address}. Stop sharing and start it again.": "Dieser Computer hat die Adresse {address} nicht mehr. Beende das Teilen und starte es neu.",
   "Not shared": "Nicht geteilt",
   "{title}: it also holds documents of your own. The command ai-2 share, typed in a terminal, says how to change that.": "{title}: Es enthält auch eigene Dokumente von dir. Der Befehl ai-2 share, in einem Terminal eingegeben, sagt, wie du das änderst.",
   "{title}: it cannot be read.": "{title}: Es kann nicht gelesen werden.",
-  "No longer shared: {title}. It was changed or removed. To share it as it is now, stop sharing and start it again.": "Nicht mehr geteilt: {title}. Es wurde geändert oder entfernt. Um es im jetzigen Zustand zu teilen, beende das Teilen und starte es neu.",
-  "Nothing is shared now.": "Jetzt wird nichts geteilt."
+  "Nothing is shared now.": "Jetzt wird nichts geteilt.",
+  "No longer shared": "Nicht mehr geteilt",
+  "Changed or removed since you started. To share them as they are now, stop sharing and start it again.": "Seit dem Start geändert oder entfernt. Um sie im jetzigen Zustand zu teilen, beende das Teilen und starte es neu.",
+  "Some Knowledge Packs are no longer shared. The list above names them.": "Einige Wissenspakete werden nicht mehr geteilt. Die Liste oben nennt sie.",
+  "Sharing has ended, because this computer no longer has the address {address}. You can start it again.": "Das Teilen wurde beendet, weil dieser Computer die Adresse {address} nicht mehr hat. Du kannst es neu starten."
 }
