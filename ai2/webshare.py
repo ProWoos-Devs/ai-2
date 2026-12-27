@@ -786,14 +786,14 @@ class Handler(BaseHTTPRequestHandler):
                 return 200, topic_page(shared, parts[2], paragraphs, lang)
         return missing[0], note_page(*missing[1:], lang)
 
-    def _found(self, question: str, choice: Choice, lang: str) -> tuple[int, str]:
+    def _found(self, question: str, requested: Choice, lang: str) -> tuple[int, str]:
         library, searches = self.server.library, self.server.searches
         until = time.monotonic() + ANSWER_WAIT
         while True:
             packs = library.packs()
-            choice = offered(choice, packs)
+            choice = offered(requested, packs)
             form = _search_form(packs, lang, choice, question)
-            if packs and not choice.of(packs):
+            if packs and not requested.of(packs):
                 return 200, note_page(tr("Search"), tr("No Knowledge Pack here is in that language and category. "
                                                        "Choose others and search again."), lang, form)
             try:

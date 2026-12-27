@@ -166,6 +166,22 @@ def test_a_choice_that_cannot_be_seen_does_not_hide_anything(packs):
         assert "/pack/plain/" in site.search("water", language="en")[1]
 
 
+@pytest.mark.parametrize("choice", [{"language": "es"}, {"category": "06"}])
+def test_a_search_does_not_switch_to_unrelated_packs_when_its_choice_disappears(packs, choice):
+    add_pack("real8-finanzas-es", {"agua.txt": ["Agua\n\nwater en español."]}, "Finanzas", languages=["es"])
+    with Site() as site:
+        result = site.found("water", **choice)
+        assert "/pack/real8-finanzas-es/" in site.get(result)[1]
+        asked = len(site.asked)
+        for name in ("real8-finanzas-es", "everyday"):
+            pathlib.Path(doc.index_path(name)).unlink()
+        for path in (result, site.found("another question", **choice)):
+            page = site.get(path)[1]
+            assert "No Knowledge Pack here is in that language and category" in page
+            assert "/pack/first-aid/" not in page
+        assert len(site.asked) == asked
+
+
 def test_a_search_can_be_narrowed_and_the_page_keeps_the_choice(more):
     def hits(page):
         return re.findall(r'<h2[^>]*><a href="/pack/([^/"]*)/', page)
