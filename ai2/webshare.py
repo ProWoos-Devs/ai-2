@@ -639,12 +639,16 @@ def pack_page(shared: Shared, lang: str) -> str:
     return page(shared.title, body + "</ul>\n" + terms(shared), lang)
 
 
-def terms(shared: Shared) -> str:
+def terms_lines(shared) -> list[str]:
     """What the license asks to be said with the text."""
     m = shared.manifest
-    out = _p(tr("From the Knowledge Pack {title} ({license}), version {version}.").format(
-        title=shared.title, license=m.get("license") or tr("license not stated"), version=m.get("version", "")), "small")
-    return out + (_p(str(m["attribution"]), "small") if m.get("attribution") else "")
+    out = [tr("From the Knowledge Pack {title} ({license}), version {version}.").format(
+        title=shared.title, license=m.get("license") or tr("license not stated"), version=m.get("version", ""))]
+    return out + ([str(m["attribution"])] if m.get("attribution") else [])
+
+
+def terms(shared: Shared) -> str:
+    return "".join(_p(line, "small") for line in terms_lines(shared))
 
 
 def topic_page(shared: Shared, document: str, paragraphs: list[str], lang: str) -> str:

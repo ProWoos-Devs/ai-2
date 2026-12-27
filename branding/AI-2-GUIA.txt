@@ -28,12 +28,14 @@ qué documento sale cada respuesta. Nada de esas respuestas lo escribe la IA,
 así que nada es inventado. En un ordenador antiguo es además mucho más
 rápido que el chat.
 
-  Aplicaciones > AI-2 > Buscar en los Paquetes de Conocimiento
+  Aplicaciones > AI-2 > Paquetes de Conocimiento
                                      escribe una pregunta y lee la respuesta
   ai-2 doc search "¿cómo encuentro un archivo grande?"     (en un terminal)
 
-Después de los resultados, escribe el número de uno de ellos para leer el
-documento completo del que salió. Pulsa q para volver a tus preguntas.
+En la ventana, "Leer el tema completo" abre el documento completo del que
+salió un resultado, y las listas bajo la pregunta limitan la búsqueda a un
+idioma o una categoría. En el terminal, escribe el número de un resultado, y
+pulsa q para volver a tus preguntas.
 
 AI-2 trae tres Paquetes de Conocimiento (en inglés):
 
@@ -41,16 +43,15 @@ AI-2 trae tres Paquetes de Conocimiento (en inglés):
   Linux Essentials    veinte tareas cotidianas: disco lleno, programa colgado...
   Everyday Reference  196 países: capitales, monedas, idiomas, códigos
 
-Para añadir más, abre Aplicaciones > AI-2 > Paquetes de Conocimiento. Ahí
-se listan los paquetes que hay, con lo que contiene cada uno y quién lo
-hizo, y escribes los números de los que quieres. Nada actualiza un paquete
-a tus espaldas: cuando existe una versión más nueva de uno que tienes,
-Buscar en los Paquetes de Conocimiento y esa ventana lo dicen, y escribir u
-ahí lo actualiza. La lista de paquetes viene con el propio AI-2, así que
-actualizar AI-2 es lo que trae a la vista los paquetes nuevos y los que han
-cambiado.
+Para añadir más, elige "Explorar y actualizar" en esa ventana. Ahí se listan
+los paquetes que hay, con lo que contiene cada uno y quién lo hizo, y escribes
+los números de los que quieres. Nada actualiza un paquete a tus espaldas:
+cuando existe una versión más nueva de uno que tienes, la ventana Paquetes de
+Conocimiento lo dice, y escribir u en "Explorar y actualizar" lo actualiza. La
+lista de paquetes viene con el propio AI-2, así que actualizar AI-2 es lo que
+trae a la vista los paquetes nuevos y los que han cambiado.
 
-  ai-2 knowledge browse      la misma ventana, en un terminal
+  ai-2 knowledge browse      la misma lista, en un terminal
   ai-2 knowledge list        los paquetes de este ordenador
   ai-2 knowledge update      pone al día los paquetes instalados
 

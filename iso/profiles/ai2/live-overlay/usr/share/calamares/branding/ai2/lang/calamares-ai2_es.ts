@@ -30,11 +30,11 @@ y dice el documento del que sale cada respuesta. Esas respuestas no las
 escribe ninguna IA, así que un PC antiguo responde tan bien como uno nuevo.</translation>
     </message>
     <message>
-        <source>Applications &gt; AI-2 &gt; Search Knowledge Packs   works right after install.
-Add more in  Applications > AI-2 > Knowledge Packs , or make one from your own PDFs.
+        <source>Applications &gt; AI-2 &gt; Knowledge Packs   answers right after install.
+Add more there, or make one from your own PDFs.
 The community catalog, to get packs and share yours:  github.com/ProWoos-Devs/ai2-knowledge</source>
-        <translation>Aplicaciones &gt; AI-2 &gt; Buscar en los Paquetes de Conocimiento   funciona nada más instalar.
-Añade más en  Aplicaciones > AI-2 > Paquetes de Conocimiento , o crea uno con tus propios PDF.
+        <translation>Aplicaciones &gt; AI-2 &gt; Paquetes de Conocimiento   responde nada más instalar.
+Añade más ahí mismo, o crea uno con tus propios PDF.
 El catálogo de la comunidad, para obtener paquetes y compartir los tuyos:
 github.com/ProWoos-Devs/ai2-knowledge</translation>
     </message>

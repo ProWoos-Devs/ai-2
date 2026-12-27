@@ -448,7 +448,7 @@ def test_doc_index_into_a_named_collection(tmp_path, monkeypatch, capsys):
 
 
 def test_doc_search_with_no_question_asks_and_keeps_asking(tmp_path, monkeypatch, capsys):
-    """What the Search Knowledge Packs menu entry runs. The first screen has to say
+    """What `ai-2 doc search` runs with no question. The first screen has to say
     that this is not AI-2 Chat, because that difference is the point."""
     from ai2 import cli
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))

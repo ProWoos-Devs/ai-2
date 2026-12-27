@@ -28,12 +28,14 @@ das Dokument, aus dem jede Antwort stammt. Nichts an diesen Antworten ist
 von der KI geschrieben, also ist nichts erfunden. Auf einem älteren Computer
 ist das außerdem viel schneller als der Chat.
 
-  Anwendungen > AI-2 > Wissenspakete durchsuchen
+  Anwendungen > AI-2 > Wissenspakete
                                        Frage eingeben, Antwort lesen
   ai-2 doc search "wie finde ich eine große Datei?"   dasselbe im Terminal
 
-Gib nach den Ergebnissen die Nummer eines Treffers ein, um das ganze
-Dokument zu lesen, aus dem er stammt. Mit q kommst du zu deinen Fragen zurück.
+Im Fenster öffnet "Das ganze Thema lesen" das ganze Dokument, aus dem ein
+Treffer stammt, und die Listen unter der Frage beschränken die Suche auf eine
+Sprache oder eine Kategorie. Im Terminal gibst du die Nummer eines Treffers
+ein, und mit q kommst du zu deinen Fragen zurück.
 
 Drei Wissenspakete bringt AI-2 mit (auf Englisch):
 
@@ -41,15 +43,15 @@ Drei Wissenspakete bringt AI-2 mit (auf Englisch):
   Linux Essentials    zwanzig Alltagsaufgaben: volle Platte, hängendes Programm
   Everyday Reference  196 Länder: Hauptstädte, Währungen, Sprachen, Codes
 
-Um Pakete hinzuzufügen, öffne Anwendungen > AI-2 > Wissenspakete. Dort
-stehen die vorhandenen Pakete, mit dem, was in jedem steckt und wer es
-gemacht hat, und du tippst die Nummern derer ein, die du willst. Nichts
-aktualisiert ein Paket hinter deinem Rücken: Gibt es von einem deiner Pakete
-eine neuere Version, sagen es Wissenspakete durchsuchen und dieses Fenster,
-und ein u dort aktualisiert es. Die Liste der Pakete kommt mit AI-2 selbst, also
-bringt ein Update von AI-2 neue und geänderte Pakete in Sicht.
+Um Pakete hinzuzufügen, wähle dort "Durchsuchen und aktualisieren". Da stehen
+die vorhandenen Pakete, mit dem, was in jedem steckt und wer es gemacht hat,
+und du tippst die Nummern derer ein, die du willst. Nichts aktualisiert ein
+Paket hinter deinem Rücken: Gibt es von einem deiner Pakete eine neuere
+Version, sagt es das Fenster Wissenspakete, und ein u in "Durchsuchen und
+aktualisieren" aktualisiert es. Die Liste der Pakete kommt mit AI-2 selbst,
+also bringt ein Update von AI-2 neue und geänderte Pakete in Sicht.
 
-  ai-2 knowledge browse      dasselbe Fenster, im Terminal
+  ai-2 knowledge browse      dieselbe Liste, im Terminal
   ai-2 knowledge list        die Pakete auf diesem Computer
   ai-2 knowledge update      bringt die installierten Pakete auf den Stand
 

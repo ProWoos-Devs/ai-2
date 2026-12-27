@@ -27,6 +27,9 @@ def drive(case, home):
 
 def test_the_list_is_by_category_and_a_language_button_narrows_it(tmp_path):
     seen = drive("home", tmp_path)
+    assert "“Browse and update”: First Aid" in seen["all"]          # revision 1 here, a newer one in the catalog
+    seen = {k: v.partition("All languages")[2] if isinstance(v, str) and k in ("all", "Español", "English", "back") else v
+            for k, v in seen.items()}
     order = ["Economics, business and work", "Finanzas", "Español  ·  real8-finanzas-es", "Medicine and health",
              "First Aid", "English  ·  first-aid", "Other Knowledge Packs", "Knowledge Pack number 0"]
     at = [seen["all"].index(x) for x in order]
@@ -41,9 +44,30 @@ def test_the_list_is_by_category_and_a_language_button_narrows_it(tmp_path):
     assert "every language" not in seen["share, all"]
 
 
+def test_a_question_is_searched_in_the_window(tmp_path):
+    seen = drive("search", tmp_path)
+    assert "Search Knowledge Packs" in seen["home"]
+    # Without its model a search says so, and the download is offered once.
+    assert "Search is not available" in seen["no model"] and "Search is not available" in seen["no model again"]
+    assert len(seen["asked"]) == 1 and "one-time download" in seen["asked"][0]
+    assert seen["pulled"] == [["model", "pull", "nomic-embed-text-v1.5"]]
+    assert seen["capital"].index("The capital of Spain is Madrid.") < seen["capital"].index("Source: https://example.org/spain")
+    assert "A passage may not answer it" in seen["capital"]
+    for text in ("Spain", "MONEY", "The euro is used.", "Everyday Reference (MIT)", "Made by somebody.", "example.org/spain"):
+        assert text in seen["topic"]
+    assert seen["back"] == seen["capital"]
+    burn = seen["burn"]
+    assert burn.index("starts partway") < burn.index("Read the complete topic") < burn.index("… Cool a burn")
+    assert "First Aid: " in seen["Spanish"] and "Everyday Reference" not in seen["Spanish"]
+    # Nothing here is shared, so documents of one's own are searched too.
+    assert "My secret notes." in seen["own"] and "Everyday Reference" not in seen["own"]
+    assert "My secret notes." in seen["own topic"] and "license" not in seen["own topic"]
+    assert "Not searched this time: First Aid" in seen["broken"] and "The capital of Spain" in seen["broken"]
+
+
 def test_nothing_is_wider_than_the_window(tmp_path):
     seen = drive("width", tmp_path)
-    assert len(seen) == 1 + 3 * 3 + 5 * 3 and not {k: v for k, v in seen.items() if v}
+    assert len(seen) == 1 + 3 * 3 + 7 * 3 and not {k: v for k, v in seen.items() if v}
 
 
 def test_closing_while_it_starts_shares_nothing(tmp_path):

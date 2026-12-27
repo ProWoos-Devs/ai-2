@@ -46,7 +46,7 @@ def test_the_seven_lines_in_order():
         ("Based on", "Artix Linux (runit)"),
         ("AI Score", "29/100"),
         # a headline of the distro, so it sits with the version and the score (Rafael, 2026-09-18)
-        ("Knowledge Packs", "2 installed (AI-2 Help, Everyday Reference); ask them: Search Knowledge Packs"),
+        ("Knowledge Packs", "2 installed (AI-2 Help, Everyday Reference); ask them: Applications > AI-2 > Knowledge Packs"),
         # where packs are downloaded and shared, pointed at from everywhere (Rafael, 2026-09-19)
         ("Pack catalog", "https://github.com/ProWoos-Devs/ai2-knowledge"),
         ("Website", "https://prowoos.com/software-development/linux/ai-2/"),

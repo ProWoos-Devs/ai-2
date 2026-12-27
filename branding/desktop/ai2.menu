@@ -44,7 +44,7 @@
             <Category>X-AI2</Category>
         </Include>
         <!-- Order (Rafael, 2026-11-26): the guide, the three chats (Gopher,
-             Terminal, Browser), Knowledge Packs, Search Knowledge Packs, and About
+             Terminal, Browser), Knowledge Packs with its search, and About
              AI-2 last. Every entry is listed, because anything left to Merge
              sorts by its translated name and the order would change with the
              language (Rafael, 2026-11-02). -->
@@ -54,7 +54,6 @@
             <Filename>ai2-chat-terminal.desktop</Filename>
             <Filename>ai2-chat-browser.desktop</Filename>
             <Filename>ai2-packs.desktop</Filename>
-            <Filename>ai2-search.desktop</Filename>
             <Filename>ai2-about.desktop</Filename>
             <Merge type="all"/>
         </Layout>

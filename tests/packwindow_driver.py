@@ -110,10 +110,81 @@ if case == "home":
     seen["share, all"] = "\n".join(words(window))
     print("SEEN" + json.dumps(seen))
     sys.exit()
+if case == "search":
+    from ai2 import cli, packsearch
+    t.add_pack("everyday", {"spain.txt": ["Spain\n\nThe capital of Spain is Madrid.\n\nMONEY\n\nThe euro is used."]},
+               "Everyday Reference", sources=[{"file": "spain.txt", "url": "https://example.org/spain"}])
+    t.add_pack("first-aid", {"burns.txt": ["Burns\n\nLook at the skin.", "Cool a burn under running water."]},
+               "First Aid", languages=["es"])
+    t.add_own("my-notes", "diary.txt", "My secret notes.")
+    here = [None]
+    asked, says, pulled = [], [False], []
+    packsearch.runtime.find_model_file = lambda name: here[0]
+
+    def embedder(hw, wait, idle):
+        def embed(model, text):
+            if not here[0]:
+                raise RuntimeError("not downloaded here")
+            return t.vec(text)
+        return embed
+    cli._question_embedder, cli._resident_embedder = embedder, lambda: None
+    packwindow.PackWindow.message = lambda self, text, confirm=False: (asked.append(text), says[0])[1]
+    packwindow.packcreator.run_cli = lambda args, **more: (pulled.append(args), here.__setitem__(0, "/model"))
+
+    def find(kind, widget):
+        if isinstance(widget, kind):
+            return [widget]
+        return sum((find(kind, c) for c in widget.get_children()), []) if isinstance(widget, Gtk.Container) else []
+
+    def ask(question, language="all", category="all"):
+        find(Gtk.Entry, window.page)[0].set_text(question)
+        for pick, code in zip(find(Gtk.ComboBoxText, window.page), (language, category)):
+            assert pick.set_active_id(code), code
+        assert press("Search", window.page)
+        turn(0.1)
+        turn(until=lambda: not window.busy)
+        turn(0.2)
+        return "\n".join(words(window.page))
+
+    window.home()
+    seen["home"] = "\n".join(words(window.page))
+    seen["no model"], seen["no model again"] = ask("capital"), ask("capital")
+    seen["asked"] = list(asked)
+    window.refused.clear()
+    says[0] = True
+    seen["capital"], seen["pulled"] = ask("capital of Madrid"), pulled
+    assert press("Read the complete topic", window.page)
+    turn(0.2)
+    seen["topic"] = "\n".join(words(window.page))
+    assert press("Back", window.page)
+    turn(0.2)
+    seen["back"] = "\n".join(words(window.page))
+    seen["burn"] = ask("burn water")
+    seen["Spanish"] = ask("capital of Madrid", language="es")
+    seen["own"] = ask("secret", category="own")
+    assert press("Read the complete topic", window.page)
+    seen["own topic"] = "\n".join(words(window.page))
+    window.home()
+    pathlib.Path(doc.index_path("first-aid")).write_bytes(b"not an index " * 99)
+    seen["broken"] = ask("capital of Madrid")
+    print("SEEN" + json.dumps(seen))
+    sys.exit()
 if case == "width":
     from ai2 import i18n
     pane = window.page.get_ancestor(Gtk.ScrolledWindow)
     details = {"title": "Notes", "language": "en"}
+    t.add_pack("long", {"a.txt": ["A long title " * 7 + "\n\n" + "Donaudampfschifffahrtsgesellschaft" * 5]},
+               "A Knowledge Pack " * 5, sources=[{"file": "a.txt", "url": "https://example.org/" + "a" * 200}])
+
+    def results(read=False):
+        sources = packwindow.packsearch.Sources()
+        source = next(s for s in sources.packs() if s.name == "long")
+        hit = {"pack": source, "title": source.titles["a.txt"], "document": "a.txt", "cited": "a.txt, part 1 of 9",
+               "url": "https://example.org/" + "a" * 200, "partway": True, "paragraphs": ["word" * 60, "Text " * 60]}
+        window.results(sources, "question " * 30, webshare.Choice(),
+                       webshare.Answer([hit], ["A Knowledge Pack " * 5], state=()))
+        if read:
+            window.topic(source, "a.txt", window.home)
 
     def too_wide(name, language):
         turn(0.2)
@@ -127,7 +198,7 @@ if case == "width":
             with i18n.speaking(language):
                 window.home()
                 too_wide(f"home, {count} languages", language)
-                for page in () if n else (window.share_choice, window.editor, lambda: window.ready("notes", details),
+                for page in () if n else (results, lambda: results(True), window.share_choice, window.editor, lambda: window.ready("notes", details),
                                           lambda: window.community("notes", details),
                                           lambda: window.offer_wifi(bus, ownwifi.find_card(bus))):
                     page()

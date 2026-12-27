@@ -854,7 +854,7 @@ def _chat_remote(args, cfg: dict) -> int:
             speaker.close()
 
 
-def _question_embedder(hw, wait: int, idle_timeout: int):
+def _question_embedder(hw, wait: int, idle_timeout: int | None):
     """embed_query(model_id, text) for the servers that search Knowledge Packs."""
     from . import doc as docmod
 

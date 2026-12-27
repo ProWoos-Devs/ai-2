@@ -4,6 +4,7 @@ from __future__ import annotations
 import errno
 from pathlib import Path
 import re
+import sqlite3
 import subprocess
 import threading
 
@@ -11,9 +12,9 @@ import gi
 
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
-from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk
+from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango
 
-from . import about, doc, i18n, ownwifi, pack, packcreator, runtime, webshare
+from . import about, doc, i18n, ownwifi, pack, packbrowse, packcreator, packsearch, runtime, webshare
 from .detect import detect
 from .i18n import tr
 from .models import RAM_HEADROOM_MIB
@@ -75,7 +76,8 @@ class PackWindow(Gtk.Window):
         outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         self.add(outer)
         self.page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        outer.pack_start(scroll(self.page, 180), True, True, 0)
+        self.pane = scroll(self.page, 180)
+        outer.pack_start(self.pane, True, True, 0)
         self.status = Gtk.Label(xalign=0, selectable=True, wrap=True)
         self.status.set_max_width_chars(70)
         outer.pack_start(self.status, False, False, 0)
@@ -91,6 +93,8 @@ class PackWindow(Gtk.Window):
         outer.pack_start(self.stop_button, False, False, 0)
         self.busy = self.cancelled = self.close_after = self.pulsing = False
         self.process = None
+        self.language_pick = None                       # the search's list of languages
+        self.refused = set()                            # search models not wanted, asked once per window
         self.language = ""                  # the list of Knowledge Packs shows this one only, "" is all
         self.sharing = self.wifi = self.starting = None         # webshare.Sharing while the Knowledge Packs are shared
         if create:
@@ -102,6 +106,7 @@ class PackWindow(Gtk.Window):
     def clear(self, heading, shown=False):
         for child in self.page.get_children():
             child.destroy()
+        self.pane.get_vadjustment().set_value(0)            # a new page begins at its top
         self.status.set_text("")
         self.set_title(heading)
         if shown:
@@ -318,6 +323,9 @@ class PackWindow(Gtk.Window):
 
     def home(self):
         self.clear(tr("Knowledge Packs"))
+        sources = packsearch.Sources()
+        if sources.packs():
+            question = self.search_box(sources, "", webshare.Choice(self.language))
         # Buttons at their own width, in one row where they fit (Rafael, 2026-11-26: not across the
         # whole window). Short, as the window names the Knowledge Packs already; pointing at one says it in full.
         actions = Gtk.FlowBox()
@@ -339,10 +347,13 @@ class PackWindow(Gtk.Window):
 
         self.heading(tr("Installed Knowledge Packs"), "large")
         packs = webshare.installed()
+        newer = [str(e.get("title") or e["id"]) for e in packbrowse.outdated()]
+        if newer:
+            self.line(tr("Newer versions, under “Browse and update”: {names}").format(names=", ".join(newer)))
         if packs:
             self.installed(packs)
         else:
-            self.line(tr("No Knowledge Packs are installed."))
+            self.line(tr("No Knowledge Packs are installed. “Browse and update” shows the ones you can get."))
 
         collections = packcreator.private_collections()
         if collections:
@@ -351,6 +362,135 @@ class PackWindow(Gtk.Window):
                            button(tr("Open collection"), lambda n=name, d=details: self.ready(n, d),
                                   "document-open-symbolic"))
                           for name, details in collections.items()])
+        self.page.show_all()
+        if sources.packs():
+            question.grab_focus()
+
+    def search_box(self, sources, asked, choice):
+        """The question with the lists of the shared pages to narrow it, each
+        left out where there is nothing to choose."""
+        self.heading(tr("Search Knowledge Packs"), "large")
+        question = Gtk.Entry(text=asked, max_length=webshare.MAX_QUESTION)
+        question.set_placeholder_text(tr("Type a question"))
+        question.get_accessible().set_name(tr("Search Knowledge Packs"))
+        packs = sources.packs()
+        choice = webshare.offered(choice, packs)
+        picks = {}
+
+        def search():
+            text = question.get_text().strip()
+            if text:
+                self.search(sources, text, webshare.Choice(**{
+                    part: "" if pick.get_active_id() == "all" else pick.get_active_id()
+                    for part, pick in picks.items()}))
+        question.connect("activate", lambda *_: search())
+        line = self.row(question, button(tr("Search"), search, "system-search-symbolic", main=True))
+        line.set_child_packing(question, True, True, 0, Gtk.PackType.START)
+        for part, label, everything, options in (
+                ("language", tr("Language"), tr("All languages"),
+                 [(code, webshare.language_name(code)) for code in webshare.languages_of(packs)]),
+                ("category", tr("Category"), tr("All categories"),
+                 [(code, packsearch.category_name(code, i18n._lang())) for code in webshare.categories_of(packs)])):
+            if len(options) < 2:
+                continue
+            pick = picks[part] = Gtk.ComboBoxText()
+            for code, name in [("all", everything), *options]:
+                pick.append(code, name)
+            pick.set_active_id(getattr(choice, part) or "all")
+            pick.get_accessible().set_name(label)
+            for cell in pick.get_cells():               # a long category must not widen the window
+                cell.set_property("ellipsize", Pango.EllipsizeMode.END)
+                cell.set_property("width-chars", 22)
+        if picks:
+            self.row(*picks.values())
+        self.language_pick = picks.get("language")
+        return question
+
+    def search(self, sources, question, choice):
+        def ask(missing):
+            wanted = [m for m in missing if m["id"] not in self.refused]
+            if wanted:
+                size = sum(m["file_mb"] for m in wanted)
+                if self.message(tr("The search model needs a one-time download of {size} MB.").format(size=size),
+                                confirm=True):
+                    self.job(tr("Downloading the search model…"), lambda: [
+                        packcreator.run_cli(["model", "pull", m["id"]], report=self.progress) for m in wanted],
+                        lambda _: find(), bar=True)
+                    return
+                self.refused.update(m["id"] for m in wanted)
+            find()
+
+        def find():
+            self.job(tr("Searching…"), lambda: packsearch.search(sources, question, choice),
+                     lambda answer: self.results(sources, question, choice, answer), bar=True)
+        self.job(tr("Searching…"), lambda: packsearch.missing_models(choice.of(sources.packs())), ask)
+
+    def text(self, words, small=False):
+        """A paragraph to read, which can be marked and copied."""
+        label = Gtk.Label(xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR, selectable=True,
+                          max_width_chars=70)
+        words = GLib.markup_escape_text(words)
+        label.set_markup(f"<small>{words}</small>" if small else words)
+        label.set_can_focus(False)                  # or the page opens with all of it marked
+        return self.add_to_page(label)
+
+    def results(self, sources, question, choice, answer):
+        self.clear(tr("Closest passages"))
+        self.row(button(tr("Back"), self.home, BACK))
+        self.search_box(sources, question, choice)
+        self.heading(tr("Closest passages"), "large")
+        if answer.failed:
+            self.line(tr("Search is not available right now. You can still browse the Knowledge Packs."))
+        elif not answer.hits:
+            self.line(tr("No passages were returned."))
+        else:
+            self.line(tr("These are the passages closest to your question. A passage may not answer it."))
+        if answer.omitted:
+            self.line(tr("Not searched this time: {names}").format(names=", ".join(answer.omitted)))
+        for hit in answer.hits:
+            source, paragraphs = hit["pack"], hit["paragraphs"]
+            self.heading(hit["title"])
+            whole = button(tr("Read the complete topic"), lambda h=hit: self.topic(
+                h["pack"], h["document"], lambda: self.results(sources, question, choice, answer)),
+                "document-open-symbolic")
+            if hit["partway"] and paragraphs:       # the steps before it may be the ones that matter most
+                self.line(tr("This passage starts partway through the topic."))
+                self.add_to_page(whole)
+                paragraphs = ["… " + paragraphs[0], *paragraphs[1:]]
+            elif paragraphs[:1] == [hit["title"]]:
+                paragraphs = paragraphs[1:]
+            for words in paragraphs:
+                self.text(words)
+            self.text(f"{source.title}: {hit['cited']}", small=True)
+            if hit["url"]:
+                self.text(tr("Source: {url}").format(url=hit["url"]), small=True)
+            if not hit["partway"]:
+                self.add_to_page(whole)
+        self.page.show_all()
+
+    def topic(self, source, document, back):
+        try:
+            paragraphs = packsearch.read(source, document)
+        except sqlite3.Error as exc:                    # removed or replaced since the search
+            self.message(str(exc))
+            return
+        title = source.titles.get(document, document)
+        place = self.pane.get_vadjustment().get_value()
+
+        def go_back():
+            back()
+            GLib.idle_add(self.pane.get_vadjustment().set_value, place)
+        self.clear(title)
+        self.row(button(tr("Back"), go_back, BACK))
+        self.heading(title, "x-large")
+        for words in paragraphs:
+            self.heading(words) if source.manifest and doc.is_heading(words) else self.text(words)
+        url = pack.source_url(source.manifest, document) if source.manifest else None
+        if url:
+            self.text(tr("Source: {url}").format(url=url), small=True)
+        for words in webshare.terms_lines(source) if source.manifest else [source.title]:
+            self.text(words, small=True)
+        self.row(button(tr("Back"), go_back, BACK))
         self.page.show_all()
 
     def installed(self, packs):
@@ -384,6 +524,8 @@ class PackWindow(Gtk.Window):
 
         def show(language):
             self.language = language
+            if self.language_pick:
+                self.language_pick.set_active_id(language or "all")
             for child in shown.get_children():
                 child.destroy()
             listed = webshare.Choice(language).of(packs)
