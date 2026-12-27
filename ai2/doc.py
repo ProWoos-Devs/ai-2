@@ -257,6 +257,38 @@ def store_model(conn: sqlite3.Connection) -> str | None:
     return row[0] if row else None
 
 
+def open_stores(names) -> dict[str, sqlite3.Connection]:
+    """The stores of these collections. One whose file cannot be read is not
+    among them, so that a search can go on with the others."""
+    stores = {}
+    for name in names:
+        try:
+            stores[name] = open_store(read_index_path(name))
+        except DAMAGED:
+            continue
+    return stores
+
+
+def check_parts(conn: sqlite3.Connection) -> None:
+    """Raises ValueError when a part has no text, or a vector that is missing or
+    not of the length this store declares. SQLite knows the type and the length
+    of a value without reading it, so this costs next to nothing."""
+    row = conn.execute("SELECT value FROM meta WHERE key = 'dims'").fetchone()
+    size = 4 * int(row[0]) if row else None
+    bad = conn.execute("SELECT docs.name, chunks.ord FROM chunks JOIN docs ON docs.id = chunks.doc_id "
+                       "WHERE typeof(chunks.text) != 'text' OR typeof(chunks.ord) != 'integer' "
+                       "OR typeof(chunks.vec) != 'blob' OR length(chunks.vec) != coalesce(?, length(chunks.vec)) "
+                       "LIMIT 1", (size,)).fetchone()
+    if bad:
+        raise ValueError(f"damaged part in {bad[0]}")
+
+
+def read_parts(conn: sqlite3.Connection, name: str) -> list[str]:
+    """The text of every part of one document."""
+    return [row[0] for row in conn.execute("SELECT chunks.text FROM chunks JOIN docs ON docs.id = chunks.doc_id "
+                                           "WHERE docs.name = ? ORDER BY chunks.ord", (name,))]
+
+
 def set_store_model(conn: sqlite3.Connection, model_id: str, dims: int) -> None:
     conn.execute("INSERT OR REPLACE INTO meta VALUES ('model', ?)", (model_id,))
     conn.execute("INSERT OR REPLACE INTO meta VALUES ('dims', ?)", (str(dims),))

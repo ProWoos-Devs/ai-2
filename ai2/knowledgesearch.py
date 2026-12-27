@@ -20,17 +20,19 @@ def closest(embed_query, query: str, titles: dict, stores: dict, resident=None
     why, and what was asked. That last one holds, for every search model a
     question vector was computed with, (the vector, the sum of the scores
     of the parts read, how many parts). None when no Knowledge Pack here has
-    anything in it. One with a damaged index is among those that could not be
+    anything in it. One that is not in `stores`, because its file cannot be
+    opened, or that has a damaged part is among those that could not be
     searched, and the others are searched all the same. `resident()` names
     the embedding model loaded now."""
     # By collection name, whatever order the caller lists them in: where two
     # groups cannot be weighed against each other the first one goes first, and
     # the same question has to find the same topics everywhere.
-    usable, damaged = {}, {}
+    usable, damaged = {}, {name: "it cannot be read" for name in titles if name not in stores}
     for name in sorted(stores):
         try:
             model = doc.store_model(stores[name])
             if model and doc.list_documents(stores[name]):
+                doc.check_parts(stores[name])
                 usable[name] = model
         except doc.DAMAGED as exc:
             damaged[name] = exc
@@ -47,9 +49,18 @@ def closest(embed_query, query: str, titles: dict, stores: dict, resident=None
         except Exception as exc:               # the embedding server, not the client
             reason = str(exc)
             continue
-        tally = [0.0, 0]
-        hits = doc.closest_documents({name: stores[name] for name in groups[model_id]},
-                                     vector, top=KNOWLEDGE_HITS, tally=tally, failed=damaged)
+        # A topic that cannot be read to its end shows only here, and its Knowledge
+        # Pack must not keep the place of a healthy one.
+        before = None
+        while before != len(damaged):
+            before, tally = len(damaged), [0.0, 0]
+            hits = doc.closest_documents({name: stores[name] for name in groups[model_id] if name not in damaged},
+                                         vector, top=KNOWLEDGE_HITS, tally=tally, failed=damaged)
+            for hit in hits:
+                try:
+                    doc.read_parts(stores[hit["collection"]], hit["doc"])
+                except doc.DAMAGED as exc:
+                    damaged[hit["collection"]] = exc
         if all(name in damaged for name in groups[model_id]):
             continue
         found[model_id] = hits

@@ -381,31 +381,32 @@ def look_up(library: Library, embed_query, resident, question: str, choice: Choi
     packs = library.packs()
     state = tuple(p.name for p in packs)
     shared = {p.name: p for p in choice.of(packs)}
-    stores, damaged = {}, []
+    stores, titles, gone = {}, {}, []
     try:
         for name, p in shared.items():
             try:
+                titles[name] = p.titles
                 stores[name] = p.open()
             except doc.DAMAGED:
-                damaged.append(p.title)
+                continue                        # closest() names it
         closest = knowledgesearch.closest(embed_query, question, {n: p.title for n, p in shared.items()},
                                           stores, resident)
         if closest is None:
-            return Answer([], damaged, state=state)
+            return Answer([], [], state=state)
         per_group, omitted, _, _ = closest
         hits = []
         for hit in doc.interleave(per_group)[:knowledgesearch.KNOWLEDGE_HITS]:
             p, document = shared[hit["collection"]], hit["doc"]
             try:
-                if document not in p.titles:        # replaced since; the state shows it
+                if document not in titles[p.name]:  # replaced since; the state shows it
                     continue
                 text, cited, url = knowledgesearch.excerpt(stores[p.name], p.manifest, hit)
             except doc.DAMAGED:
-                damaged.append(p.title)
+                gone.append(p.title)
                 continue
-            hits.append({"pack": p, "title": p.titles[document], "document": document, "cited": cited,
+            hits.append({"pack": p, "title": titles[p.name][document], "document": document, "cited": cited,
                          "url": url, "partway": hit["ord"] > 0, "paragraphs": doc.paragraphs(text)})
-        return Answer(hits, list(dict.fromkeys(omitted + damaged)), failed=not per_group, state=state)
+        return Answer(hits, list(dict.fromkeys(omitted + gone)), failed=not per_group, state=state)
     finally:
         for conn in stores.values():
             conn.close()

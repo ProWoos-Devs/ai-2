@@ -5,9 +5,9 @@ import shutil
 import sqlite3
 
 import pytest
-from test_webshare import add_own, add_pack, packs, replace, vec  # noqa: F401
+from test_webshare import Site, add_own, add_pack, packs, replace, vec  # noqa: F401
 
-from ai2 import cli, doc, knowledgesearch, packsearch, webshare
+from ai2 import cli, doc, gopher, knowledgesearch, packsearch, webshare
 from ai2.webshare import Choice
 
 
@@ -103,6 +103,8 @@ def test_an_index_from_before_page_numbers_is_read_as_it_is(ask):
 
 
 @pytest.mark.parametrize("damage", ["UPDATE chunks SET vec = substr(vec, 1, length(vec) - 1)",
+                                    "UPDATE chunks SET vec = substr(vec, 1, length(vec) - 4)",
+                                    "UPDATE chunks SET text = NULL", "UPDATE chunks SET text = CAST(x'ff' AS TEXT)",
                                     "UPDATE chunks SET vec = NULL", "UPDATE chunks SET text = x'ff'",
                                     "DROP TABLE chunks", "DROP TABLE meta"])
 def test_a_damaged_pack_does_not_stop_the_others(ask, damage):
@@ -114,6 +116,51 @@ def test_a_damaged_pack_does_not_stop_the_others(ask, damage):
     assert "Everyday Reference" in [t for t, _ in titles(answer)] and "First Aid" not in [t for t, _ in titles(answer)]
     assert answer.omitted == ["First Aid"] and not answer.failed
     assert not ask("burn", category=webshare.category_of("everyday", {"id": "everyday"})).omitted
+
+
+@pytest.mark.parametrize("damage", ["text = NULL", "text = CAST(x'ff' AS TEXT)"])
+def test_a_topic_damaged_further_on_gives_its_place_to_a_healthy_one(ask, damage):
+    parts = ["Water\n\nWater to drink", "and more."]
+    add_pack("bad", {f"{n}.txt": parts for n in range(5)}, "Damaged")
+    conn = sqlite3.connect(index("bad"))
+    conn.execute(f"UPDATE chunks SET {damage} WHERE ord = 1")
+    conn.commit()
+    conn.close()
+    answer = ask("water")
+    assert ("First Aid", "Burns") in titles(answer) and answer.omitted == ["Damaged"]
+
+
+def test_a_topic_renamed_during_the_search_is_found(ask, monkeypatch):
+    done = []
+
+    def during(model, text):
+        if not done:
+            done.append(1)
+            replace("everyday", {"madrid.txt": ["Madrid\n\nThe capital."]}, "Revised")
+        return vec(text)
+    monkeypatch.setattr(cli, "_question_embedder", lambda *a: during)
+    answer = ask("capital")
+    assert ("Revised", "Madrid") in titles(answer) and not answer.omitted
+
+
+@pytest.mark.parametrize("damage", ["text = NULL", "file"])
+def test_the_chat_and_the_browser_search_the_others_too(packs, monkeypatch, damage):  # noqa: F811
+    with Site() as site:                    # shared before it was damaged
+        if damage == "file":
+            index("first-aid").write_bytes(b"not an index " * 99)
+        else:
+            conn = sqlite3.connect(index("first-aid"))
+            conn.execute(f"UPDATE chunks SET {damage}")
+            conn.commit()
+            conn.close()
+        assert "The capital of Spain is Madrid." in site.search("capital")[1]
+    menus = gopher.Menus(gopher.Library(), lambda model, text: vec(text), "127.0.0.1", 7070)
+    page = menus.search_all("capital")
+    assert "The capital of Spain is Madrid." in page and "Not searched this time: First Aid" in page
+    monkeypatch.setattr(doc, "STANDING_MIN_PARTS", 1)
+    assert "everyday/spain.txt" in str(menus.chat_passages("capital of Madrid"))
+    assert menus.follows("everyday", "capital", "Madrid")
+    assert not menus.follows("first-aid", "burn", "water")
 
 
 def test_a_damaged_store_counts_for_nothing_in_the_ordinary_score(packs):  # noqa: F811

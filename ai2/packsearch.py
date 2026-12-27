@@ -61,9 +61,10 @@ class Source:
     def read(self, document: str) -> list[str]:
         """The paragraphs of a document, without the title it begins with."""
         with closing(self.open()) as conn:
-            rows = conn.execute("SELECT chunks.text FROM chunks JOIN docs ON docs.id = chunks.doc_id "
-                                "WHERE docs.name = ? ORDER BY chunks.ord", (document,)).fetchall()
-        paragraphs = doc.join_paragraphs([r[0] for r in rows])
+            parts = doc.read_parts(conn, document)
+        if not parts:
+            raise ValueError(f"{document} is not there any more")
+        paragraphs = doc.join_paragraphs(parts)
         return paragraphs[1:] if paragraphs and paragraphs[0] == self.titles.get(document) else paragraphs
 
     def changed(self) -> bool:
@@ -125,12 +126,14 @@ def search(question: str, choice: webshare.Choice) -> webshare.Answer:
     from .detect import detect
     embed = functools.cache(cli._question_embedder(detect(), MODELS, None))
     for _ in range(TRIES):
-        answer = webshare.look_up(Sources(), embed, cli._resident_embedder, question[:webshare.MAX_QUESTION], choice)
-        unread = [hit["pack"] for hit in answer.hits if not _read_topic(hit)]
-        changed = [hit["pack"] for hit in answer.hits if hit["pack"].changed()]
-        if not changed:
+        sources = Sources()
+        answer = webshare.look_up(sources, embed, cli._resident_embedder, question[:webshare.MAX_QUESTION], choice)
+        # Every source that was asked, not only those with a passage: the topic
+        # that was found may have another name in the new version, or be new in it.
+        left_out = [hit["pack"] for hit in answer.hits if not _read_topic(hit)]
+        left_out += [source for source in choice.of(sources.packs()) if source.changed()]
+        if not left_out:
             break
-    left_out = unread + changed
     answer.hits = [hit for hit in answer.hits if hit["pack"] not in left_out]
     answer.omitted = list(dict.fromkeys(answer.omitted + [source.title for source in left_out]))
     return answer

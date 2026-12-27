@@ -1307,8 +1307,11 @@ class Menus:
         packs = self.lib.knowledge_packs()
         if name not in dict(packs):
             return False
-        stores = {known: doc.open_store(doc.read_index_path(known)) for known, _ in packs}
+        stores = doc.open_stores(known for known, _ in packs)
         try:
+            if name not in stores:
+                return False
+            doc.check_parts(stores[name])
             model_id = doc.store_model(stores[name])
             if not model_id:
                 return False
@@ -1323,6 +1326,8 @@ class Menus:
                 return False
             together = standing(earlier + " " + question)
             return together is not None and together >= OFFER_KEEPS * alone
+        except doc.DAMAGED:
+            return False
         finally:
             for conn in stores.values():
                 conn.close()
@@ -1383,7 +1388,7 @@ class Menus:
         topics to choose from, and the model is not asked by itself."""
         packs = self.lib.knowledge_packs()
         titles = {name: self.lib.title(name, manifest) for name, manifest in packs}
-        stores = {name: doc.open_store(doc.read_index_path(name)) for name in titles}
+        stores = doc.open_stores(titles)
         try:
             closest = self._closest(question, titles, stores)
             if closest is None:
@@ -1540,7 +1545,7 @@ class Menus:
         if not query:
             return error(tr("Type a question"))
         titles = {name: self.lib.title(name, manifest) for name, manifest in self.lib.knowledge_packs()}
-        stores = {name: doc.open_store(doc.read_index_path(name)) for name in titles}
+        stores = doc.open_stores(titles)
         try:
             closest = self._closest(query, titles, stores)
             if closest is None:
