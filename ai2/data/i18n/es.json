@@ -132,7 +132,7 @@
   "\nDone.": "\nListo.",
   "\nEvery pack listed is installed and up to date. Press Enter to close. ": "\nTodos los packs de la lista están instalados y al día. Pulsa Intro para cerrar. ",
   "\nInstall them now? [Y/n]: ": "\n¿Instalarlos ahora? [S/n]: ",
-  "\nMore Knowledge Packs, and how to share one you made:  {url}": "\nMás Knowledge Paquetes de Conocimiento, y cómo compartir uno que hayas hecho:  {url}",
+  "\nMore Knowledge Packs, and how to share one you made:  {url}": "\nMás Paquetes de Conocimiento, y cómo compartir uno que hayas hecho:  {url}",
   "\nNothing asked.": "\nNada preguntado.",
   "\nNothing installed. When you want them:  ai-2 knowledge install ai2-help": "\nNo se ha instalado nada. Cuando los quieras:  ai-2 knowledge install ai2-help",
   "\nQuestion: ": "\nPregunta: ",

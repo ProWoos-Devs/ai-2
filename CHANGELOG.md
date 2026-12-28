@@ -2,6 +2,14 @@
 
 All notable changes to AI-2: the `ai-2` tool (semantic versions, matching the `ai-2` pacman package) and the AI-2 ISO (date snapshots, `artix-ai2-runit-YYYYMMDD-x86_64.iso`, each tagged `iso-YYYYMMDD` in git at the commit it was built from). Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.42.2] - 2026-12-28
+
+### Added
+- **AI-2 Help in Spanish installs by name.** `ai-2 knowledge install ai2-help-es`, or the Knowledge Packs window, gets **Ayuda de AI-2**: the manual pages and the topics of AI-2 Help revision 5, translated document for document. It is a download from the community catalog and uses the multilingual search model (345 MB, downloaded with it if missing). It does not replace the English AI-2 Help that comes with AI-2. No native speaker outside the project has read it yet.
+
+### Fixed
+- **A Spanish line named "Knowledge Paquetes de Conocimiento".** The line that points to the community catalog now reads "Más Paquetes de Conocimiento".
+
 ## [0.42.1] - 2026-12-28
 
 ### Changed
