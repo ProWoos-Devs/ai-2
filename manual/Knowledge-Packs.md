@@ -68,13 +68,13 @@ Which of these are already on your computer depends on how it got AI-2.
 
 **An older AI-2 brought up to date:** the packs are not added by an update, because an update changes packages and not your documents. `ai-2 knowledge available` lists them and `ai-2 knowledge install ID` fetches one, which also fetches the English embedding model the first time.
 
-| Pack | What is in it | Size |
-|---|---|---|
-| `ai2-help` | AI-2's own documentation, so a machine with no working network can still answer "how do I get the WiFi working?" | 337 KB |
-| `linux-essentials` | Twenty everyday tasks on a Linux machine, written for AI-2 (which runs runit, so `systemctl` does not exist here) | 125 KB |
-| `everyday` | 196 countries with their capitals, currencies, official languages and country codes, from Wikidata | 578 KB |
+| Pack | What is in it |
+|---|---|
+| `ai2-help` | AI-2's own documentation, so a machine with no working network can still answer "how do I get the WiFi working?" |
+| `linux-essentials` | Twenty everyday tasks on a Linux machine, written for AI-2 (which runs runit, so `systemctl` does not exist here) |
+| `everyday` | 196 countries with their capitals, currencies, official languages and country codes, from Wikidata |
 
-All three are English and share one embedding model, so installing a second and third pack costs only the pack.
+All three are English and share one embedding model, so installing a second and third pack costs only the pack. `ai-2 knowledge available` gives the size of each as it is today.
 
 These three are there to show what a pack does. Every other pack comes from the community catalog: `ai-2 knowledge browse` lists them, including First Aid, and installs the ones you pick.
 

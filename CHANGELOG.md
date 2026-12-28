@@ -2,6 +2,12 @@
 
 All notable changes to AI-2: the `ai-2` tool (semantic versions, matching the `ai-2` pacman package) and the AI-2 ISO (date snapshots, `artix-ai2-runit-YYYYMMDD-x86_64.iso`, each tagged `iso-YYYYMMDD` in git at the commit it was built from). Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.42.1] - 2026-12-28
+
+### Changed
+- **AI-2 Help revision 5** (`ai2-help` 2026.12.28-5). It is built from the manual as it stands for 0.42.0, so it no longer sends you to the menu entry Search Knowledge Packs, which 0.42.0 removed. Six new topics: reading Knowledge Packs on a phone, a tablet or another computer; who can see what when you share them; updating the system; connecting to Wi-Fi; WiFi that is connected with no internet; and a computer that does not see any wireless networks. 32 documents, 221 parts. How it was measured is in the [recipe](https://github.com/ProWoos-Devs/ai2-knowledge/tree/main/recipes/ai2-help).
+- **The manual's Knowledge Packs page no longer gives the size of the three Knowledge Packs that come with AI-2.** The figure for AI-2 Help was three revisions old. `ai-2 knowledge available` gives the sizes as they are.
+
 ## [0.42.0] - 2026-12-28
 
 ### Added
