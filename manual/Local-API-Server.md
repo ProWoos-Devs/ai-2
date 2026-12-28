@@ -42,7 +42,7 @@ Any app with a custom OpenAI-compatible base URL takes `http://HOST:8080/v1` plu
 
 These apps run on another machine; the AI-2 machine is only the server. `/v1/models` reports the model file path as the model id. An embedding endpoint exists as well: `ai-2 serve --model nomic-embed-text-v2-moe --host 0.0.0.0 --api-key KEY` serves `/v1/embeddings` on port 8081 (it is the server `ai-2 doc` uses locally, see [[Commands]]).
 
-Which machine can be the server is a question for the [[AI Score|AI Score and Benchmarks]], not the tier. On the 2011 reference laptop the 0.5B model generates at about 2 tokens per second and reads prompts no faster, so a 1000-token prompt takes minutes before the first output token. Machines like that are the clients: a stronger machine on the network runs `ai-2 serve` and they run `ai-2 chat --remote`. Background jobs such as document tagging tolerate a slow server, a voice assistant does not.
+Which machine can be the server is a question for the [[AI Score|AI Score and Benchmarks]], not the tier. On the 2011 reference laptop the 0.5B model generates at about 3.3 tokens per second and reads prompts no faster, so a 1000-token prompt takes minutes before the first output token. Machines like that are the clients: a stronger machine on the network runs `ai-2 serve` and they run `ai-2 chat --remote`. Background jobs such as document tagging tolerate a slow server, a voice assistant does not.
 
 ## Good to know
 
