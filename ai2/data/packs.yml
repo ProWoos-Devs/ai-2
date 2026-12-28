@@ -36,18 +36,18 @@ packs:
   title: AI-2 Hilfe
   description: AI-2's own documentation in German, the manual pages and the topics of AI-2 Help translated document for document
   version: '2026-12-28'
-  revision: 1
+  revision: 2
   languages:
   - de
   license: MIT
   attribution: Die Dokumentation von AI-2, von Rafael Minuesa, ins Deutsche übersetzt. MIT-Lizenz, wie das übrige Projekt.
   embedder: nomic-embed-text-v2-moe
-  url: https://raw.githubusercontent.com/ProWoos-Devs/ai2-knowledge/main/packs/ai2-help-de/ai2-help-de-r1.ai2pack
-  size_bytes: 740475
-  sha256: 1179ad1301a7d6cf6bf854253702dff30f8a45095c3df12de9dffa9403f9bc5d
+  url: https://raw.githubusercontent.com/ProWoos-Devs/ai2-knowledge/main/packs/ai2-help-de/ai2-help-de-r2.ai2pack
+  size_bytes: 740679
+  sha256: 098bf6f8f845b38f7aec56c66deb150e5690b5992715d163f6767dddfe539053
   documents: 32
   parts: 229
-  built_with: ai-2 0.42.2
+  built_with: ai-2 0.42.3
   contact: ProWoos-Devs
   categories:
   - 01.04.04
