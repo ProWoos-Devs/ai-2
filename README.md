@@ -64,6 +64,7 @@ after the install.
 - **Get more**: `ai-2 knowledge browse` (or **Applications > AI-2 > Knowledge Packs**) lists what there is, with
   what is in each and who made it, and installs the ones you pick by number.
 - **Make one**: open **Applications > AI-2 > Knowledge Packs** and choose **Create**. Add PDFs, text files or notes, then try a question. Save a Knowledge Pack file for another computer, or prepare the files for the community catalog; the steps for sharing are in [CONTRIBUTING.md](https://github.com/ProWoos-Devs/ai2-knowledge/blob/main/CONTRIBUTING.md). The [Knowledge Packs guide](manual/Knowledge-Packs.md) also covers the terminal commands.
+- **Read them on a phone**: in the same window choose **Share**, and every phone, tablet and computer nearby reads and searches them in its browser, with nothing to install and no internet. Where there is no Wi-Fi, the computer makes a small network of its own.
 - **Everything lives here**: the community catalog, https://github.com/ProWoos-Devs/ai2-knowledge, where the
   project's own packs sit with everyone else's. Ideas and problems about packs belong in that repository's
   [Issues](https://github.com/ProWoos-Devs/ai2-knowledge/issues); anything about AI-2 itself belongs in
