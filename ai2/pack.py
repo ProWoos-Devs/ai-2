@@ -39,7 +39,7 @@ import zipfile
 
 import yaml
 
-from . import doc, safefetch
+from . import doc, packcontents, safefetch
 from .models import embedding_models
 from .safefetch import is_safe_url
 
@@ -59,7 +59,7 @@ MANIFEST_MAX = 1 << 20      # a manifest is a page of YAML; a "manifest" that
                             # reading it first is how a zip bomb gets in
 INDEX = "index.sqlite"
 _TEMPLATE_KEYS = ("id", "version", "title", "languages", "license", "attribution", "modified", "sources",
-                  "revision")
+                  "revision", "search_terms_labels")
 # `version` is what a person reads ("2026-09-16"); `revision` is what the code
 # orders by, because arbitrary version strings cannot be compared reliably. A
 # pack without one counts as revision 1.
@@ -177,6 +177,10 @@ def export_pack(collection: str, out_path: str, template: dict | None = None) ->
             "index": {"sha256": sha256_file(copy), "documents": len(docs),
                       "parts": sum(d["chunks"] for d in docs)},
         }
+        # The labels that open the search terms paragraphs of this pack's topics, as its
+        # author spelled them. Optional: without them a topic is found by its title.
+        if template.get("search_terms_labels"):
+            manifest["search_terms_labels"] = template["search_terms_labels"]
         problems = check_manifest(manifest)
         if problems:
             raise PackError("; ".join(problems))
@@ -284,6 +288,10 @@ def check_manifest(m: object) -> list[str]:
         problems.append("index sha256 is missing")
     if not isinstance(m.get("sources", []), list):
         problems.append("sources is not a list")
+    if "search_terms_labels" in m:
+        trouble = packcontents.labels_problem(m["search_terms_labels"])
+        if trouble:
+            problems.append(trouble)
     return problems
 
 
@@ -505,6 +513,38 @@ def load_catalog() -> list[dict]:
     # Pack matched, so the C loader (see _load_yaml).
     data = _load_yaml(text)
     return list((data or {}).get("packs") or [])
+
+
+def search_terms_records() -> list[dict]:
+    """What the catalog copy records about the files that were published
+    before a manifest could declare `search_terms_labels`: for one exact file
+    each, the label found in it. Not part of load_catalog(), which stays the
+    list of Knowledge Packs to fetch."""
+    text = importlib.resources.files("ai2").joinpath("data/packs.yml").read_text()
+    records = (_load_yaml(text) or {}).get("search_terms_records")
+    return [r for r in records if isinstance(r, dict)] if isinstance(records, list) else []
+
+
+def search_terms_labels(manifest: dict | None, records: list[dict] | None = None) -> list[str]:
+    """The labels that open a search terms paragraph in this Knowledge Pack.
+    Its own declaration when the manifest has one, and then nothing else: a
+    declaration that cannot be used gives no labels, so its topics are found
+    by their titles. Only a manifest that declares nothing is looked up in
+    the records, and only as the exact file a record describes: the same id,
+    the same revision and the SHA-256 that the manifest has for its index
+    since the file was made. Nothing is hashed and nothing is fetched."""
+    if not isinstance(manifest, dict):
+        return []
+    if "search_terms_labels" in manifest:
+        declared = manifest["search_terms_labels"]
+        return [] if packcontents.labels_problem(declared) else list(declared)
+    digest = (manifest.get("index") or {}).get("sha256") if isinstance(manifest.get("index"), dict) else None
+    for record in search_terms_records() if records is None else records:
+        if (record.get("id") == manifest.get("id") and record.get("revision") == revision_of(manifest)
+                and digest and record.get("index_sha256") == digest):
+            labels = record.get("search_terms_labels")
+            return [] if packcontents.labels_problem(labels) else list(labels)
+    return []
 
 
 def load_categories(lang: str | None = None) -> dict:

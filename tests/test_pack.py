@@ -1049,3 +1049,97 @@ def test_the_catalog_is_read_with_the_fast_loader_when_there_is_one(monkeypatch)
     monkeypatch.delattr(yaml, "CSafeLoader", raising=False)
     used.clear()
     assert pack.load_catalog() == plain and used == [yaml.SafeLoader]
+
+
+# ------------------------------------------------- search term labels
+
+def test_a_pack_declares_the_labels_of_its_search_terms(home, monkeypatch):
+    """Optional, in the author's own words and spelling, and inside the file, so
+    it works on a computer whose catalog has never heard of the pack. A file
+    without the field is what every earlier AI-2 wrote and installs as before."""
+    make_collection("pl", {"a.txt": ["Jak kliknąć\n\nSłowa kluczowe: menu kontekstowe, kliknięcie\n\nWskaż element."]})
+    out, plain = str(home / "pl.ai2pack"), str(home / "plain.ai2pack")
+    labels = ["Słowa kluczowe", "Search terms"]
+    m = pack.export_pack("pl", out, {"id": "pl", "title": "Polski", "search_terms_labels": labels})
+    assert m["search_terms_labels"] == labels and pack.read_manifest(out)["search_terms_labels"] == labels
+    assert pack.check_manifest(m) == []
+    older = pack.export_pack("pl", plain, {"id": "pl", "title": "Polski"})
+    assert "search_terms_labels" not in older and "search_terms_labels" not in pack.read_manifest(plain)
+    assert "search_terms_labels" not in pack.export_pack("pl", plain, {"id": "pl", "title": "P",
+                                                                      "search_terms_labels": []})
+    with zipfile.ZipFile(out) as z:
+        assert sorted(z.namelist()) == ["index.sqlite", "manifest.yml"]
+    for wrong in (["Słowa kluczowe:"], ["a", "a"], "Słowa kluczowe", [" a"], ["a\nb"]):
+        with pytest.raises(pack.PackError, match="search"):
+            pack.export_pack("pl", str(home / "wrong.ai2pack"), {"id": "pl", "title": "P", "search_terms_labels": wrong})
+        bad = str(home / "bad.ai2pack")
+        _rewrite(out, bad, manifest=lambda man: dict(man, search_terms_labels=wrong))
+        with pytest.raises(pack.PackError, match="search"):
+            pack.install_pack(bad)
+    monkeypatch.setenv("XDG_DATA_HOME", str(home / "friend"))               # another computer, no catalog entry
+    name, installed, _ = pack.install_pack(out)
+    assert pack.manifest_of(name)["search_terms_labels"] == labels
+    assert pack.search_terms_labels(pack.manifest_of(name), records=[]) == labels
+    assert pack.catalog_entry("pl") is None
+
+
+def test_labels_come_from_the_pack_or_else_from_the_record_of_that_exact_file():
+    digest = "ab" * 32
+    manifest = {"id": "first-aid", "revision": 3, "index": {"sha256": digest}}
+    record = {"id": "first-aid", "revision": 3, "index_sha256": digest, "search_terms_labels": ["Search terms"]}
+    assert pack.search_terms_labels(manifest, [record]) == ["Search terms"]
+    assert pack.search_terms_labels(manifest, []) == []
+    for other in ({"id": "first-aid-2"}, {"revision": 4}, {"index": {"sha256": "cd" * 32}}, {"index": {}}):
+        assert pack.search_terms_labels({**manifest, **other}, [record]) == []
+    assert pack.search_terms_labels({"id": "first-aid", "index": {"sha256": digest}},
+                                    [dict(record, revision=1)]) == ["Search terms"]         # no revision is 1
+    # the pack's own word wins and the two are never added up
+    assert pack.search_terms_labels(dict(manifest, search_terms_labels=["Keywords"]), [record]) == ["Keywords"]
+    # a declaration that cannot be used gives titles only, not the record
+    for wrong in (["a:"], [], "Search terms", None):
+        assert pack.search_terms_labels(dict(manifest, search_terms_labels=wrong), [record]) == []
+    assert pack.search_terms_labels(manifest, [dict(record, search_terms_labels=["a:"])]) == []
+    assert pack.search_terms_labels(None, [record]) == []
+
+
+def test_the_packaged_catalog_carries_the_records_beside_the_packs():
+    records = pack.search_terms_records()
+    assert len(records) == 14 and len({(r["id"], r["revision"]) for r in records}) == 14
+    assert {label for r in records for label in r["search_terms_labels"]} == {"Search terms", "Términos de búsqueda"}
+    assert all(set(r) == {"id", "revision", "index_sha256", "search_terms_labels"} for r in records)
+    packs = pack.load_catalog()
+    assert all("id" in p and "url" in p for p in packs) and not any("index_sha256" in p for p in packs)
+    without = {"ai2-help", "ai2-help-es", "ai2-help-de", "linux-essentials", "php-essentials",
+               "mysql-mariadb-essentials", "everyday"}
+    assert without.isdisjoint(r["id"] for r in records)
+
+
+def test_the_catalog_sync_keeps_the_records_also_when_a_pack_moves_on(home, monkeypatch):
+    sync = _tool("sync-pack-catalog")
+    source = home / "ai2-knowledge" / "catalog"
+    source.mkdir(parents=True)
+    record = {"id": "tiny", "revision": 1, "index_sha256": "ab" * 32, "search_terms_labels": ["Search terms"]}
+    (source / "categories.yml").write_text(yaml.safe_dump({"version": 1, "categories": [{"code": "01", "en": "x"}]}))
+    monkeypatch.setattr(sync, "TARGET", str(home / "packs.yml"))
+    monkeypatch.setattr(sync, "CATEGORIES_TARGET", str(home / "pack-categories.yml"))
+
+    class Done:
+        returncode = 0
+    monkeypatch.setattr(sync.subprocess, "run", lambda command, **kw: Done())
+
+    def run(catalog, *flags):
+        (source / "community.yml").write_text(yaml.safe_dump(catalog, allow_unicode=True))
+        monkeypatch.setattr(sync.sys, "argv", ["sync-pack-catalog.py", *flags, str(source / "community.yml")])
+        return sync.main()
+    first = {"version": 1, "packs": [{"id": "tiny", "revision": 1}], "search_terms_records": [record]}
+    assert run(first) == 0
+    copy = yaml.safe_load((home / "packs.yml").read_text())
+    assert copy == first and list(copy) == ["version", "packs", "search_terms_records"]
+    assert run(first, "--check") == 0
+    moved = {"version": 1, "packs": [{"id": "tiny", "revision": 2}], "search_terms_records": [record]}
+    assert run(moved, "--check") == 1 and run(moved) == 0
+    assert yaml.safe_load((home / "packs.yml").read_text()) == moved
+    assert run(dict(moved, search_terms_records=[]), "--check") == 1               # a record gone is a difference
+    assert run(dict(moved, search_terms_records="x")) == 1
+    plain = {"version": 1, "packs": [{"id": "tiny", "revision": 2}]}                # a catalog with none, as before
+    assert run(plain) == 0 and "search_terms_records" not in (home / "packs.yml").read_text()

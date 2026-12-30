@@ -50,6 +50,33 @@ def test_create_reopen_save_and_install_without_sharing_the_original(local, monk
         assert all(Path(path).name == path for path, in conn.execute("SELECT path FROM docs"))
 
 
+def test_search_term_labels_go_into_every_saved_file_and_nowhere_else(local, monkeypatch):
+    file = local / "klik.txt"
+    file.write_text("Jak kliknąć\n\nSłowa kluczowe: menu kontekstowe\n\nWskaż element.")
+    labels = ["Słowa kluczowe", "Search terms"]
+    name, details = creator.create("Pomoc", "pl", [file], "Notatki", labels=labels)
+    assert details["search_terms_labels"] == labels
+    assert creator.private_collections()[name] == details                   # reopened, they are still there
+    folder = Path(doc.index_path(name)).parent
+    assert "Słowa kluczowe" not in (folder / "notes-source.txt").read_text()
+    with doc.open_store_readonly(doc.index_path(name)) as conn:
+        assert [row[0] for row in conn.execute("SELECT text FROM chunks ORDER BY id")] == [file.read_text(), "Notatki"]
+    assert creator.save_pack(name, details, local / "usb.ai2pack")["search_terms_labels"] == labels
+    bundle = creator.prepare_community(name, details, local, "author", "MIT", "By the author.", "01.04")
+    shared = pack.read_manifest(str(next(bundle.rglob("*.ai2pack"))))
+    assert shared["search_terms_labels"] == labels == pack.read_manifest(str(local / "usb.ai2pack"))["search_terms_labels"]
+    assert "search_terms_labels" not in (bundle / "catalog-entry.yml").read_text()
+    blank, plain = creator.create("Bez", "pl", [file], "")
+    assert "search_terms_labels" not in plain
+    assert "search_terms_labels" not in creator.save_pack(blank, plain, local / "plain.ai2pack")
+    # a draft made before the field existed still saves
+    assert "search_terms_labels" not in creator.save_pack(blank, {"title": "Bez", "languages": ["pl"]}, local / "old.ai2pack")
+    for wrong in (["a", "a"], ["Słowa kluczowe:"]):
+        with pytest.raises(ValueError, match="heading"):
+            creator.create("Zle", "pl", [file], "", labels=wrong)
+    assert not any(n.startswith("zle") for n in doc.list_collections())
+
+
 def test_interrupted_index_and_duplicate_names_do_not_change_collections(local, monkeypatch):
     with pytest.raises(ValueError, match="same name"):
         creator.create("Garden", "es", [local / "first/a.txt", local / "second/a.txt"], "")

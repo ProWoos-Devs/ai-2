@@ -1079,6 +1079,64 @@ def test_the_chat_shows_the_knowledge_pack_passage_and_never_asks_the_model(big_
         server.shutdown()
 
 
+def test_search_terms_labels_preserve_gopher_topic_and_chat_passage(big_library, monkeypatch):
+    """Find in titles lets a Knowledge Pack declare the label of its search
+    terms paragraphs, in its manifest or through the record of its exact file.
+    Neither is anything to Gopher: the topic page and the passage the chat
+    quotes stay the same bytes, the terms paragraph is still in them once, the
+    index is not touched and the model is not asked."""
+    import hashlib
+    import re
+    from ai2 import pack
+    terms = "Search terms: frozen, program, not responding"
+    conn = doc.open_store(doc.index_path("everyday"))
+    doc.add_document(conn, "frozen.txt", "frozen.txt", [f"A frozen program\n\n{terms}\n\nClose the frozen program."],
+                     [vec("frozen program")], words=12, pages=[(1, 1)])
+    conn.close()
+    index = big_library / "data/ai2/doc/everyday/index.sqlite"
+    file = big_library / "data/ai2/doc/everyday/manifest.yml"
+    digest = hashlib.sha256(index.read_bytes()).hexdigest()
+    plain = dict(yaml.safe_load(file.read_text()), revision=2, index={"sha256": digest})
+    record = {"id": "everyday", "revision": 2, "index_sha256": digest, "search_terms_labels": ["Search terms"]}
+    vectors = []
+
+    def embed(model_id, text):
+        vectors.append(vec(text))
+        return vectors[-1]
+
+    def shown(manifest, records):
+        file.write_text(yaml.safe_dump(manifest), encoding="utf-8")
+        monkeypatch.setattr(pack, "search_terms_records", lambda: records)
+        asked = []
+        server = gopher.serve(embed, host="127.0.0.1", port=0,
+                              chat_reply=lambda history: asked.append(history) or iter(["Invented."]))
+        server.menus.port = server.server_address[1]
+        import threading
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            passage = talk(server, "/chat\tmy program is frozen")
+            topic = talk(server, "/topic/everyday/frozen.txt")
+            key = items(passage)[0][1].split("/")[-1]
+            saved = server.menus.chat.sessions[key][1]
+        finally:
+            server.shutdown()
+        assert asked == [] and saved["from"] == gopher.FROM_KNOWLEDGE
+        for reply in (passage, topic):
+            text = " ".join(said(reply).split())
+            assert text.count(terms) == 1 and "Close the frozen program." in text, text
+        assert ["1Read the complete topic [1]", "/topic/everyday/frozen.txt"] in [i[:2] for i in items(passage, "1")]
+        port = str(server.server_address[1])
+        return [re.sub(rf"\t{port}\r", "\tPORT\r", reply.replace(key, "KEY")) for reply in (passage, topic)], saved
+
+    before = shown(plain, [])
+    assert pack.search_terms_labels(plain, []) == []
+    declared = dict(plain, search_terms_labels=["Search terms"])
+    assert shown(declared, []) == before and pack.search_terms_labels(declared, []) == ["Search terms"]
+    assert shown(plain, [record]) == before and pack.search_terms_labels(plain, [record]) == ["Search terms"]
+    assert hashlib.sha256(index.read_bytes()).hexdigest() == digest
+    assert vectors and all(v == vectors[0] for v in vectors)
+
+
 @pytest.mark.parametrize("standing, shown", [(0.52, True), (0.45, True), (0.4499, False), (0.42, False),
                                              (0.40, False), (0.3999, False)])
 def test_a_passage_from_0_45_up_is_shown_by_itself(big_library, monkeypatch, standing, shown):

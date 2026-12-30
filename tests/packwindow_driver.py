@@ -135,6 +135,118 @@ if case == "contents":
     print("SEEN" + json.dumps(seen))
     sys.exit()
 
+if case in ("find", "labels"):
+    from ai2 import cli, packsearch
+
+    def find(kind, widget):
+        if isinstance(widget, kind):
+            return [widget]
+        return sum((find(kind, c) for c in widget.get_children()), []) if isinstance(widget, Gtk.Container) else []
+
+    def click(label):
+        assert press(label, window.page), (label, words(window.page))
+        turn(until=lambda: not window.busy)
+        turn(0.2)
+
+    def plain():
+        import re
+        return [re.sub(r"<[^>]+>", "", text) for text in words(window.page)]
+    never = []
+    cli._question_embedder = lambda *a: never.append("search model")
+    packsearch.runtime.find_model_file = lambda name: never.append("model file")
+    packwindow.packcreator.run_cli = lambda *a, **k: never.append("command")
+
+if case == "find":
+    burn = "Burn or scald from heat\n\nSearch terms: burn, scald, hot oil\n\nCool the burn."
+    t.add_pack("first-aid", {"burn.txt": [burn], "cuts.txt": ["Cuts and scrapes\n\nSearch terms: cut, blood\n\nPress."],
+                             "start-here.txt": ["Start here\n\nRead me."]},
+               "First Aid", search_terms_labels=["Search terms"])
+    t.add_pack("help-es", {"a.txt": ["Actualizar el sistema\n\nAbre Actualizaciones."]}, "Ayuda de AI-2", languages=["es"])
+    t.add_own("my-notes", "diary.txt", "hot oil diary")
+    window.home()
+    turn(0.2)
+    find(Gtk.Entry, window.page)[0].set_text("hot oil")
+    click("Find in titles")
+    seen["term"] = plain()
+    found = "Burn or scald from heat\nFirst Aid  ·  English  ·  Search term: hot oil"
+    click(found)
+    seen["topic"] = plain()
+    click("Back")
+    seen["back"] = plain()
+    seen["focus"] = window.get_focus().get_label()
+    find(Gtk.Entry, window.page)[0].set_text("Actualizar el sistema")
+    click("Find in titles")
+    seen["title"] = plain()
+    find(Gtk.Entry, window.page)[0].set_text("How do I cool a burn?")
+    click("Find in titles")
+    seen["none"] = plain()
+    window.home()
+    turn(0.2)
+    click("Open First Aid")
+    seen["contents"] = plain()
+    box = find(Gtk.Entry, window.page)[0]
+    box.set_text("blood")
+    box.activate()                                  # Enter finds in titles here
+    turn(until=lambda: not window.busy)
+    turn(0.2)
+    seen["in pack"] = plain()
+    click("Cuts and scrapes\nSearch term: blood")
+    seen["in pack topic"] = plain()
+    click("Back")
+    seen["in pack back"] = plain()
+    click("Show all topics")
+    seen["all again"] = plain()
+    box = find(Gtk.Entry, window.page)[0]
+    box.set_text("volcano")
+    click("Find in titles")
+    seen["in pack none"] = plain()
+    box = find(Gtk.Entry, window.page)[0]
+    box.set_text("")
+    box.activate()
+    turn(0.3)
+    seen["cleared"] = plain()
+    box = find(Gtk.Entry, window.page)[0]
+    box.set_text("volcano")
+    click("Find in titles")
+    click("Ask a question")
+    seen["question"] = find(Gtk.Entry, window.page)[0].get_text()
+    seen["home"] = plain()
+    seen["never"] = never
+    print("SEEN" + json.dumps(seen))
+    sys.exit()
+
+if case == "labels":
+    made = []
+    packwindow.packcreator.create = lambda *a, **k: (made.append([a[0], a[1], a[3], k.get("labels")]),
+                                                     ("pomoc", {"title": "Pomoc", "languages": ["pl"]}))[1]
+    packwindow.PackWindow.confirm_model = lambda self, model, prompt, always=False: True
+    packwindow.detect = lambda: type("Hardware", (), {"ram_mib": 64000})()
+    window.editor()
+    turn(0.2)
+    seen["editor"] = plain()
+    title, language = find(Gtk.Entry, window.page)[:2]
+    labels, notes = find(Gtk.TextView, window.page)
+    title.set_text("Pomoc")
+    language.set_text("pl")
+    notes.get_buffer().set_text("Jak kliknąć")
+
+    def create(text):
+        labels.get_buffer().set_text(text)
+        assert press("Create", window.page)
+        turn(0.1)
+        turn(until=lambda: not window.busy)
+        turn(0.2)
+    for wrong in ("Słowa kluczowe\nSłowa kluczowe", "Słowa kluczowe:"):
+        create(wrong)
+        seen["wrong " + wrong[-1]] = [plain(), window.get_focus() is labels,
+                                      labels.get_buffer().get_text(*labels.get_buffer().get_bounds(), True)]
+    seen["made after wrong"] = list(made)
+    create("  Słowa kluczowe \n\nSearch terms\n")
+    seen["made"] = made
+    seen["never"] = never
+    print("SEEN" + json.dumps(seen))
+    sys.exit()
+
 if case == "home":
     t.add_pack("first-aid", {"a.txt": ["A"]}, "First Aid", languages=["en"])
     t.add_pack("real8-finanzas-es", {"a.txt": ["A"]}, "Finanzas", languages=["es"])

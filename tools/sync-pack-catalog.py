@@ -59,6 +59,9 @@ HEADER = """# Knowledge Packs AI-2 can install by name (`ai-2 knowledge install 
 """
 
 
+RECORDS = "search_terms_records"
+
+
 def read(where: str) -> str:
     if where.startswith("https://"):
         with urllib.request.urlopen(where, timeout=30) as r:
@@ -117,7 +120,17 @@ def packs_step(text: str, check: bool) -> int:
     if data.get("version") != 1 or not packs:
         print("error: that is not a version 1 catalog with packs in it")
         return 1
-    body = yaml.safe_dump({"version": 1, "packs": packs}, allow_unicode=True, sort_keys=False, width=120)
+    # The records of search terms in files published before a manifest could declare
+    # them go along as they are, in a list of their own: they describe exact files, so
+    # they stay when a Knowledge Pack moves on to a newer revision.
+    copy = {"version": 1, "packs": packs}
+    records = data.get(RECORDS)
+    if records:
+        if not isinstance(records, list) or not all(isinstance(r, dict) for r in records):
+            print(f"error: {RECORDS} in that catalog is not a list of records")
+            return 1
+        copy[RECORDS] = records
+    body = yaml.safe_dump(copy, allow_unicode=True, sort_keys=False, width=120)
     if check:
         here = open(TARGET, encoding="utf-8").read()
         if here == HEADER + body:
@@ -129,6 +142,8 @@ def packs_step(text: str, check: bool) -> int:
             print(f"  the catalog has {pid}, this copy does not")
         for pid in sorted(set(mine) - set(theirs)):
             print(f"  this copy has {pid}, the catalog does not")
+        if ((yaml.safe_load(here) or {}).get(RECORDS) or []) != (records or []):
+            print(f"  the {RECORDS} differ")
         for pid in sorted(set(mine) & set(theirs)):
             if mine[pid] != theirs[pid]:
                 print(f"  {pid} differs (revision here {mine[pid].get('revision')}, "
@@ -137,6 +152,7 @@ def packs_step(text: str, check: bool) -> int:
         return 1
     open(TARGET, "w", encoding="utf-8").write(HEADER + body)
     print(f"{TARGET}: {len(packs)} pack(s): " + ", ".join(p["id"] for p in packs))
+    print(f"{TARGET}: {len(records or [])} record(s) of search terms in published files")
     return 0
 
 

@@ -16,7 +16,7 @@ import unicodedata
 
 import yaml
 
-from . import __version__, doc, pack, runtime
+from . import __version__, doc, pack, packcontents, runtime
 from .i18n import tr
 from .models import embedding_models
 
@@ -118,8 +118,13 @@ def private_collections():
     return result
 
 
-def create(title, language, paths, notes, report=None, started=None, progress=None):
-    title = title.strip()
+def create(title, language, paths, notes, report=None, started=None, progress=None, labels=()):
+    """`labels` are the headings of the author's search terms paragraphs, as the author
+    spells them. They go into the details and from there into the manifest of every file
+    saved from this collection, and nowhere else: not into the notes or the index."""
+    title, labels = title.strip(), list(labels)
+    if labels and packcontents.labels_problem(labels):
+        raise ValueError(tr("Enter each heading only once and leave out the colon."))
     paths = [Path(p).absolute() for p in paths]
     if not title or not (paths or notes.strip()):
         raise ValueError(tr("Enter a title and add a document or some notes."))
@@ -161,6 +166,8 @@ def create(title, language, paths, notes, report=None, started=None, progress=No
         collection = staging / "ai2/doc/draft"
         collection.chmod(0o700)
         details = {"title": title, "languages": [language]}
+        if labels:
+            details["search_terms_labels"] = labels
         (collection / DETAILS).write_text(json.dumps(details, ensure_ascii=False), encoding="utf-8")
         if note_path:
             note_path.rename(collection / "notes-source.txt")

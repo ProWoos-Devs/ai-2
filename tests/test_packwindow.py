@@ -49,7 +49,7 @@ def test_installed_packs_open_without_search_and_back_restores_the_list(tmp_path
     seen = drive("contents", tmp_path)
     assert seen["home"].count("Open") == 12 and seen["home"].count("Remove") == 9
     shown = [re.sub(r"<[^>]+>", "", words) for words in seen["contents"]]       # headings carry their markup
-    assert shown == ["Back", "Ayuda de AI-2", "Español", "Contents", "Inicio",
+    assert shown == ["Back", "Ayuda de AI-2", "Español", "Contents", "Find in titles", "Inicio",
                      *(f"Capítulo {i:02}" for i in range(32)), "Acerca de"]
     assert all(text in seen["topic"] for text in
                ("Primero.", "Último.", "https://example.org/about", "Made by somebody.", "MIT", "2026-12-01"))
@@ -58,6 +58,42 @@ def test_installed_packs_open_without_search_and_back_restores_the_list(tmp_path
     assert seen["focused pack"] == "Open Ayuda de AI-2" and seen["back"].count("Open") == 1
     assert "Ayuda de AI-2" in seen["remove"]
     assert "This pack has changed. Open it again." in seen["changed"] and "Acerca de" not in seen["changed"]
+
+
+def test_find_in_titles_needs_no_search_model_and_opens_nothing_by_itself(tmp_path):
+    seen = drive("find", tmp_path)
+    found = "Burn or scald from heat\nFirst Aid  ·  English  ·  Search term: hot oil"
+    assert found in seen["term"] and "Find in titles" in seen["term"] and "Cool the burn." not in seen["term"]
+    assert "Also searches terms supplied by the author." in seen["term"]
+    assert not any("diary" in text for text in seen["term"])                       # never a document of one's own
+    assert "Cool the burn." in seen["topic"] and "Search terms: burn, scald, hot oil" in seen["topic"]
+    assert found in seen["back"] and seen["focus"] == found
+    assert "Actualizar el sistema\nAyuda de AI-2  ·  Español" in seen["title"]
+    assert "No matching titles or search terms." in seen["none"] and "Search" in seen["none"]
+    assert seen["contents"][-3:] == ["Start here", "Burn or scald from heat", "Cuts and scrapes"]
+    assert "Cuts and scrapes\nSearch term: blood" in seen["in pack"]
+    assert "Burn or scald from heat" not in seen["in pack"] and "Show all topics" in seen["in pack"]
+    assert "Press." in seen["in pack topic"] and seen["in pack back"] == seen["in pack"]
+    assert seen["all again"] == seen["contents"] == seen["cleared"]
+    assert "No matching titles or search terms." in seen["in pack none"] and "Ask a question" in seen["in pack none"]
+    assert seen["question"] == "volcano" and "Installed Knowledge Packs" in seen["home"]
+    assert seen["never"] == []
+
+
+def test_the_creator_takes_the_authors_search_term_labels(tmp_path):
+    seen = drive("labels", tmp_path)
+    hint = "Copy each heading exactly as it appears in your topics, without the colon. Use one line per heading."
+    error = "Enter each heading only once and leave out the colon."
+    assert "Search term labels (optional)" in seen["editor"] and hint in seen["editor"] and error not in seen["editor"]
+    position = seen["editor"].index
+    assert position("Document language (or enter a language code)") < position("Search term labels (optional)") \
+        < position("Paste notes (optional)")
+    for key, kept in (("wrong e", "Słowa kluczowe\nSłowa kluczowe"), ("wrong :", "Słowa kluczowe:")):
+        shown, focused, text = seen[key]
+        assert error in shown and focused and text == kept
+    assert seen["made after wrong"] == []
+    assert seen["made"] == [["Pomoc", "pl", "Jak kliknąć", ["Słowa kluczowe", "Search terms"]]]
+    assert seen["never"] == []
 
 
 def test_a_question_is_searched_in_the_window(tmp_path):

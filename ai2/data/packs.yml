@@ -530,3 +530,74 @@ packs:
   - '18.04'
   - '18.08'
   audience: general
+search_terms_records:
+- id: first-aid
+  revision: 3
+  index_sha256: eb19c1600ba3488e3571f6a8c63c31c00ec68379fe80022fcdaac07e1d7b0ab4
+  search_terms_labels:
+  - Search terms
+- id: water-sanitation
+  revision: 3
+  index_sha256: fdc86fed25aab6ec8c79ba24eddc2c55dccee09ee7cb9f4b989ed8bf47c2bfca
+  search_terms_labels:
+  - Search terms
+- id: basic-math
+  revision: 1
+  index_sha256: 51f559b8240577dfdcce9298688cbb61e9780a68fd9d5bff06b3d7d7432488e5
+  search_terms_labels:
+  - Search terms
+- id: basic-physics
+  revision: 1
+  index_sha256: d9aa4843e6366b968124bbe9952aea4a28f57a1de39f98158ea4556bc60cd8ca
+  search_terms_labels:
+  - Search terms
+- id: health-hygiene
+  revision: 2
+  index_sha256: 14412c0ca63cac2b474bc8e771cab9821609a4879e3ee7ea818ffba9d74c77c3
+  search_terms_labels:
+  - Search terms
+- id: living-things
+  revision: 1
+  index_sha256: 16a6b4f5f1bb6e1265dee9f9a4db4af6065442eaec36f8d770133f421e194d7a
+  search_terms_labels:
+  - Search terms
+- id: real8-finanzas-es
+  revision: 1
+  index_sha256: 5313e29e01df3f50708999cbcd7d3182d9761ee2cb764f9de2ac3f365aa9f8a0
+  search_terms_labels:
+  - Términos de búsqueda
+- id: real8-stellar-es
+  revision: 1
+  index_sha256: dbdd660fb996b3b0de51b62fb78d926c41a54e391fe7da3dba24724d3e9bfa01
+  search_terms_labels:
+  - Términos de búsqueda
+- id: historia-hispanica-mitos-es
+  revision: 1
+  index_sha256: 2969794ae2afe4757e111ab5132cb0693339f302c222f3ea698b77b66d965c5a
+  search_terms_labels:
+  - Términos de búsqueda
+- id: using-a-computer
+  revision: 1
+  index_sha256: 080b4751ae81242d650279e7e08b998548a330fed1d3d4d0aa70b36b2f146e35
+  search_terms_labels:
+  - Search terms
+- id: looking-after-a-laptop
+  revision: 1
+  index_sha256: a14977f9e7445fbc2bf89a403f11fe1d4160c466854409a2d9b4149091953c35
+  search_terms_labels:
+  - Search terms
+- id: camino-del-cid-vivar-burgos
+  revision: 2
+  index_sha256: a7c3877fc2184aa8e8bff43d3512b858b4661a3d5347fa4254c0ea75d7f560c0
+  search_terms_labels:
+  - Search terms
+- id: food-without-power
+  revision: 3
+  index_sha256: 9288974ee3360d82770e74ff993ea09f88d21d883e3318a30e55b0a977ad1715
+  search_terms_labels:
+  - Search terms
+- id: staying-warm-safely
+  revision: 2
+  index_sha256: ae53e5a6c364d1d002849bf20206f9e45fde66a7bf71b1e670ec988e113b80c1
+  search_terms_labels:
+  - Search terms

@@ -262,3 +262,130 @@ def test_open_handles_empty_damaged_and_removed_packs(packs):  # noqa: F811
     source = packsearch.contents(installed("everyday"), webshare.stamp("everyday"))
     shutil.rmtree(index("everyday").parent)
     assert packsearch.topic(source, "spain.txt") is None and not index("everyday").exists()
+
+
+# ------------------------------------------------------- Find in titles
+
+DIGEST = "ab" * 32
+BURN = "Burn or scald from heat\n\nSearch terms: burn, scald, hot oil, steam burn\n\nCool the burn with running water."
+
+
+def found(query, **choice):
+    result = packsearch.find_titles(query, Choice(**choice))
+    return [(m.rank, m.row.pack, m.row.title, m.term) for m in result.matches], result
+
+
+@pytest.fixture
+def library(packs, monkeypatch):  # noqa: F811
+    """Spanish and German Help with titles only, and First Aid with search terms that only
+    the record of its exact file makes known. No search model anywhere."""
+    add_pack("ai2-help-es", {"actualizar.txt": ["Actualizar el sistema\n\nAbre Actualizaciones."],
+                             "instalar.txt": ["Installation\n\nArranca desde la memoria USB."]},
+             "Ayuda de AI-2", languages=["es"])
+    add_pack("ai2-help-de", {"aktualisieren.txt": ["Das System aktualisieren\n\nÖffne Aktualisierungen."],
+                             "wlan.txt": ["WLAN nach der Installation\n\nVerbinde dich."],
+                             "installation.txt": ["Installation\n\nStarte vom USB-Stick."]},
+             "AI-2 Hilfe", languages=["de"])
+    add_pack("first-aid", {"burn.txt": [BURN], "nicaragua.txt": ["Nicaragua\n\nA country."],
+                           "agua.txt": ["Agua limpia\n\nHervir."]},
+             "First Aid", revision=3, index={"sha256": DIGEST})
+    monkeypatch.setattr(packsearch.pack, "search_terms_records", lambda: [
+        {"id": "first-aid", "revision": 3, "index_sha256": DIGEST, "search_terms_labels": ["Search terms"]}])
+    monkeypatch.setattr(cli, "_question_embedder", lambda *a: pytest.fail("Find in titles asked a search model"))
+    monkeypatch.setattr(packsearch.runtime, "find_model_file", lambda name: pytest.fail("looked for a model"))
+    monkeypatch.setattr(packsearch.packcreator, "run_cli", lambda *a, **k: pytest.fail("ran a command"))
+    return packs
+
+
+def test_titles_are_found_with_no_search_model_and_nothing_is_changed(library):
+    before = files(library)
+    assert found("Actualizar el sistema")[0] == [(0, "Ayuda de AI-2", "Actualizar el sistema", None)]
+    assert found("das system AKTUALISIEREN")[0] == [(0, "AI-2 Hilfe", "Das System aktualisieren", None)]
+    assert found("Installation")[0] == [(0, "AI-2 Hilfe", "Installation", None),
+                                        (0, "Ayuda de AI-2", "Installation", None),
+                                        (1, "AI-2 Hilfe", "WLAN nach der Installation", None)]
+    assert found("agua")[0] == [(1, "First Aid", "Agua limpia", None)]             # never Nicaragua
+    assert found("How do I cool a burn?")[0] == [] and found("?")[0] == []
+    assert files(library) == before
+
+
+def test_the_filters_narrow_and_are_never_widened(library):
+    assert found("Installation", language="de")[0] == [(0, "AI-2 Hilfe", "Installation", None),
+                                                       (1, "AI-2 Hilfe", "WLAN nach der Installation", None)]
+    assert found("Installation", language="pl")[0] == []
+    assert found("Actualizar el sistema", language="de")[0] == []
+
+
+def test_a_search_term_is_found_through_the_record_of_that_exact_file(library, monkeypatch):
+    matches, result = found("hot oil")
+    assert matches == [(2, "First Aid", "Burn or scald from heat", "hot oil")]
+    hit = packsearch.topic(result.sources[result.matches[0].row.key], "burn.txt")      # the reader chooses it
+    assert hit["topic"][0] == "Search terms: burn, scald, hot oil, steam burn"         # still in the topic
+    record = packsearch.pack.search_terms_records()[0]
+    for other in ({"id": "first-aid-2"}, {"revision": 2}, {"index_sha256": "cd" * 32}):
+        monkeypatch.setattr(packsearch.pack, "search_terms_records", lambda: [{**record, **other}])
+        assert found("hot oil")[0] == []
+        assert found("Burn or scald from heat")[0] == [(0, "First Aid", "Burn or scald from heat", None)]
+    monkeypatch.setattr(packsearch.pack, "search_terms_records", lambda: [])
+    assert found("hot oil")[0] == []
+
+
+def test_a_pack_from_a_usb_stick_brings_its_own_labels(library, monkeypatch):
+    monkeypatch.setattr(packsearch.pack, "search_terms_records", lambda: [])
+    add_pack("pomoc", {"klik.txt": ["Jak kliknąć prawym przyciskiem myszy\n\n"
+                                    "Słowa kluczowe: menu kontekstowe, drugi przycisk myszy, kliknięcie\n\nWskaż."],
+                       "kraj.txt": ["Polska\n\nStolica: Warszawa, miasto nad Wisłą\n\nTekst."]},
+             "Pomoc", languages=["pl"], search_terms_labels=["Słowa kluczowe", "Keywords"])
+    assert packsearch.pack.catalog_entry("pomoc") is None
+    assert found("menu kontekstowe")[0] == [(2, "Pomoc", "Jak kliknąć prawym przyciskiem myszy", "menu kontekstowe")]
+    assert found("Warszawa")[0] == []                   # an ordinary paragraph with a colon is not a list of terms
+    assert found("drugi kliknięcie")[0] == []           # not words of two terms
+
+
+def test_the_packs_own_labels_win_over_a_record_and_a_bad_declaration_leaves_titles(library):
+    replace("first-aid", {"burn.txt": [BURN]}, "First Aid", revision=3, index={"sha256": DIGEST},
+            search_terms_labels=["Keywords"])
+    assert found("hot oil")[0] == [] and found("burn or scald from heat")[0][0][0] == 0
+    shutil.rmtree(index("first-aid").parent.with_name(".old-first-aid"))
+    replace("first-aid", {"burn.txt": [BURN]}, "First Aid", revision=3, index={"sha256": DIGEST},
+            search_terms_labels=["Search terms:"])
+    assert found("hot oil")[0] == [] and found("burn or scald from heat")[0][0][0] == 0
+
+
+def test_terms_that_run_over_two_parts_are_read_whole_and_a_cut_one_is_dropped(library, monkeypatch):
+    label = "Términos de búsqueda"
+    parts = ["Mitos de la Inquisición\n\n" + label + ": inquisición, tribunal del santo oficio, leyenda negra de la",
+             "santo oficio, leyenda negra de la Inquisición, autos de fe\n\nRESPUESTA CORTA\n\nNo fue así."]
+    add_pack("mitos", {"inquisicion.txt": parts, "largo.txt": ["Sin fin\n\n" + label + ": uno, dos, tres cuatro"] +
+                       [f"tres cuatro {n} cinco" for n in range(12)]},
+             "Mitos", languages=["es"], search_terms_labels=[label])
+    assert found("leyenda negra de la Inquisición")[0] == [
+        (2, "Mitos", "Mitos de la Inquisición", "leyenda negra de la Inquisición")]
+    assert found("autos de fe")[0][0][3] == "autos de fe"
+    source = packsearch.contents(installed("mitos"), webshare.stamp("mitos"))
+    terms = {row.document: row.terms for row in source.rows}
+    assert "leyenda negra de la" not in terms["inquisicion.txt"]
+    assert terms["largo.txt"][:2] == ("uno", "dos") and len(terms["largo.txt"]) < 12        # bounded, last one dropped
+    opened = []
+    original = doc.open_store_readonly
+    monkeypatch.setattr(doc, "open_store_readonly", lambda path: opened.append(path) or original(path))
+    assert packsearch.find_in("tribunal", [source]).matches and opened == []               # kept for this view
+
+
+def test_only_published_topics_are_looked_at(library):
+    own_over("first-aid", "burn.txt", "Secret plan\n\nSearch terms: hot oil")
+    add_own("first-aid", "diary.txt", "Dear diary")
+    add_own("my-notes", "installation.txt", "Installation")
+    assert found("hot oil")[0] == [] and found("secret plan")[0] == [] and found("diary")[0] == []
+    assert [m[1] for m in found("Installation")[0]] == ["AI-2 Hilfe", "Ayuda de AI-2", "AI-2 Hilfe"]
+    assert found("agua")[0] == [(1, "First Aid", "Agua limpia", None)]             # its published part stays
+
+
+def test_a_pack_that_cannot_be_read_is_named_and_the_others_are_still_found(library, monkeypatch):
+    index("ai2-help-es").write_bytes(b"broken" * 99)
+    matches, result = found("Installation")
+    assert [m[1] for m in matches] == ["AI-2 Hilfe", "AI-2 Hilfe"] and result.unread == ["Ayuda de AI-2"]
+    source = packsearch.contents(installed("first-aid"), webshare.stamp("first-aid"))
+    replace("first-aid", {"burn.txt": ["Other"]}, "First Aid")
+    late = packsearch.find_in("burn", [source])
+    assert late.matches == [] and late.unread == ["First Aid"]

@@ -9,13 +9,14 @@ from contextlib import closing
 import functools
 import sqlite3
 
-from . import doc, knowledgesearch, pack, packcreator, runtime, webshare
+from . import doc, knowledgesearch, pack, packcontents, packcreator, runtime, webshare
 from .i18n import tr
 
 OWN = "own"                 # the category of what does not come from a Knowledge Pack
 MODELS = 180                # seconds a search model gets to start
 TRIES = 3                   # searches when a Knowledge Pack is replaced during one
 PUBLISHED, ADDED = "IS", "IS NOT"       # how the path of a document compares with its name
+TERM_PARTS = 8              # parts of a topic read at most for its search terms paragraph
 
 
 class Source:
@@ -57,6 +58,41 @@ class Source:
                                 "ON chunks.doc_id = docs.id AND chunks.ord = 0").fetchall()
         # A file of one's own is known by its name; its first line can be anything.
         return {d: knowledgesearch.topic_title(text, d, webshare.TITLE) if self.manifest else d for d, text in rows}
+
+    @functools.cached_property
+    def rows(self) -> list[packcontents.Row]:
+        """Its topics as Find in titles looks at them: the title shown, the
+        whole first line, and the search terms its author wrote, under the
+        labels this Knowledge Pack declares (pack.search_terms_labels). Text
+        only: no vector is read. The terms paragraph follows the title, so two
+        parts hold it nearly always; a longer one is read on, up to
+        TERM_PARTS, and what is still unfinished then loses its last term."""
+        labels = pack.search_terms_labels(self.manifest)
+        rows = []
+        with closing(self.open()) as conn:
+            for doc_id, name, total in conn.execute(
+                    "SELECT docs.id, docs.name, (SELECT COUNT(*) FROM chunks WHERE chunks.doc_id = docs.id) "
+                    "FROM docs").fetchall():
+                def parts(first, last):
+                    return [row[0] or "" for row in conn.execute(
+                        "SELECT text FROM chunks WHERE doc_id = ? AND ord >= ? AND ord < ? ORDER BY ord",
+                        (doc_id, first, last))]
+                read = parts(0, 2 if labels else 1)
+                first = next((" ".join(line.split()) for line in "".join(read[:1]).split("\n") if line.strip()), "")
+                terms = []
+                while labels and read:
+                    paragraphs = doc.join_paragraphs(read)
+                    finished = len(paragraphs) > 2 or len(read) >= total
+                    terms = packcontents.terms(paragraphs, labels, finished)
+                    labeled = len(paragraphs) < 2 or any(paragraphs[1].startswith(x + ":") for x in labels)
+                    more = parts(len(read), len(read) + 1) if labeled and not finished and len(read) < TERM_PARTS \
+                        else []
+                    if not more:
+                        break
+                    read += more
+                rows.append(packcontents.Row(self.name, self.title, name, self.titles.get(name, name), first,
+                                             tuple(terms)))
+        return rows
 
     def read(self, document: str) -> list[str]:
         """The paragraphs of a document, without the title it begins with."""
@@ -104,6 +140,47 @@ def topic(source: Source, document: str) -> dict | None:
         return None
     return {"pack": source, "title": source.titles[document], "document": document, "topic": paragraphs,
             "url": pack.source_url(source.manifest, document)}
+
+
+class Found:
+    """What Find in titles found: the topics, best first, each with the
+    Knowledge Pack it is read from, and the titles of the Knowledge Packs
+    that could not be read or were replaced meanwhile."""
+
+    def __init__(self, matches: list[packcontents.Match], sources: dict[str, Source], unread: list[str]):
+        self.matches, self.sources, self.unread = matches, sources, unread
+
+
+def find_titles(query: str, choice: webshare.Choice) -> Found:
+    """Find in titles across the installed Knowledge Packs of this language
+    and category: their published topics, never documents of one's own. No
+    search model, no server, nothing written and nothing fetched. A choice
+    that leaves no Knowledge Pack finds nothing; it is never widened."""
+    sources, unread = [], []
+    for entry in choice.of(webshare.installed()):
+        source = contents(entry, webshare.stamp(entry.name))
+        if source is None:
+            unread.append(entry.title)
+        else:
+            sources.append(source)
+    return find_in(query, sources, unread)
+
+
+def find_in(query: str, sources: list[Source], unread: list[str] | None = None) -> Found:
+    """The same in the Knowledge Packs already open, such as the one whose
+    contents are on the screen."""
+    rows, usable, unread = [], {}, list(unread or [])
+    for source in sources:
+        try:
+            found = source.rows
+            if source.changed():
+                raise ValueError("replaced")
+        except doc.DAMAGED:
+            unread.append(source.title)
+            continue
+        rows += found
+        usable[source.name] = source
+    return Found(packcontents.find(query, rows), usable, unread)
 
 
 class Sources:
