@@ -186,6 +186,32 @@ def test_the_models_asked_for_are_those_of_what_is_there_now(ask, monkeypatch):
     assert packsearch.missing_models(Choice(language="de")) == []
 
 
+def test_before_a_search_it_is_known_what_can_be_searched_and_what_read(ask, monkeypatch):
+    """Looked up from what is installed, with nothing started: the window asks
+    about a download, and offers reading, from this alone."""
+    monkeypatch.setattr(cli, "_question_embedder", lambda *a: pytest.fail("a search model was asked for"))
+    here = set()
+    files = {m["file"]: m["id"] for m in packsearch.pack.embedding_models()}
+    monkeypatch.setattr(packsearch.runtime, "find_model_file", lambda name: "/m" if files[name] in here else None)
+    conn = doc.open_store(index("first-aid"))
+    doc.set_store_model(conn, "nomic-embed-text-v2-moe", 8)
+    conn.close()
+    ready = packsearch.before_search(Choice())
+    assert sorted(m["id"] for m in ready.missing) == ["nomic-embed-text-v1.5", "nomic-embed-text-v2-moe"]
+    assert not ready.searchable and ready.readable
+    here.add("nomic-embed-text-v1.5")                       # the others can be searched meanwhile
+    ready = packsearch.before_search(Choice())
+    assert [m["id"] for m in ready.missing] == ["nomic-embed-text-v2-moe"] and ready.searchable and ready.readable
+    # Documents of one's own are searched, but have no topics to read by title, and nothing stands in for them.
+    own = packsearch.before_search(Choice(category=packsearch.OWN))
+    assert own.missing == [] and own.searchable and not own.readable
+    here.clear()
+    own = packsearch.before_search(Choice(category=packsearch.OWN))
+    assert [m["id"] for m in own.missing] == ["nomic-embed-text-v1.5"] and not own.searchable and not own.readable
+    nothing = packsearch.before_search(Choice(language="de"))
+    assert nothing == packsearch.Ready([], False, False)
+
+
 def installed(name):
     return next(entry for entry in webshare.installed() if entry.name == name)
 

@@ -23,6 +23,8 @@ LOOK_EVERY = 5      # seconds between looks at what is shared and at the network
 
 BACK = "go-previous-symbolic"
 LANGUAGE_BUTTONS = 4    # with more languages than this a list to choose from, so that it fits the window
+SLOW = 4                # seconds of searching until the window says that the topics can be read meanwhile
+READ, DOWNLOAD, AVAILABLE, CANCEL = "read", "download", "available", "cancel"   # answers about a missing search model
 
 
 def icon(name, size=Gtk.IconSize.BUTTON):
@@ -83,6 +85,10 @@ class PackWindow(Gtk.Window):
         self.bar = Gtk.ProgressBar()
         self.bar.set_no_show_all(True)
         outer.pack_start(self.bar, False, False, 0)
+        # Outside the page, which waits disabled while a question is searched: reading needs no search model.
+        self.read_button = button(tr("Read now"), lambda: self.read_action(), "view-list-symbolic")
+        self.read_button.set_no_show_all(True)
+        outer.pack_start(self.read_button, False, False, 0)
         self.cancel_button = button(tr("Cancel"), self.cancel)
         outer.pack_start(self.cancel_button, False, False, 0)
         self.cancel_button.set_no_show_all(True)
@@ -92,6 +98,11 @@ class PackWindow(Gtk.Window):
         outer.pack_start(self.stop_button, False, False, 0)
         self.busy = self.cancelled = self.close_after = self.pulsing = False
         self.process = None
+        self.lookup = 0                     # the number of the last question searched, see search()
+        self.waiting = None                 # that number while the page waits for its passages
+        self.lookups = 0                    # searches still at work, also those nobody waits for any more
+        self.one_search = threading.Lock()  # one after the other: two would start the search model twice
+        self.read_action = lambda: None
         self.language_pick = None                       # the search's list of languages
         self.refused = set()                            # search models not wanted, asked once per window
         self.returning = None               # what waits to scroll a page back to its place
@@ -104,6 +115,8 @@ class PackWindow(Gtk.Window):
         self.show_all()
 
     def clear(self, heading, shown=False):
+        if self.waiting:
+            self.end_wait()                 # another page: the search may end, it no longer shows anything
         if self.returning:
             self.page.disconnect(self.returning)
             self.returning = None
@@ -203,15 +216,17 @@ class PackWindow(Gtk.Window):
             self.wifi.cancel()
         if self.wifi and not self.busy:
             self.job(tr("Ending the Wi-Fi network…"), self.wifi.stop, lambda _: None)
-        if self.busy:
+        if self.busy or self.lookups:
             self.close_after = True
-            if self.cancel_button.get_visible():
+            if self.busy and self.cancel_button.get_visible():
                 self.cancel()
-        return self.busy
+        return self.busy or bool(self.lookups)
 
     def job(self, status, work, finished, cancellable=False, bar=False, closed=None):
         """`closed` gets the result instead of `finished` when the window was closed meanwhile.
         When it returns True there is more to do first, and it sees to the closing."""
+        if self.waiting:
+            self.end_wait()
         self.busy, self.cancelled, self.process = True, False, None
         self.page.set_sensitive(False)
         self.status.set_text(status)
@@ -230,8 +245,8 @@ class PackWindow(Gtk.Window):
             self.pulsing = False
             self.bar.hide()
             if self.close_after:
-                if not (closed and not error and closed(result)):
-                    self.destroy()
+                if not (closed and not error and closed(result)) and not self.lookups:
+                    self.destroy()          # a search still at work closes the window when it ends
             elif error:
                 self.status.set_text(tr("Canceled.") if self.cancelled else tr("Please check the details and try again."))
                 if not self.cancelled:
@@ -430,41 +445,194 @@ class PackWindow(Gtk.Window):
         self.language_pick = picks.get("language")
         return question
 
-    def search(self, question, choice):
-        def ask(missing):
-            wanted = [m for m in missing if m["id"] not in self.refused]
+    def search(self, question, choice, pull=False):
+        """The closest passages, as an operation of its own: the page waits disabled, but
+        Read now below it stays usable from the start, and so does every other page after it.
+        What a search brings when its page no longer waits is dropped. `pull` downloads the
+        search models that are missing without asking, for the button that says so."""
+        self.lookup += 1
+        op = self.waiting = self.lookup
+        self.page.set_sensitive(False)
+        self.status.set_text(tr("Searching…"))
+        self.bar.set_fraction(0)
+        self.bar.show()
+        self.pulsing = True
+        GLib.timeout_add(150, self.pulse)
+        self.read_action = lambda: self.read_now(question, choice)
+        without = tr("You can read the topics without the search model.")
+
+        def unavailable(missing, error="", note="", retry=None):
+            self.results(question, choice, webshare.Answer([], [], failed=True), missing, note, retry)
+            self.status.set_text(error[:260])
+
+        def looked(ready, error):
+            if error:
+                return unavailable([], error)
+            self.read_button.set_visible(ready.readable)
+            wanted = [m for m in ready.missing if m["id"] not in self.refused]
+            if pull and ready.missing:
+                return fetch(ready, ready.missing)
             if wanted:
-                size = sum(m["file_mb"] for m in wanted)
-                if self.message(tr("The search model needs a one-time download of {size} MB.").format(size=size),
-                                confirm=True):
-                    self.job(tr("Downloading the search model…"), lambda: [
-                        packcreator.run_cli(["model", "pull", m["id"]], report=self.progress) for m in wanted],
-                        lambda _: find(), bar=True)
-                    return
-                self.refused.update(m["id"] for m in wanted)
-            find()
+                answer = self.model_choice(sum(m["file_mb"] for m in wanted), ready.readable, ready.searchable)
+                if self.waiting != op:
+                    return None
+                if answer == DOWNLOAD:
+                    return fetch(ready, wanted)
+                self.refused.update(m["id"] for m in wanted)        # asked once per window
+                if answer == READ:
+                    return self.read_now(question, choice, without, True)
+                if answer != AVAILABLE:
+                    return self.end_wait()                          # the page as it was, with the question in it
+            if ready.missing and not ready.searchable:              # declined earlier, and nothing else to search
+                if not ready.readable:
+                    return unavailable(ready.missing)
+                return self.read_now(question, choice, without, True)
+            return find(ready.missing)
 
-        def find():
-            self.job(tr("Searching…"), lambda: packsearch.search(question, choice),
-                     lambda answer: self.results(question, choice, answer), bar=True)
-        self.job(tr("Searching…"), lambda: packsearch.missing_models(choice), ask)
+        def fetch(ready, models):
+            self.status.set_text(tr("Downloading the search model…"))
 
-    def find_titles(self, query, choice):
+            def report(line):
+                GLib.idle_add(lambda: self.waiting == op and self.status.set_text(line[:260]))
+
+            def work():
+                with self.one_search:
+                    for model in models if self.waiting == op else ():
+                        if runtime.find_model_file(model["file"]) is None:
+                            packcreator.run_cli(["model", "pull", model["id"]], report=report)
+
+            def done(_, error):
+                if error:
+                    return unavailable(ready.missing, error, tr("The download failed. You can still read the topics.")
+                                       if ready.readable else "", lambda: self.search(question, choice, True))
+                return find([m for m in ready.missing if runtime.find_model_file(m["file"]) is None])
+            self.lookup_work(op, work, done)
+
+        def find(missing):
+            self.status.set_text(tr("Searching…"))
+
+            def slow():
+                if self.waiting == op and self.read_button.get_visible():
+                    self.status.set_text(tr("Search is still running. You can read now."))
+                return False
+            GLib.timeout_add_seconds(SLOW, slow)
+
+            def work():
+                with self.one_search:                   # behind a search that nobody waits for any more
+                    return packsearch.search(question, choice) if self.waiting == op else None
+
+            def done(answer, error):
+                if error:
+                    return unavailable(missing, error)
+                return self.results(question, choice, answer, missing)
+            self.lookup_work(op, work, done)
+        self.lookup_work(op, lambda: packsearch.before_search(choice), looked)
+
+    def lookup_work(self, op, work, done):
+        """`work` in a thread. `done(result, error)` follows only while the page of search
+        number `op` still waits for it: after Read now, another page or another search, what
+        comes late changes nothing. A window closed meanwhile goes when the last one ends."""
+        self.lookups += 1
+
+        def complete(result, error):
+            self.lookups -= 1
+            if self.close_after:
+                if not self.busy and not self.lookups:
+                    self.destroy()
+            elif self.waiting == op:
+                done(result, error)
+            return False
+
+        def worker():
+            try:
+                result = work()
+            except Exception as exc:
+                details = exc.stderr if isinstance(exc, subprocess.CalledProcessError) else str(exc)
+                GLib.idle_add(complete, None, details or str(exc) or type(exc).__name__)
+            else:
+                GLib.idle_add(complete, result, None)
+        threading.Thread(target=worker, daemon=True).start()
+
+    def end_wait(self):
+        """The page is the person's again. A search still at work is left to end by itself."""
+        self.waiting = None
+        self.page.set_sensitive(True)
+        self.pulsing = False
+        self.bar.hide()
+        self.read_button.hide()
+        self.status.set_text("")
+
+    def model_dialog(self, size, readable, searchable):
+        """What to do about a search model that is not here, each answer by its name. Reading
+        comes first and is where Enter lands; with nothing to read that is Cancel."""
+        dialog = Gtk.Dialog(title=tr("Search Knowledge Packs"), transient_for=self, modal=True)
+        box = dialog.get_content_area()
+        box.set_spacing(8)
+        box.set_border_width(12)
+        words = [tr("The search model needs a one-time download of {size} MB.").format(size=size)]
+        if readable:
+            words.append(tr("You can read the topics without the search model."))
+        for text in words:
+            box.add(Gtk.Label(xalign=0, wrap=True, max_width_chars=48, label=text))
+        dialog.answers = [answer for answer, offered in ((READ, readable), (DOWNLOAD, True), (AVAILABLE, searchable),
+                                                         (CANCEL, True)) if offered]
+        names = {READ: (tr("Read now"), "view-list-symbolic"),
+                 DOWNLOAD: (tr("Download search model"), "folder-download-symbolic"),
+                 AVAILABLE: (tr("Search available packs"), "system-search-symbolic"), CANCEL: (tr("Cancel"), None)}
+        for number, answer in enumerate(dialog.answers):            # below each other: side by side they are too wide
+            label, symbol = names[answer]
+            widget = button(label, lambda n=number: dialog.response(n), symbol, main=answer == READ)
+            widget.set_halign(Gtk.Align.FILL)
+            box.add(widget)
+            if answer == (READ if readable else CANCEL):
+                dialog.safe = widget
+        return dialog
+
+    def model_choice(self, size, readable, searchable):
+        dialog = self.model_dialog(size, readable, searchable)
+        dialog.show_all()
+        dialog.safe.grab_focus()
+        number = dialog.run()
+        dialog.destroy()
+        return dialog.answers[number] if 0 <= number < len(dialog.answers) else CANCEL
+
+    def read_now(self, question, choice, note="", download=False):
+        """From a question to the topics by their titles, with the same text and the same
+        language and category. It starts nothing: no search model and no download."""
+        self.end_wait()
+        if not question.strip():
+            self.home()
+            return
+        self.find_titles(question, choice, note, download)
+
+    def find_titles(self, query, choice, note="", download=False):
         """Titles and the authors' search terms, with no search model."""
         self.job(tr("Find in titles"), lambda: packsearch.find_titles(query, choice),
-                 lambda found: self.titles_found(query, choice, found))
+                 lambda found: self.titles_found(query, choice, found, None, note, download))
 
-    def titles_found(self, query, choice, found, focus=None):
+    def titles_found(self, query, choice, found, focus=None, note="", download=False):
+        """`note` says why the titles stand where passages were asked for, and `download`
+        offers the search model that was declined."""
+        def home():
+            if found.matches:
+                return self.home()
+            self.language = choice.language     # nothing found: the Knowledge Packs of the same language, with the text
+            return self.home(asked=query)
         self.clear(tr("Find in titles"))
-        back = button(tr("Back"), self.home, BACK)
+        back = button(tr("Back"), home, BACK)
         self.row(back)
         packs = packsearch.Sources().packs()
         if packs:
             self.search_box(packs, query, choice)
         self.heading(tr("Find in titles"), "large")
+        if note:
+            self.line(note)
+        if download:
+            self.row(button(tr("Download search model"), lambda: self.search(query, choice, True),
+                            "folder-download-symbolic"))
         self.line(tr("Also searches terms supplied by the author."))
-        selected = self.matches(found, lambda: self.titles_found(query, choice, found, focus), True,
-                                lambda key: self.titles_found(query, choice, found, key), focus)
+        selected = self.matches(found, lambda: self.titles_found(query, choice, found, focus, note, download), True,
+                                lambda key: self.titles_found(query, choice, found, key, note, download), focus)
         self.page.show_all()
         (selected or back).grab_focus()
 
@@ -520,7 +688,11 @@ class PackWindow(Gtk.Window):
         label.set_can_focus(False)                  # or the page opens with all of it marked
         return self.add_to_page(label)
 
-    def results(self, question, choice, answer):
+    def results(self, question, choice, answer, missing=(), note="", retry=None):
+        """`missing` are the search models that were not here, `note` stands in for the line
+        of a search that failed, and `retry` is what Try again does then."""
+        def again():
+            self.results(question, choice, answer, missing, note, retry)
         self.clear(tr("Closest passages"))
         self.row(button(tr("Back"), self.home, BACK))
         packs = packsearch.Sources().packs()
@@ -528,7 +700,7 @@ class PackWindow(Gtk.Window):
             self.search_box(packs, question, choice)
         self.heading(tr("Closest passages"), "large")
         if answer.failed:
-            self.line(tr("Search is not available right now. You can still browse the Knowledge Packs."))
+            self.line(note or tr("Search is unavailable right now."))   # busy or broken: the engine does not say which
         elif not answer.hits and not choice.of(packs):
             self.line(tr("No Knowledge Pack here is in that language and category. "
                          "Choose others and search again."))
@@ -538,12 +710,24 @@ class PackWindow(Gtk.Window):
             self.line(tr("These are the passages closest to your question. A passage may not answer it."))
         if answer.omitted:
             self.line(tr("Not searched this time: {names}").format(names=", ".join(answer.omitted)))
+        if answer.failed or answer.omitted:
+            ways = []
+            if choice.of(webshare.installed()):
+                ways.append(button(tr("Read now"), lambda: self.read_now(question, choice, "", bool(missing)),
+                                   "view-list-symbolic", main=answer.failed))
+            if retry or not missing:            # a missing search model is not there the next time either
+                ways.append(button(tr("Try again"), retry or (lambda: self.search(question, choice)),
+                                   "view-refresh-symbolic"))
+            if missing and not retry:
+                ways.append(button(tr("Download search model"), lambda: self.search(question, choice, True),
+                                   "folder-download-symbolic"))
+            for way in ways:                    # below each other, like the buttons of a collection
+                self.add_to_page(way)
         for hit in answer.hits:
             source, paragraphs = hit["pack"], hit["paragraphs"]
             self.heading(hit["title"])
-            whole = button(tr("Read the complete topic"), lambda h=hit: self.topic(
-                h, lambda: self.results(question, choice, answer)),
-                "document-open-symbolic")
+            whole = button(tr("Read the complete topic"), lambda h=hit: self.topic(h, again),
+                           "document-open-symbolic")
             if hit["partway"] and paragraphs:       # the steps before it may be the ones that matter most
                 self.line(tr("This passage starts partway through the topic."))
                 self.add_to_page(whole)

@@ -278,7 +278,7 @@ if case == "search":
                "First Aid", languages=["es"])
     t.add_own("my-notes", "diary.txt", "My secret notes.")
     here = [None]
-    asked, says, pulled = [], [False], []
+    asked, says, pulled = [], ["cancel"], []
     packsearch.runtime.find_model_file = lambda name: here[0]
 
     def embedder(hw, wait, idle):
@@ -288,7 +288,7 @@ if case == "search":
             return t.vec(text)
         return embed
     cli._question_embedder, cli._resident_embedder = embedder, lambda: None
-    packwindow.PackWindow.message = lambda self, text, confirm=False: (asked.append(text), says[0])[1]
+    packwindow.PackWindow.model_choice = lambda self, *offer: (asked.append(offer), says[0])[1]
     packwindow.packcreator.run_cli = lambda args, **more: (pulled.append(args), here.__setitem__(0, "/model"))
 
     def find(kind, widget):
@@ -302,7 +302,7 @@ if case == "search":
             assert pick.set_active_id(code), code
         assert press("Search", window.page)
         turn(0.1)
-        turn(until=lambda: not window.busy)
+        turn(until=lambda: not window.busy and window.waiting is None)
         turn(0.2)
         return "\n".join(words(window.page))
 
@@ -318,7 +318,7 @@ if case == "search":
     seen["no model"], seen["no model again"] = ask("capital"), ask("capital")
     seen["asked"] = list(asked)
     window.refused.clear()
-    says[0] = True
+    says[0] = "download"
     seen["capital"], seen["pulled"] = ask("capital of Madrid"), pulled
     assert press("Read the complete topic", window.page)
     turn(0.2)
@@ -364,13 +364,170 @@ if case == "search":
     shutil.rmtree(pathlib.Path(doc.index_path("first-aid")).parent)
     find(Gtk.Entry, window.page)[0].set_text("burn")
     assert press("Search", window.page)
-    turn(until=lambda: not window.busy)
+    turn(0.1)
+    turn(until=lambda: not window.busy and window.waiting is None)
     seen["gone"] = "\n".join(words(window.page))
 
     t.add_pack("first-aid", {"burns.txt": ["Burns"]}, "First Aid")
     window.home()
     pathlib.Path(doc.index_path("first-aid")).write_bytes(b"not an index " * 99)
     seen["broken"] = ask("capital of Madrid")
+    print("SEEN" + json.dumps(seen))
+    sys.exit()
+if case == "read-now":
+    import threading
+    from ai2 import cli, pack, packsearch
+    t.add_pack("everyday", {"spain.txt": ["Spain\n\nThe capital of Spain is Madrid."]}, "Everyday Reference")
+    t.add_pack("help-es", {"a.txt": ["Actualizar el sistema\n\nAbre Actualizaciones, capital."]}, "Ayuda de AI-2",
+               languages=["es"])
+    conn = doc.open_store(doc.index_path("help-es"))
+    doc.set_store_model(conn, "nomic-embed-text-v2-moe", 8)
+    conn.close()
+    t.add_own("my-notes", "diary.txt", "My secret notes.")
+    files = {m["file"]: m["id"] for m in pack.embedding_models()}
+    here, asked, says, pulled, starts, embedded = set(), [], ["cancel"], [], [], []
+    fails, gate = {"pull": False, "start": False}, threading.Event()
+    gate.set()
+    packsearch.runtime.find_model_file = lambda name: "/model" if files.get(name) in here else None
+
+    def embedder(hw, wait, idle):
+        starts.append(1)
+
+        def embed(model, text):
+            embedded.append(model)
+            gate.wait(20)
+            if model not in here or fails["start"]:
+                raise RuntimeError("the embedding server is busy or did not start")
+            return t.vec(text)
+        return embed
+
+    def pull(args, **more):
+        pulled.append(args[-1])
+        if fails["pull"]:
+            raise ValueError("no network")
+        here.add(args[-1])
+    cli._question_embedder, cli._resident_embedder = embedder, lambda: None
+    packwindow.PackWindow.model_choice = lambda self, *offer: (asked.append(offer), says[0])[1]
+    packwindow.packcreator.run_cli = pull
+    packwindow.SLOW = 1
+
+    def find(kind, widget):
+        if isinstance(widget, kind):
+            return [widget]
+        return sum((find(kind, c) for c in widget.get_children()), []) if isinstance(widget, Gtk.Container) else []
+
+    def still():
+        return not window.busy and window.waiting is None
+
+    def page():
+        turn(0.1)
+        turn(until=still)
+        turn(0.2)
+        return "\n".join(words(window.page))
+
+    def ask(question, category="all", wait=True):
+        find(Gtk.Entry, window.page)[0].set_text(question)
+        assert find(Gtk.ComboBoxText, window.page)[1].set_active_id(category)
+        assert press("Search", window.page)
+        return page() if wait else None
+
+    def click(label):
+        assert press(label, window.page), (label, words(window.page))
+        return page()
+
+    # The question itself, in a window that is never run: what it offers and where Enter lands.
+    for name, offer in (("dialog", (345, True, True)), ("dialog, own", (85, False, False))):
+        dialog = window.model_dialog(*offer)
+        dialog.show_all()
+        seen[name] = [words(dialog), dialog.safe.get_label(), dialog.answers]
+        dialog.destroy()
+
+    # No search model at all. Cancel leaves the page and the question; nothing is asked twice.
+    window.home()
+    seen["cancel"] = [ask("Actualizar el sistema"), find(Gtk.Entry, window.page)[0].get_text(), list(asked)]
+    seen["declined"] = ask("Actualizar el sistema")
+    seen["declined topic"] = click("Actualizar el sistema\nAyuda de AI-2  ·  Español")
+    seen["declined back"] = click("Back")
+    seen["declined, nothing"] = ask("capital of Madrid")
+    seen["declined, nothing, back"] = [click("Back"), find(Gtk.Entry, window.page)[0].get_text()]
+    seen["own"] = [ask("secret", category="own"), list(asked)]
+    window.refused.clear()
+    seen["own, asked"] = [ask("secret", category="own"), asked[-1]]
+    seen["own, declined"] = ask("secret", category="own")
+    window.refused.clear()
+    window.home()
+    says[0] = "read"
+    seen["read"] = [ask("Actualizar el sistema"), asked[-1]]
+    seen["before any download"] = [list(pulled), list(starts)]
+
+    # The download that was declined can still be had, and it can fail.
+    fails["pull"] = True
+    seen["failed download"] = [click("Download search model"), window.status.get_text(), list(pulled)]
+    seen["failed download, read"] = click("Read now")
+    window.home()
+    ask("Actualizar el sistema")
+    click("Download search model")
+    fails["pull"] = False
+    seen["retried"] = [click("Try again"), list(pulled[2:])]
+
+    # Only the English search model: the others are searched, and the one left out is named.
+    here.discard("nomic-embed-text-v2-moe")
+    window.refused.clear()
+    window.home()
+    says[0] = "available"
+    seen["partial"] = [ask("capital of Madrid"), asked[-1]]
+    seen["partial again"] = [ask("capital of Madrid"), len(asked)]
+    seen["partial, read"] = click("Read now")
+
+    # Both are here and the engine does not answer.
+    here.add("nomic-embed-text-v2-moe")
+    fails["start"] = True
+    window.home()
+    seen["failed start"] = ask("capital of Madrid")
+    fails["start"] = False
+    seen["failed start, again"] = click("Try again")
+
+    # A search that does not come back. Reading goes on, and what comes late changes nothing.
+    window.home()
+    count = len(starts)
+    gate.clear()
+    ask("Actualizar el sistema", wait=False)
+    turn(until=lambda: embedded[count:] and window.read_button.get_visible())
+    seen["waiting"] = [window.status.get_text(), window.page.get_sensitive(), window.lookups]
+    turn(1.5)
+    seen["waiting longer"] = window.status.get_text()
+    window.read_button.clicked()
+    seen["reading"] = [page(), window.page.get_sensitive(), window.read_button.get_visible(), window.lookups]
+    ask("capital of Madrid", wait=False)                # a second question behind the first
+    turn(0.5)
+    seen["second"] = [window.waiting is not None, window.lookups, len(starts) - count]
+    window.read_button.clicked()
+    page()
+    find(Gtk.Entry, window.page)[0].set_text("Actualizar el sistema")
+    click("Find in titles")
+    seen["reading topic"] = click("Actualizar el sistema\nAyuda de AI-2  ·  Español")
+    gate.set()
+    turn(until=lambda: not window.lookups)
+    turn(0.3)
+    seen["late"] = ["\n".join(words(window.page)), window.get_title(), window.status.get_text(), len(starts) - count]
+    click("Back")
+    click("Back")
+    seen["works"] = ask("capital of Madrid")
+
+    # Closed while a search is at work: the window goes when the search ends.
+    gate.clear()
+    count = len(embedded)
+    ask("capital of Madrid", wait=False)
+    turn(until=lambda: embedded[count:])
+    gone = []
+    window.connect("destroy", lambda *_: gone.append(1))
+    Gtk.main_quit = lambda: None
+    window.close()
+    turn(0.5)
+    seen["closing"] = list(gone)
+    gate.set()
+    turn(until=lambda: gone)
+    seen["closed"] = list(gone)
     print("SEEN" + json.dumps(seen))
     sys.exit()
 if case == "width":
@@ -407,6 +564,20 @@ if case == "width":
                                           lambda: window.offer_wifi(bus, ownwifi.find_card(bus))):
                     page()
                     too_wide(window.get_title(), language)
+                if not n:                           # a search that failed, with every way on from it, and its titles
+                    choice, model = webshare.Choice(), [{"id": "x", "file_mb": 345}]
+                    window.results("question " * 30, choice, webshare.Answer([], ["A Knowledge Pack " * 5], failed=True),
+                                   model, packwindow.tr("The download failed. You can still read the topics."))
+                    too_wide("unavailable", language)
+                    window.results("question " * 30, choice, webshare.Answer([], [], failed=True), retry=window.home)
+                    too_wide("try again", language)
+                    window.titles_found("question " * 30, choice, packwindow.packsearch.find_titles("long title", choice),
+                                        None, packwindow.tr("You can read the topics without the search model."), True)
+                    too_wide("read now", language)
+                    dialog = window.model_dialog(345, True, True)
+                    dialog.show_all()
+                    seen[f"dialog {language}"] = max(0, dialog.get_preferred_width()[1] - 600)
+                    dialog.destroy()
     print("SEEN" + json.dumps(seen))
     sys.exit()
 if own:

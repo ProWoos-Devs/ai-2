@@ -502,5 +502,13 @@
   "My documents": "Meine Dokumente",
   "Downloading the search model…": "Das Suchmodell wird heruntergeladen…",
   "Newer versions, under “Browse and update”: {names}": "Neuere Versionen, unter „Durchsuchen und aktualisieren“: {names}",
-  "No Knowledge Packs are installed. “Browse and update” shows the ones you can get.": "Es sind keine Wissenspakete installiert. „Durchsuchen und aktualisieren“ zeigt, welche es gibt."
+  "No Knowledge Packs are installed. “Browse and update” shows the ones you can get.": "Es sind keine Wissenspakete installiert. „Durchsuchen und aktualisieren“ zeigt, welche es gibt.",
+  "Read now": "Jetzt lesen",
+  "Download search model": "Suchmodell herunterladen",
+  "Search available packs": "Verfügbare Wissenspakete durchsuchen",
+  "Try again": "Erneut versuchen",
+  "You can read the topics without the search model.": "Du kannst die Themen ohne Suchmodell lesen.",
+  "Search is still running. You can read now.": "Die Suche läuft noch. Du kannst jetzt schon lesen.",
+  "Search is unavailable right now.": "Die Suche ist gerade nicht verfügbar.",
+  "The download failed. You can still read the topics.": "Der Download ist fehlgeschlagen. Du kannst die Themen trotzdem lesen."
 }

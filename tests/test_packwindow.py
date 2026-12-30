@@ -99,9 +99,10 @@ def test_the_creator_takes_the_authors_search_term_labels(tmp_path):
 def test_a_question_is_searched_in_the_window(tmp_path):
     seen = drive("search", tmp_path)
     assert "Search Knowledge Packs" in seen["home"]
-    # Without its model a search says so, and the download is offered once.
-    assert "Search is not available" in seen["no model"] and "Search is not available" in seen["no model again"]
-    assert len(seen["asked"]) == 1 and "one-time download" in seen["asked"][0]
+    # Without its model the download is offered once. Declined, the page stays, and the next question finds titles.
+    assert "Installed Knowledge Packs" in seen["no model"] and "Closest passages" not in seen["no model"]
+    assert "You can read the topics without the search model." in seen["no model again"]
+    assert "Download search model" in seen["no model again"] and len(seen["asked"]) == 1
     assert seen["pulled"] == [["model", "pull", "nomic-embed-text-v1.5"]]
     assert seen["capital"].index("The capital of Spain is Madrid.") < seen["capital"].index("Source: https://example.org/spain")
     assert "A passage may not answer it" in seen["capital"]
@@ -132,9 +133,68 @@ def test_a_question_is_searched_in_the_window(tmp_path):
     assert "No Knowledge Pack here is in that language" in seen["gone"]
 
 
+def test_a_question_can_be_read_now_whatever_the_search_model_does(tmp_path):
+    seen = drive("read-now", tmp_path)
+    without = "You can read the topics without the search model."
+    found = "Actualizar el sistema\nAyuda de AI-2  ·  Español"
+    # The question about a missing search model: reading first, and where Enter lands.
+    shown, safe, answers = seen["dialog"]
+    assert shown == ["The search model needs a one-time download of 345 MB.", without, "Read now",
+                     "Download search model", "Search available packs", "Cancel"]
+    assert safe == "Read now" and answers == ["read", "download", "available", "cancel"]
+    shown, safe, answers = seen["dialog, own"]              # nothing to read by title, nothing else to search
+    assert "Read now" not in shown and "Search available packs" not in shown and without not in shown
+    assert safe == "Cancel" and answers == ["download", "cancel"]
+    # Cancel leaves the page with the question, and the question is asked once per window.
+    page, text, asked = seen["cancel"]
+    assert "Installed Knowledge Packs" in page and text == "Actualizar el sistema" and asked == [[430, True, False]]
+    for page in (seen["declined"], seen["declined back"], seen["read"][0]):
+        assert without in page and "Download search model" in page and found in page and "Abre" not in page
+    assert "Abre Actualizaciones" in seen["declined topic"] and "Made by somebody." in seen["declined topic"]
+    assert "No matching titles or search terms." in seen["declined, nothing"]
+    page, text = seen["declined, nothing, back"]            # the list is one press away, with the text
+    assert "Installed Knowledge Packs" in page and text == "capital of Madrid"
+    # Documents of one's own alone: no titles to read, and no Knowledge Pack stands in for them.
+    for page in (seen["own"][0], seen["own, asked"][0], seen["own, declined"]):
+        assert "Search is unavailable right now." in page and "Download search model" in page
+        assert "Read now" not in page and "Everyday" not in page and "Ayuda" not in page
+    assert seen["own"][1] == [[430, True, False]] and seen["own, asked"][1] == [85, False, False]
+    assert seen["read"][1] == [430, True, False]
+    assert seen["before any download"] == [[], []]          # reading asked for no download and no search model
+    # A download that fails says so, and reading and trying again are there.
+    page, status, pulled = seen["failed download"]
+    assert "The download failed. You can still read the topics." in page and status == "no network"
+    assert page.index("Read now") < page.index("Try again") and "Download search model" not in page
+    assert pulled == ["nomic-embed-text-v1.5"]
+    assert found in seen["failed download, read"] and "Download search model" in seen["failed download, read"]
+    page, pulled = seen["retried"]
+    assert "Abre Actualizaciones" in page and pulled == ["nomic-embed-text-v1.5", "nomic-embed-text-v2-moe"]
+    # One search model of two: what can be searched is, and what was left out is named.
+    for page in (seen["partial"][0], seen["partial again"][0]):
+        assert "The capital of Spain is Madrid." in page and "Not searched this time: Ayuda de AI-2" in page
+        assert "Read now" in page and "Download search model" in page and "Try again" not in page
+    assert seen["partial"][1] == [345, True, True] and seen["partial again"][1] == 4
+    assert "No matching titles or search terms." in seen["partial, read"]
+    # An engine that does not answer: one neutral line, since it does not say why.
+    page = seen["failed start"]
+    assert "Search is unavailable right now." in page and "Read now" in page and "Try again" in page
+    assert "Download search model" not in page and "The capital of Spain is Madrid." in seen["failed start, again"]
+    # A search that does not come back: Read now is there from the start, outside the waiting page.
+    assert seen["waiting"] == ["Searching…", False, 1]
+    assert seen["waiting longer"] == "Search is still running. You can read now."
+    page, usable, button, at_work = seen["reading"]
+    assert found in page and usable and not button and at_work == 1
+    assert seen["second"] == [True, 2, 1]                   # the second waits behind it and starts no search model
+    # What comes late changes nothing, and the search that nobody waited for never ran.
+    page, title, status, started = seen["late"]
+    assert page == seen["reading topic"] and title == "Actualizar el sistema" and status == "" and started == 1
+    assert "The capital of Spain is Madrid." in seen["works"] and "Search is unavailable" not in seen["works"]
+    assert seen["closing"] == [] and seen["closed"] == [1]
+
+
 def test_nothing_is_wider_than_the_window(tmp_path):
     seen = drive("width", tmp_path)
-    assert len(seen) == 1 + 3 * 3 + 7 * 3 and not {k: v for k, v in seen.items() if v}
+    assert len(seen) == 1 + 3 * 3 + 7 * 3 + 4 * 3 and not {k: v for k, v in seen.items() if v}
 
 
 def test_closing_while_it_starts_shares_nothing(tmp_path):

@@ -8,6 +8,7 @@ from __future__ import annotations
 from contextlib import closing
 import functools
 import sqlite3
+from typing import NamedTuple
 
 from . import doc, knowledgesearch, pack, packcontents, packcreator, runtime, webshare
 from .i18n import tr
@@ -213,9 +214,17 @@ def category_name(code: str, lang: str) -> str:
     return tr("My documents") if code == OWN else webshare.category_name(code, lang)
 
 
-def missing_models(choice: webshare.Choice) -> list[dict]:
-    """The search models that a search with this choice needs and that are not
-    on this computer."""
+class Ready(NamedTuple):
+    """What a question can count on before it is searched."""
+    missing: list[dict]         # the search models that it needs and that are not on this computer
+    searchable: bool            # something of the choice can be searched as things are
+    readable: bool              # a Knowledge Pack of the choice has topics to read by their titles
+
+
+def before_search(choice: webshare.Choice) -> Ready:
+    """Looks at what is installed now and starts nothing: no search model, no
+    download. Documents of one's own are searched, but they have no list of
+    topics, so a choice of them alone is not readable."""
     needed = set()
     for source in choice.of(Sources().packs()):
         try:
@@ -223,7 +232,14 @@ def missing_models(choice: webshare.Choice) -> list[dict]:
                 needed.add(doc.store_model(conn))
         except sqlite3.Error:
             continue
-    return [m for m in pack.embedding_models() if m["id"] in needed and runtime.find_model_file(m["file"]) is None]
+    missing = [m for m in pack.embedding_models() if m["id"] in needed and runtime.find_model_file(m["file"]) is None]
+    return Ready(missing, bool(needed - {m["id"] for m in missing}), bool(choice.of(webshare.installed())))
+
+
+def missing_models(choice: webshare.Choice) -> list[dict]:
+    """The search models that a search with this choice needs and that are not
+    on this computer."""
+    return before_search(choice).missing
 
 
 def search(question: str, choice: webshare.Choice) -> webshare.Answer:
