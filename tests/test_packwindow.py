@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -42,6 +43,21 @@ def test_the_list_is_by_category_and_a_language_button_narrows_it(tmp_path):
     assert "All languages" not in seen["one language"] and "No language given" in seen["one language"]
     assert "No language given" not in seen["English"]
     assert "every language" not in seen["share, all"]
+
+
+def test_installed_packs_open_without_search_and_back_restores_the_list(tmp_path):
+    seen = drive("contents", tmp_path)
+    assert seen["home"].count("Open") == 12 and seen["home"].count("Remove") == 9
+    shown = [re.sub(r"<[^>]+>", "", words) for words in seen["contents"]]       # headings carry their markup
+    assert shown == ["Back", "Ayuda de AI-2", "Español", "Contents", "Inicio",
+                     *(f"Capítulo {i:02}" for i in range(32)), "Acerca de"]
+    assert all(text in seen["topic"] for text in
+               ("Primero.", "Último.", "https://example.org/about", "Made by somebody.", "MIT", "2026-12-01"))
+    left, back = seen["scroll"]
+    assert left > 100 and abs(back - left) < 1 and seen["focused topic"] == "Acerca de"
+    assert seen["focused pack"] == "Open Ayuda de AI-2" and seen["back"].count("Open") == 1
+    assert "Ayuda de AI-2" in seen["remove"]
+    assert "This pack has changed. Open it again." in seen["changed"] and "Acerca de" not in seen["changed"]
 
 
 def test_a_question_is_searched_in_the_window(tmp_path):

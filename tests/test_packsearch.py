@@ -184,3 +184,81 @@ def test_the_models_asked_for_are_those_of_what_is_there_now(ask, monkeypatch):
     monkeypatch.setattr(packsearch.runtime, "find_model_file", lambda name: None)
     assert [m["id"] for m in packsearch.missing_models(Choice())] == ["nomic-embed-text-v1.5"]
     assert packsearch.missing_models(Choice(language="de")) == []
+
+
+def installed(name):
+    return next(entry for entry in webshare.installed() if entry.name == name)
+
+
+def test_open_only_reads_the_selected_pack_without_a_model(packs, monkeypatch):  # noqa: F811
+    add_pack("everyday", {"about-this-pack.txt": ["About"], "z.txt": ["apple\n\nOne."]}, "Everyday",
+             sources=[{"file": "spain.txt", "url": "https://example.org/spain"}])
+    entry = installed("everyday")
+    before = files(packs)
+    opened = []
+    original = doc.open_store_readonly
+
+    def track(path):
+        opened.append(path)
+        return original(path)
+    monkeypatch.setattr(doc, "open_store_readonly", track)
+    monkeypatch.setattr(cli, "_question_embedder", lambda *a: pytest.fail("tried to search"))
+    source = packsearch.contents(entry, webshare.stamp(entry.name))
+    assert [title for _, title in sorted(source.titles.items(), key=webshare.topic_order)] == [
+        "Start here", "apple", "Spain", "About"]
+    hit = packsearch.topic(source, "spain.txt")
+    assert hit["topic"] == ["The capital of Spain is Madrid.", "MONEY", "The euro is used."]
+    assert hit["url"] == "https://example.org/spain" and hit["pack"].manifest == entry.manifest
+    assert opened == [str(index(entry.name))] * 2 and files(packs) == before
+
+
+def test_contents_only_lists_published_topics_of_a_mixed_pack(packs):  # noqa: F811
+    own_over("everyday", "spain.txt", "Private notes")
+    add_own("everyday", "notes.txt", "More notes")
+    source = packsearch.contents(installed("everyday"), webshare.stamp("everyday"))
+    assert source.titles == {"start-here.txt": "Start here"}
+    assert packsearch.topic(source, "spain.txt") is None
+    assert packsearch.topic(source, "notes.txt") is None
+    assert webshare.Library().get("everyday") is None
+
+
+@pytest.mark.parametrize("when", ["before", "titles", "topic", "reading"])
+def test_open_disposes_of_a_stale_edition(packs, monkeypatch, when):  # noqa: F811
+    entry, stamp = installed("everyday"), webshare.stamp("everyday")
+
+    def change():
+        replace("everyday", {"spain.txt": ["New title\n\nNew text."]}, entry.title)
+
+    if when == "before":
+        change()
+    if when == "titles":
+        original = knowledgesearch.topic_title
+        def changed(*args):
+            if webshare.stamp("everyday") == stamp:
+                change()
+            return original(*args)
+        monkeypatch.setattr(knowledgesearch, "topic_title", changed)
+    source = packsearch.contents(entry, stamp)
+    if when in ("before", "titles"):
+        assert source is None
+        return
+    if when == "topic":
+        change()
+    else:
+        read = source.read
+        def changed_read(document):
+            paragraphs = read(document)
+            change()
+            return paragraphs
+        monkeypatch.setattr(source, "read", changed_read)
+    assert packsearch.topic(source, "spain.txt") is None
+
+
+def test_open_handles_empty_damaged_and_removed_packs(packs):  # noqa: F811
+    add_pack("empty", {})
+    assert not packsearch.contents(installed("empty"), webshare.stamp("empty")).titles
+    index("first-aid").write_bytes(b"broken" * 99)
+    assert packsearch.contents(installed("first-aid"), webshare.stamp("first-aid")) is None
+    source = packsearch.contents(installed("everyday"), webshare.stamp("everyday"))
+    shutil.rmtree(index("everyday").parent)
+    assert packsearch.topic(source, "spain.txt") is None and not index("everyday").exists()

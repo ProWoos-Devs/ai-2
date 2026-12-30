@@ -87,6 +87,54 @@ window = packwindow.PackWindow()
 window.present()
 turn(0.3)
 seen["before"] = answers()
+if case == "contents":
+    def click(label):
+        assert press(label, window.page), (label, words(window.page))
+        turn(until=lambda: not window.busy)
+        turn(0.2)
+
+    system = pathlib.Path(doc.system_doc_root())
+    system.mkdir(parents=True, exist_ok=True)
+    for name in ("everyday", "linux-essentials", "ai2-help"):
+        t.add_pack(name, {"a.txt": ["A topic\n\nRead me."]}, name)
+        pathlib.Path(doc.index_path(name)).parent.rename(system / name)
+    topics = {f"{i}.txt": [f"Capítulo {i:02}\n\nTexto {i}."] for i in range(32)}
+    topics["start-here.txt"] = ["Inicio"]
+    topics["about-this-pack.txt"] = ["Acerca de\n\nPrimero.\n\nÚltimo."]
+    t.add_pack("help-es", topics, "Ayuda de AI-2", languages=["es"],
+               sources=[{"file": "about-this-pack.txt", "url": "https://example.org/about"}])
+    t.add_own("help-es", "secret.txt", "Private notes.")
+    window.home()
+    turn(0.2)
+    seen["home"] = words(window.page)
+    for name in ("everyday", "linux-essentials", "ai2-help"):
+        click("Open " + name)
+        assert "A topic" in words(window.page)
+        click("Back")
+    click("Español")
+    click("Open Ayuda de AI-2")
+    seen["contents"] = words(window.page)
+    scroll = window.pane.get_vadjustment()
+    scroll.set_value(scroll.get_upper())
+    left = scroll.get_value()
+    click("Acerca de")
+    seen["topic"] = "\n".join(words(window.page))
+    click("Back")
+    seen["scroll"] = [left, scroll.get_value()]
+    seen["focused topic"] = window.get_focus().get_label()
+    click("Back")
+    seen["focused pack"] = window.get_focus().get_accessible().get_name()
+    seen["back"] = words(window.page)
+    window.message = lambda text, confirm=False: seen.update(remove=text) or False
+    click("Remove")
+    click("Open Ayuda de AI-2")
+    click("Acerca de")
+    t.replace("help-es", {"a.txt": ["Replacement"]}, "New pack", languages=["es"])
+    click("Back")
+    seen["changed"] = words(window)
+    print("SEEN" + json.dumps(seen))
+    sys.exit()
+
 if case == "home":
     t.add_pack("first-aid", {"a.txt": ["A"]}, "First Aid", languages=["en"])
     t.add_pack("real8-finanzas-es", {"a.txt": ["A"]}, "Finanzas", languages=["es"])

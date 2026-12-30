@@ -75,6 +75,37 @@ class Source:
         return pack.manifest_of(self.collection) is not None or doc.read_index_path(self.collection) != self.path
 
 
+def contents(entry: webshare.Entry, stamp: tuple | None) -> Source | None:
+    """Load titles of this installed edition only. A stale row cannot open its replacement."""
+    if not stamp or webshare.stamp(entry.name) != stamp:
+        return None
+    manifest = pack.manifest_of(entry.name)
+    if not manifest or manifest != entry.manifest:
+        return None
+    # Always filter here, including when a legacy pack has a private document over a topic.
+    source = Source(entry.name, manifest, entry.title, entry.speaks, entry.category, stamp, PUBLISHED)
+    try:
+        if not all(isinstance(name, str) for name in source.titles) or source.changed():
+            return None
+    except doc.DAMAGED:
+        return None
+    return source
+
+
+def topic(source: Source, document: str) -> dict | None:
+    """Read one complete topic, with the same source and license as the list."""
+    if source.only != PUBLISHED or not source.manifest or source.changed() or document not in source.titles:
+        return None
+    try:
+        paragraphs = source.read(document)
+    except doc.DAMAGED:
+        return None
+    if source.changed():
+        return None
+    return {"pack": source, "title": source.titles[document], "document": document, "topic": paragraphs,
+            "url": pack.source_url(source.manifest, document)}
+
+
 class Sources:
     """What a search reads, as webshare.look_up() asks for it: what is
     installed at this moment."""

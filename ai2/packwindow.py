@@ -289,7 +289,7 @@ class PackWindow(Gtk.Window):
             GLib.idle_add(self.status.set_text, line[:260])
 
     def heading(self, text, size="medium"):
-        label = Gtk.Label(xalign=0, wrap=True)
+        label = Gtk.Label(xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR)
         label.set_markup(f"<span size='{size}' weight='bold'>" + GLib.markup_escape_text(text) + "</span>")
         label.set_margin_top(6)
         return self.add_to_page(label)
@@ -320,7 +320,7 @@ class PackWindow(Gtk.Window):
         for title, details, action in rows:
             line = Gtk.Box(spacing=8)
             line.set_border_width(6)
-            words = Gtk.Label(xalign=0, wrap=True)
+            words = Gtk.Label(xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR)
             words.set_markup(GLib.markup_escape_text(title) + "\n<small>" + GLib.markup_escape_text(details)
                              + "</small>")
             line.pack_start(words, True, True, 0)
@@ -333,7 +333,8 @@ class PackWindow(Gtk.Window):
         frame.show_all()
         return self.add_to_page(frame)
 
-    def home(self):
+    def home(self, focus=None):
+        self.open_buttons = {}
         self.clear(tr("Knowledge Packs"))
         sources = packsearch.Sources()
         if sources.packs():
@@ -375,7 +376,9 @@ class PackWindow(Gtk.Window):
                                   "document-open-symbolic"))
                           for name, details in collections.items()])
         self.page.show_all()
-        if sources.packs():
+        if focus in self.open_buttons:
+            self.open_buttons[focus].grab_focus()
+        elif sources.packs():
             question.grab_focus()
 
     def search_box(self, packs, asked, choice):
@@ -497,9 +500,11 @@ class PackWindow(Gtk.Window):
 
         def go_back():
             back()
-            self.back_to(place)
+            if not self.returning:       # a changed pack may have returned to the installed list
+                self.back_to(place)
         self.clear(title)
-        self.row(button(tr("Back"), go_back, BACK))
+        first = button(tr("Back"), go_back, BACK)
+        self.row(first)
         self.heading(title, "x-large")
         for words in hit["topic"]:
             self.heading(words) if source.manifest and doc.is_heading(words) else self.text(words)
@@ -509,6 +514,7 @@ class PackWindow(Gtk.Window):
             self.text(words, small=True)
         self.row(button(tr("Back"), go_back, BACK))
         self.page.show_all()
+        first.grab_focus()
 
     def installed(self, packs):
         """Under their categories, as on the shared pages, all of them or the ones in one language."""
@@ -545,6 +551,7 @@ class PackWindow(Gtk.Window):
                 self.language_pick.set_active_id(language or "all")
             for child in shown.get_children():
                 child.destroy()
+            self.open_buttons.clear()
             listed = webshare.Choice(language).of(packs)
             self.page = shown
             try:
@@ -563,10 +570,79 @@ class PackWindow(Gtk.Window):
             documents=(entry.manifest.get("index") or {}).get("documents", "?"))
         if told and entry.speaks:
             details = ", ".join(webshare.language_name(x) for x in sorted(entry.speaks)) + "  ·  " + details
+        stamp = webshare.stamp(entry.name)
+        actions = Gtk.Box(spacing=6)
+        opener = button(tr("Open"), lambda: self.open_pack(entry, stamp), "document-open-symbolic")
+        opener.get_accessible().set_name(tr("Open {title}").format(title=entry.title))
+        self.open_buttons[entry.name] = opener
+        actions.add(opener)
         if doc.is_system(entry.name):
-            return entry.title, details + "\n" + tr("Comes with AI-2"), None
-        return entry.title, details, button(tr("Remove"), lambda: self.remove(entry.name, entry.manifest),
-                                            "user-trash-symbolic")
+            details += "\n" + tr("Comes with AI-2")
+        else:
+            actions.add(button(tr("Remove"), lambda: self.remove(entry.name, entry.manifest),
+                               "user-trash-symbolic"))
+        return entry.title, details, actions
+
+    def open_pack(self, entry, stamp):
+        place = self.pane.get_vadjustment().get_value()
+
+        def home():
+            self.home(entry.name)
+            self.back_to(place)
+
+        def loaded(source):
+            if source is None or source.changed():
+                home()
+                self.read_error(entry.name, entry.title, stamp)
+                return
+            self.contents(source, home)
+        self.job(tr("Contents"), lambda: packsearch.contents(entry, stamp), loaded)
+
+    def read_error(self, name, title, stamp):
+        changed = stamp and webshare.stamp(name) != stamp
+        self.status.set_text(tr("This pack has changed. Open it again.") if changed else
+                             tr("Could not read {title}.").format(title=title))
+
+    def contents(self, source, home, focus=None):
+        """Keep the original list while reading. Never reopen a changed edition from it."""
+        if source.changed():
+            home()
+            self.read_error(source.name, source.title, source.stamp)
+            return
+        self.clear(tr("Contents"))
+        back = button(tr("Back"), home, BACK)
+        self.add_to_page(back)
+        self.heading(source.title, "x-large")
+        if source.speaks:
+            self.line(", ".join(webshare.language_name(code) for code in sorted(source.speaks)))
+        self.heading(tr("Contents"), "large")
+
+        def read(document):
+            def loaded(hit):
+                if source.changed():
+                    home()
+                    self.read_error(source.name, source.title, source.stamp)
+                elif hit is None:
+                    self.read_error(source.name, source.title, source.stamp)
+                else:
+                    self.topic(hit, lambda: self.contents(source, home, document))
+            self.job(tr("Contents"), lambda: packsearch.topic(source, document), loaded)
+
+        selected = back
+        if not source.titles:
+            self.line(tr("This pack has no topics."))
+        for document, title in sorted(source.titles.items(), key=webshare.topic_order):
+            item = button(title, lambda d=document: read(d))
+            item.set_halign(Gtk.Align.FILL)
+            label = item.get_child()
+            label.set_xalign(0)
+            label.set_line_wrap(True)
+            label.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+            self.add_to_page(item)
+            if document == focus:
+                selected = item
+        self.page.show_all()
+        selected.grab_focus()
 
     def remove(self, name, manifest):
         title = str(manifest.get("title") or name)

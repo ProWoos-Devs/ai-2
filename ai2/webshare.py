@@ -231,7 +231,7 @@ def categories_of(packs: list[Shared]) -> list[str]:
     return sorted({p.category for p in packs}, key=lambda code: (code == OTHER, code))
 
 
-def _order(topic: tuple[str, str]):
+def topic_order(topic: tuple[str, str]):
     stem = os.path.splitext(topic[0])[0]
     return {"start-here": 0, "about-this-pack": 2}.get(stem, 1), topic[1].casefold(), topic[0]
 
@@ -262,7 +262,7 @@ def read_pack(name: str) -> Shared | str:
     if not rows:
         return "it is empty"
     topics = [(d, knowledgesearch.topic_title(text, d, TITLE)) for d, _, text in rows]
-    return Shared(name, manifest, path, sorted(topics, key=_order), content.hexdigest())
+    return Shared(name, manifest, path, sorted(topics, key=topic_order), content.hexdigest())
 
 
 def stamp(name: str) -> tuple | None:
