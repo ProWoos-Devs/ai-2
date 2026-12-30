@@ -99,10 +99,12 @@ def test_the_creator_takes_the_authors_search_term_labels(tmp_path):
 def test_a_question_is_searched_in_the_window(tmp_path):
     seen = drive("search", tmp_path)
     assert "Search Knowledge Packs" in seen["home"]
-    # Without its model the download is offered once. Declined, the page stays, and the next question finds titles.
+    # Without its model the download is offered. Cancelled, the page stays and it is offered again; after
+    # Read now the next question finds titles and nothing is asked.
     assert "Installed Knowledge Packs" in seen["no model"] and "Closest passages" not in seen["no model"]
-    assert "You can read the topics without the search model." in seen["no model again"]
-    assert "Download search model" in seen["no model again"] and len(seen["asked"]) == 1
+    for page in (seen["no model, read"], seen["no model again"]):
+        assert "You can read the topics without the search model." in page and "Download search model" in page
+    assert len(seen["asked"]) == 2
     assert seen["pulled"] == [["model", "pull", "nomic-embed-text-v1.5"]]
     assert seen["capital"].index("The capital of Spain is Madrid.") < seen["capital"].index("Source: https://example.org/spain")
     assert "A passage may not answer it" in seen["capital"]
@@ -145,22 +147,37 @@ def test_a_question_can_be_read_now_whatever_the_search_model_does(tmp_path):
     shown, safe, answers = seen["dialog, own"]              # nothing to read by title, nothing else to search
     assert "Read now" not in shown and "Search available packs" not in shown and without not in shown
     assert safe == "Cancel" and answers == ["download", "cancel"]
-    # Cancel leaves the page with the question, and the question is asked once per window.
-    page, text, asked = seen["cancel"]
-    assert "Installed Knowledge Packs" in page and text == "Actualizar el sistema" and asked == [[430, True, False]]
-    for page in (seen["declined"], seen["declined back"], seen["read"][0]):
+    # Cancel, Escape and closing the dialog are one answer.
+    assert seen["dismissed"] == ["cancel", "cancel", "cancel"]
+    # Cancel leaves the page with the question, its language and category, refuses nothing, and the
+    # next search asks again.
+    kept = ["Actualizar el sistema", ["es", "all"]]
+    page, left, asked, refused = seen["cancel"]
+    assert "Installed Knowledge Packs" in page and left == kept and asked == [[345, True, False]] and refused == []
+    page, left, asked, refused = seen["cancel again"]
+    assert "Installed Knowledge Packs" in page and left == kept and asked == [[345, True, False]] * 2
+    assert refused == [] and seen["before any download"] == [[], []]    # no download and no search model so far
+    # Read now declines for this window: the titles now, and for the next question without asking.
+    page, offer, refused = seen["read"]
+    assert offer == [430, True, False] and refused == ["nomic-embed-text-v1.5", "nomic-embed-text-v2-moe"]
+    assert seen["declined"][1] == 3
+    for page in (page, seen["declined"][0], seen["declined back"]):
         assert without in page and "Download search model" in page and found in page and "Abre" not in page
     assert "Abre Actualizaciones" in seen["declined topic"] and "Made by somebody." in seen["declined topic"]
     assert "No matching titles or search terms." in seen["declined, nothing"]
     page, text = seen["declined, nothing, back"]            # the list is one press away, with the text
     assert "Installed Knowledge Packs" in page and text == "capital of Madrid"
-    # Documents of one's own alone: no titles to read, and no Knowledge Pack stands in for them.
-    for page in (seen["own"][0], seen["own, asked"][0], seen["own, declined"]):
-        assert "Search is unavailable right now." in page and "Download search model" in page
-        assert "Read now" not in page and "Everyday" not in page and "Ayuda" not in page
-    assert seen["own"][1] == [[430, True, False]] and seen["own, asked"][1] == [85, False, False]
-    assert seen["read"][1] == [430, True, False]
-    assert seen["before any download"] == [[], []]          # reading asked for no download and no search model
+    # Documents of one's own alone, after declining: no titles to read, no Knowledge Pack stands in, not asked.
+    page, count = seen["own, declined"]
+    assert "Search is unavailable right now." in page and "Download search model" in page and count == 3
+    assert "Read now" not in page and "Everyday" not in page and "Ayuda" not in page
+    # Cancelled there, nothing is declined: the page stays with the question and it is asked again.
+    kept = ["secret", ["all", "own"]]
+    page, left, offer, refused = seen["own, cancel"]
+    assert "Installed Knowledge Packs" in page and "Search is unavailable" not in page
+    assert left == kept and offer == [85, False, False] and refused == []
+    page, left, count, refused = seen["own, cancel again"]
+    assert "Search is unavailable" not in page and left == kept and count == 5 and refused == []
     # A download that fails says so, and reading and trying again are there.
     page, status, pulled = seen["failed download"]
     assert "The download failed. You can still read the topics." in page and status == "no network"
@@ -173,7 +190,7 @@ def test_a_question_can_be_read_now_whatever_the_search_model_does(tmp_path):
     for page in (seen["partial"][0], seen["partial again"][0]):
         assert "The capital of Spain is Madrid." in page and "Not searched this time: Ayuda de AI-2" in page
         assert "Read now" in page and "Download search model" in page and "Try again" not in page
-    assert seen["partial"][1] == [345, True, True] and seen["partial again"][1] == 4
+    assert seen["partial"][1] == [345, True, True] and seen["partial again"][1] == 7       # asked once, not again
     assert "No matching titles or search terms." in seen["partial, read"]
     # An engine that does not answer: one neutral line, since it does not say why.
     page = seen["failed start"]

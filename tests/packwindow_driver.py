@@ -315,7 +315,9 @@ if case == "search":
 
     window.home()
     seen["home"] = "\n".join(words(window.page))
-    seen["no model"], seen["no model again"] = ask("capital"), ask("capital")
+    seen["no model"] = ask("capital")
+    says[0] = "read"
+    seen["no model, read"], seen["no model again"] = ask("capital"), ask("capital")
     seen["asked"] = list(asked)
     window.refused.clear()
     says[0] = "download"
@@ -407,6 +409,7 @@ if case == "read-now":
             raise ValueError("no network")
         here.add(args[-1])
     cli._question_embedder, cli._resident_embedder = embedder, lambda: None
+    real_choice = packwindow.PackWindow.model_choice
     packwindow.PackWindow.model_choice = lambda self, *offer: (asked.append(offer), says[0])[1]
     packwindow.packcreator.run_cli = pull
     packwindow.SLOW = 1
@@ -425,11 +428,28 @@ if case == "read-now":
         turn(0.2)
         return "\n".join(words(window.page))
 
-    def ask(question, category="all", wait=True):
+    def ask(question, category="all", wait=True, language="all"):
         find(Gtk.Entry, window.page)[0].set_text(question)
-        assert find(Gtk.ComboBoxText, window.page)[1].set_active_id(category)
+        for pick, code in zip(find(Gtk.ComboBoxText, window.page), (language, category)):
+            assert pick.set_active_id(code), code
         assert press("Search", window.page)
         return page() if wait else None
+
+    def left():
+        """What a dismissed question leaves on the page: the text and the two lists."""
+        return [find(Gtk.Entry, window.page)[0].get_text(),
+                [pick.get_active_id() for pick in find(Gtk.ComboBoxText, window.page)]]
+
+    def dismissed(how):
+        """The real dialog, run, and taken away by `how`."""
+        def act():
+            shown = [w for w in Gtk.Window.list_toplevels() if isinstance(w, Gtk.Dialog) and w.get_visible()]
+            if not shown:
+                return True
+            how(shown[0])
+            return False
+        GLib.timeout_add(50, act)
+        return real_choice(window, 85, False, False)
 
     def click(label):
         assert press(label, window.page), (label, words(window.page))
@@ -442,23 +462,32 @@ if case == "read-now":
         seen[name] = [words(dialog), dialog.safe.get_label(), dialog.answers]
         dialog.destroy()
 
-    # No search model at all. Cancel leaves the page and the question; nothing is asked twice.
+    seen["dismissed"] = [dismissed(lambda d: d.response(d.answers.index("cancel"))),      # Cancel
+                         dismissed(lambda d: d.emit("close")), dismissed(lambda d: d.close())]    # Escape, closed
+
+    # No search model at all. Cancel leaves the page, the question and its lists, and refuses nothing.
     window.home()
-    seen["cancel"] = [ask("Actualizar el sistema"), find(Gtk.Entry, window.page)[0].get_text(), list(asked)]
-    seen["declined"] = ask("Actualizar el sistema")
+    seen["cancel"] = [ask("Actualizar el sistema", language="es"), left(), list(asked), sorted(window.refused)]
+    seen["cancel again"] = [ask("Actualizar el sistema", language="es"), left(), list(asked), sorted(window.refused)]
+    seen["before any download"] = [list(pulled), list(starts)]
+    # Read now is an answer: the titles, and the next question goes to them without asking.
+    says[0] = "read"
+    seen["read"] = [ask("Actualizar el sistema"), asked[-1], sorted(window.refused)]
+    seen["declined"] = [ask("Actualizar el sistema"), len(asked)]
     seen["declined topic"] = click("Actualizar el sistema\nAyuda de AI-2  ·  Español")
     seen["declined back"] = click("Back")
     seen["declined, nothing"] = ask("capital of Madrid")
     seen["declined, nothing, back"] = [click("Back"), find(Gtk.Entry, window.page)[0].get_text()]
-    seen["own"] = [ask("secret", category="own"), list(asked)]
-    window.refused.clear()
-    seen["own, asked"] = [ask("secret", category="own"), asked[-1]]
-    seen["own, declined"] = ask("secret", category="own")
+    seen["own, declined"] = [ask("secret", category="own"), len(asked)]
+    # Documents of one's own alone: download or Cancel. Cancel refuses nothing there either.
     window.refused.clear()
     window.home()
+    says[0] = "cancel"
+    seen["own, cancel"] = [ask("secret", category="own"), left(), asked[-1], sorted(window.refused)]
+    seen["own, cancel again"] = [ask("secret", category="own"), left(), len(asked), sorted(window.refused)]
     says[0] = "read"
-    seen["read"] = [ask("Actualizar el sistema"), asked[-1]]
-    seen["before any download"] = [list(pulled), list(starts)]
+    window.home()
+    ask("Actualizar el sistema")
 
     # The download that was declined can still be had, and it can fail.
     fails["pull"] = True
@@ -494,7 +523,7 @@ if case == "read-now":
     ask("Actualizar el sistema", wait=False)
     turn(until=lambda: embedded[count:] and window.read_button.get_visible())
     seen["waiting"] = [window.status.get_text(), window.page.get_sensitive(), window.lookups]
-    turn(1.5)
+    turn(until=lambda: window.status.get_text() != "Searching…")     # the reminder comes by itself, on a coarse timer
     seen["waiting longer"] = window.status.get_text()
     window.read_button.clicked()
     seen["reading"] = [page(), window.page.get_sensitive(), window.read_button.get_visible(), window.lookups]

@@ -104,7 +104,7 @@ class PackWindow(Gtk.Window):
         self.one_search = threading.Lock()  # one after the other: two would start the search model twice
         self.read_action = lambda: None
         self.language_pick = None                       # the search's list of languages
-        self.refused = set()                            # search models not wanted, asked once per window
+        self.refused = set()                # search models done without (Read now, Search available packs)
         self.returning = None               # what waits to scroll a page back to its place
         self.language = ""                  # the list of Knowledge Packs shows this one only, "" is all
         self.sharing = self.wifi = self.starting = None         # webshare.Sharing while the Knowledge Packs are shared
@@ -478,11 +478,11 @@ class PackWindow(Gtk.Window):
                     return None
                 if answer == DOWNLOAD:
                     return fetch(ready, wanted)
-                self.refused.update(m["id"] for m in wanted)        # asked once per window
+                if answer not in (READ, AVAILABLE):                 # dismissed: the page as it was, with the question
+                    return self.end_wait()                          # and its lists, and the next search asks again
+                self.refused.update(m["id"] for m in wanted)        # an answer that does without it, once per window
                 if answer == READ:
                     return self.read_now(question, choice, without, True)
-                if answer != AVAILABLE:
-                    return self.end_wait()                          # the page as it was, with the question in it
             if ready.missing and not ready.searchable:              # declined earlier, and nothing else to search
                 if not ready.readable:
                     return unavailable(ready.missing)
@@ -564,7 +564,8 @@ class PackWindow(Gtk.Window):
 
     def model_dialog(self, size, readable, searchable):
         """What to do about a search model that is not here, each answer by its name. Reading
-        comes first and is where Enter lands; with nothing to read that is Cancel."""
+        comes first and is where Enter lands; with nothing to read that is Cancel. Cancel
+        decides nothing: it only takes the question away, like Escape and closing it."""
         dialog = Gtk.Dialog(title=tr("Search Knowledge Packs"), transient_for=self, modal=True)
         box = dialog.get_content_area()
         box.set_spacing(8)
@@ -589,6 +590,7 @@ class PackWindow(Gtk.Window):
         return dialog
 
     def model_choice(self, size, readable, searchable):
+        """The answer chosen. Escape and closing the dialog are Cancel."""
         dialog = self.model_dialog(size, readable, searchable)
         dialog.show_all()
         dialog.safe.grab_focus()
