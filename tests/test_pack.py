@@ -1144,16 +1144,26 @@ def test_the_catalog_sync_keeps_the_records_also_when_a_pack_moves_on(home, monk
     # A catalog that lost a record is refused: the files it describes are on people's computers.
     plain = {"version": 1, "packs": [{"id": "tiny", "revision": 2}]}
     other = dict(record, id="other")
+    # Nothing is written then, the categories neither (review of workspace PR 285).
+    files = [home / "packs.yml", home / "pack-categories.yml"]
+    before = [f.read_bytes() for f in files]
+    newer = {"version": 1, "categories": [{"code": "01", "en": "x"}, {"code": "02", "en": "y"}]}
+    (source / "categories.yml").write_text(yaml.safe_dump(newer))
     for without in (plain, dict(moved, search_terms_records=[other])):
         capsys.readouterr()
-        assert run(without) == 1 and yaml.safe_load((home / "packs.yml").read_text()) == moved
+        assert run(without) == 1 and [f.read_bytes() for f in files] == before
         said = capsys.readouterr().out
         assert "no longer has 1 of the 1 record(s)" in said and "tiny revision 1, index abababababab" in said
         assert "Nothing was written." in said and "--drop-records" in said
+    # Categories that cannot be copied leave the catalog copy alone as well.
+    (source / "categories.yml").write_text(yaml.safe_dump({"version": 2}))
+    assert run(dict(moved, packs=[{"id": "tiny", "revision": 3}])) == 1 and [f.read_bytes() for f in files] == before
+    (source / "categories.yml").write_text(yaml.safe_dump(newer))
     # More records, and a record whose labels changed, are no loss.
     relabeled = dict(record, search_terms_labels=["Keywords"])
     more = dict(moved, search_terms_records=[relabeled, other])
     assert run(more) == 0 and yaml.safe_load((home / "packs.yml").read_text()) == more
+    assert yaml.safe_load((home / "pack-categories.yml").read_text()) == newer
     # Taking them out is asked for by name.
     assert run(plain, "--drop-records") == 0 and "search_terms_records" not in (home / "packs.yml").read_text()
     assert "2 record(s) of search terms taken out, as asked" in capsys.readouterr().out

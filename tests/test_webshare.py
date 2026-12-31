@@ -425,6 +425,12 @@ def test_no_words_keep_the_language_and_the_category(more):
         assert '<strong>Medicine and health</strong>' in page and '<a href="/?language=en">All categories</a>' in page
         assert '<a href="/?category=13">All languages</a>' in page and 'href="/?language=es&amp;category=13"' in page
         assert "first-aid" in listed(site.get("/?category=13")[1]) < everything
+        # A language and a category that no Knowledge Pack has together: said, with both ways out.
+        said = "No Knowledge Packs match this language and category."
+        assert said not in page and said not in site.get("/")[1]
+        apart = site.get("/?language=es&category=13")[1]
+        assert listed(apart) == set() and said in apart and '<a href="/?language=es">All categories</a>' in apart
+        assert '<a href="/?category=13">All languages</a>' in apart
         # What is not a category here narrows nothing and is in no link.
         for wrong in ("/?category=99", "/?category=%3Cscript%3E", "/?language=en&category=" + "9" * 500):
             page = site.get(wrong)[1]

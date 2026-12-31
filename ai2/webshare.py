@@ -768,6 +768,8 @@ def home_page(library: Library, lang: str, language: str = "", category: str = "
             f"<h2>{escape(tr('Browse Knowledge Packs'))}</h2>\n{_language_links(languages, choice, lang)}")
     if packs:
         listed = choice.of(packs)
+        if not listed:
+            body += _p(tr("No Knowledge Packs match this language and category."))
         for code in categories_of(listed):
             body += f'<h3>{escape(category_name(code, lang))}</h3>\n<ul class="list">\n'
             for p in Choice(category=code).of(listed):

@@ -514,5 +514,6 @@
   "Cancel download": "Download abbrechen",
   "The search model is downloaded.": "Das Suchmodell ist heruntergeladen.",
   "The download failed.": "Der Download ist fehlgeschlagen.",
-  "The search model that this needs is being downloaded. Try again when the download has ended.": "Das Suchmodell, das hierfür gebraucht wird, wird gerade heruntergeladen. Versuche es erneut, wenn der Download beendet ist."
+  "The search model that this needs is being downloaded. Try again when the download has ended.": "Das Suchmodell, das hierfür gebraucht wird, wird gerade heruntergeladen. Versuche es erneut, wenn der Download beendet ist.",
+  "No Knowledge Packs match this language and category.": "Kein Wissenspaket passt zu dieser Sprache und dieser Kategorie."
 }

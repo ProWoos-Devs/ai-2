@@ -77,11 +77,12 @@ def read(where: str) -> str:
     return open(where, encoding="utf-8").read()
 
 
-def categories(where: str, check: bool) -> int:
-    """Copy (or with --check compare) the categories file."""
-    data = yaml.safe_load(read(where)) or {}
+def categories(text: str, check: bool, write: bool = True) -> int:
+    """Copy (or with --check compare) the categories file. With `write` off
+    it only says whether the file could be copied."""
+    data = yaml.safe_load(text) or {}
     if data.get("version") != 1 or not data.get("categories"):
-        print(f"error: {where} is not a version 1 categories file")
+        print("error: that is not a version 1 categories file")
         return 1
     body = yaml.safe_dump(data, allow_unicode=True, sort_keys=False, width=120)
     if check:
@@ -91,8 +92,9 @@ def categories(where: str, check: bool) -> int:
             return 0
         print(f"{CATEGORIES_TARGET} is not the categories file as it stands; run: python3 tools/sync-pack-catalog.py")
         return 1
-    open(CATEGORIES_TARGET, "w", encoding="utf-8").write(CATEGORIES_HEADER + body)
-    print(f"{CATEGORIES_TARGET}: {len(data['categories'])} categories")
+    if write:
+        open(CATEGORIES_TARGET, "w", encoding="utf-8").write(CATEGORIES_HEADER + body)
+        print(f"{CATEGORIES_TARGET}: {len(data['categories'])} categories")
     return 0
 
 
@@ -101,16 +103,22 @@ def main() -> int:
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     source = args[0] if args else SOURCE
     cats_source = os.path.join(os.path.dirname(args[0]), "categories.yml") if args else CATEGORIES_SOURCE
+    drop = "--drop-records" in sys.argv[1:]
     try:
-        text = read(source)
-        rc = categories(cats_source, check)
+        text, cats = read(source), read(cats_source)
     except OSError as exc:
         if check:
             print(f"could not read the catalog ({exc}); not checked")
             return 2
         raise
-    rc = max(rc, packs_step(text, check, "--drop-records" in sys.argv[1:]))
-    if check or rc:
+    if check:
+        return max(categories(cats, True), packs_step(text, True))
+    # Both are looked at before either is written: a catalog that is refused changes no file.
+    rc = max(categories(cats, False, write=False), packs_step(text, False, drop, write=False))
+    if rc:
+        return rc
+    rc = max(categories(cats, False), packs_step(text, False, drop))
+    if rc:
         return rc
     return signatures(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(args[0]))), "packs") if args else None)
 
@@ -127,7 +135,7 @@ def record_key(record: dict) -> tuple:
     return record.get("id"), record.get("revision"), record.get("index_sha256")
 
 
-def packs_step(text: str, check: bool, drop: bool = False) -> int:
+def packs_step(text: str, check: bool, drop: bool = False, write: bool = True) -> int:
     data = yaml.safe_load(text) or {}
     packs = data.get("packs") or []
     if data.get("version") != 1 or not packs:
@@ -176,6 +184,8 @@ def packs_step(text: str, check: bool, drop: bool = False) -> int:
         print(f"Nothing was written. Put the records back in the catalog, or run again with --drop-records "
               f"to take them out of {TARGET} on purpose.")
         return 1
+    if not write:
+        return 0
     open(TARGET, "w", encoding="utf-8").write(HEADER + body)
     if lost:
         print(f"{TARGET}: {len(lost)} record(s) of search terms taken out, as asked")
