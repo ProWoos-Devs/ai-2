@@ -597,11 +597,16 @@ class ResultPages:
         self._lock = threading.Lock()
         self._asked: collections.OrderedDict = collections.OrderedDict()
 
-    def add(self, question: str, choice: Choice = Choice(), *more) -> str:
+    def add(self, kind: str, question: str, choice: Choice = Choice(), name: str | None = None) -> str:
+        """`kind` is the page the address is for: "found" a search, "titles"
+        Find in titles (in the Knowledge Pack `name`, or in those of the
+        choice), "asking" the question box. It is kept here with the
+        question, so an address opens the kind of page it was made for and
+        no other, whatever it is opened as."""
         word = secrets.token_urlsafe(9)
         with self._lock:
             self._forget()
-            self._asked[word] = ((question, choice, *more), time.monotonic())
+            self._asked[word] = ((kind, question, choice, name), time.monotonic())
         return word
 
     def asked(self, word: str) -> tuple | None:
@@ -842,18 +847,16 @@ def titles_page(query: str, found: Titles, lang: str, form: str) -> str:
         body += '<ul class="list">\n'
     for match in found.matches:
         row, p = match.row, found.packs[match.row.key]
-        about = []
-        if scope is None:
-            about.append(row.pack)
-            if p.speaks:
-                about.append(", ".join(language_name(code) for code in sorted(p.speaks)))
-            if shown.count((row.title, row.pack)) > 1:      # two topics that read the same
-                about.append(p.name)
+        about = [row.pack]          # the Knowledge Pack and its language beside each, in one Knowledge Pack too
+        if p.speaks:
+            about.append(", ".join(language_name(code) for code in sorted(p.speaks)))
+        if scope is None and shown.count((row.title, row.pack)) > 1:        # two topics that read the same
+            about.append(p.name)
         if same.count((row.title, row.key)) > 1:
             about.append(row.document)
         if match.term:
             about.append(tr("Search term: {term}").format(term=match.term))
-        small = f'<br><span class="small">{escape(" · ".join(about))}</span>' if about else ""
+        small = f'<br><span class="small">{escape(" · ".join(about))}</span>'
         body += (f'<li><a href="{escape(_topic_url(p.name, row.document))}">'
                  f'<span{_lang(p)}>{escape(row.title)}</span>{small}</a></li>\n')
     if found.matches:
@@ -935,14 +938,14 @@ class Handler(BaseHTTPRequestHandler):
         question, choice = _asked(self.rfile.read(length).decode("utf-8", "replace"))
         results = self.server.results
         if scoped:              # in that Knowledge Pack whatever else the form says; no words is its list
-            where = "/titles/" + results.add(question, Choice(), parts[1]) if question else _pack_url(parts[1])
+            where = "/titles/" + results.add("titles", question, Choice(), parts[1]) if question else _pack_url(parts[1])
         elif parts == ["find"]:
             language = f"?language={quote(choice.language, safe='')}" if choice.language else ""
-            where = "/titles/" + results.add(question, choice, None) if question else "/" + language
+            where = "/titles/" + results.add("titles", question, choice) if question else "/" + language
         elif parts == ["question"]:
-            where = "/asking/" + results.add(question, choice) if question else "/search"
+            where = "/asking/" + results.add("asking", question, choice) if question else "/search"
         else:
-            where = "/found/" + results.add(question, choice) if question else "/search"
+            where = "/found/" + results.add("found", question, choice) if question else "/search"
         self.close_connection = True
         self._send(303, "", where)
 
@@ -964,17 +967,18 @@ class Handler(BaseHTTPRequestHandler):
         parts = [unquote(part) for part in url.path.split("/")[1:]]
         if parts[0] in ("found", "titles", "asking") and len(parts) == 2:
             asked = self.server.results.asked(parts[1])
-            # An address stands for one kind of page: a search, titles (with where), or the question box.
-            if asked is None or (len(asked) == 3) != (parts[0] == "titles"):
+            # An address stands for one kind of page, kept here with it: a search, titles, or the question box.
+            if asked is None or asked[0] != parts[0]:
                 return 404, note_page(tr("Search"), tr("This result is no longer kept. Type the question again."),
                                       lang, _search_form(library.packs(), lang))
-            if parts[0] == "found":
-                return self._found(*asked, lang)
-            if parts[0] == "asking":            # the text and the choice back in the box; nothing is searched yet
+            kind, question, choice, name = asked
+            if kind == "found":
+                return self._found(question, choice, lang)
+            if kind == "asking":            # the text and the choice back in the box; nothing is searched yet
                 packs = library.packs()
                 return 200, note_page(tr("Search"), tr("Type a question"), lang,
-                                      _search_form(packs, lang, offered(asked[1], packs), asked[0]))
-            return self._titles(*asked, lang) or (missing[0], note_page(*missing[1:], lang))
+                                      _search_form(packs, lang, offered(choice, packs), question))
+            return self._titles(question, choice, name, lang) or (missing[0], note_page(*missing[1:], lang))
         if parts[0] == "pack" and len(parts) in (2, 3):
             shared = library.get(parts[1])
             if shared is not None and len(parts) == 2:

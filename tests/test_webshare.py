@@ -396,6 +396,7 @@ def test_one_knowledge_pack_has_its_contents_and_finds_in_itself(titled):
         status, page = site.find("hot oil", pack="first-aid", language="es", category="99")
         assert status == 200 and titles(page) == [("first-aid", "burns.txt")] and "note.txt" not in page
         assert 'href="/pack/first-aid">Show all topics</a>' in page and "Search term: hot oil" in page
+        assert "First Aid · English · Search term: hot oil" in page     # its name and language beside each, here too
         assert 'value="hot oil"' in page and 'action="/pack/first-aid/find"' in page
         nothing = site.find("capital", pack="first-aid")[1]
         assert titles(nothing) == [] and "Show all topics" in nothing and "Spain" not in nothing
@@ -443,11 +444,53 @@ def test_a_page_of_titles_is_looked_up_again_and_forgotten_after_a_while(titled,
         assert "Another" not in site.get(everything)[1] + site.get(one)[1]
         doc.remove_collection("first-aid")
         assert titles(site.get(everything)[1]) == []
-        assert site.get(everything.replace("/titles/", "/found/"))[0] == 404          # one address, one kind of page
+        for kind in ("found", "asking"):                                   # one address, one kind of page
+            assert site.get(everything.replace("/titles/", f"/{kind}/"))[0] == 404
         monkeypatch.setattr(webshare, "RESULT_IDLE", 0.0)
         status, page = site.get(everything)
         assert status == 404 and "Type the question again" in page and 'name="q"' in page
         assert site.get("/titles/nothing-like-it")[0] == 404 and site.get("/titles")[0] == 404
+
+
+def test_an_address_opens_only_the_kind_of_page_it_was_made_for(titled):
+    """The kind is kept with the question on this computer, so the address of
+    the question box is no search and that of a search no question box
+    (review of 2026-12-31)."""
+    with Site() as site:
+        made = {"asking": site.send("/question", q="boiling water"), "found": site.send("/search", q="boiling water"),
+                "titles": site.send("/find", q="boiling water"), "one": site.send("/pack/water/find", q="boiling water")}
+        assert site.asked == []
+        for kind, address in made.items():
+            kind = "titles" if kind == "one" else kind
+            assert address.startswith(f"/{kind}/")
+            for other in {"asking", "found", "titles"} - {kind}:
+                status, page = site.get(address.replace(f"/{kind}/", f"/{other}/"))
+                assert status == 404 and "Type the question again" in page and titles(page) == [], (kind, other)
+        assert site.asked == []                             # opened as a search, the question box searched nothing
+        assert site.get(made["asking"])[0] == 200 and site.asked == []
+        assert site.get(made["found"])[0] == 200 and site.asked == ["boiling water"]
+
+
+@pytest.mark.parametrize("where", ["/find", "/pack/water/find"])
+def test_a_pack_replaced_while_titles_are_matched_gives_no_mixed_list(titled, monkeypatch, where):
+    """Its rows were read and matched, and it was another Knowledge Pack by
+    the time the list was made (review of 2026-12-31)."""
+    match, calls = webshare.packcontents.find, []
+
+    def find(query, rows):
+        if not calls:
+            replace("water", {"boiling.txt": ["Boiling water\n\nAnother text."], "new.txt": ["Water of another pack"]},
+                    "Another Pack", **TERMS)
+        calls.append({row.key for row in rows})
+        return match(query, rows)
+    monkeypatch.setattr(webshare.packcontents, "find", find)
+    with Site() as site:
+        status, page = site.get(site.send(where, q="water"))
+    assert "water" in calls[0] and "Another" not in page and "/pack/water" not in page
+    if where == "/find":                                    # matched again in what is still shared
+        assert status == 200 and titles(page) == [("first-aid", "burns.txt")] and len(calls) == 2 and "water" not in calls[1]
+    else:
+        assert status == 404 and titles(page) == [] and len(calls) == 1
 
 
 def test_a_choice_narrows_the_titles_and_one_that_matches_nothing_says_so(titled):
@@ -966,7 +1009,7 @@ def test_stopping_during_a_search_and_starting_again_at_once(packs):
     s = sharing(embed=embed)
     address = s.server.server_address
     reader = socket.create_connection(address, timeout=5)
-    reader.sendall(f"GET /found/{s.server.results.add('burn')} HTTP/1.0\r\n\r\n".encode())
+    reader.sendall(f"GET /found/{s.server.results.add('found', 'burn')} HTTP/1.0\r\n\r\n".encode())
     assert asked.wait(5)
     s.stop()
     again = sharing(address[1])
@@ -986,7 +1029,7 @@ def test_stopping_during_a_search_and_starting_again_at_once(packs):
 def test_a_page_of_titles_ends_with_stop_and_is_not_kept_for_the_next_start(packs):
     s = sharing()
     address = s.server.server_address
-    word = s.server.results.add("burns", webshare.Choice(), None)
+    word = s.server.results.add("titles", "burns")
     idle = socket.create_connection(address, timeout=5)         # connected before, asks afterwards
     c = http.client.HTTPConnection(*address, timeout=5)
     c.request("GET", "/titles/" + word)
