@@ -354,9 +354,8 @@ class PackWindow(Gtk.Window):
         self.clear(tr("Knowledge Packs"))
         sources = packsearch.Sources()
         if sources.packs():
-            # The language of the list, and else what was last chosen for a question, with its category.
-            question = self.search_box(sources.packs(), asked, webshare.Choice(
-                self.language or self.asked_of.language, self.asked_of.category))
+            # What was last chosen for a question. Choosing a language for the list below sets it here too.
+            question = self.search_box(sources.packs(), asked, self.asked_of)
         # Buttons at their own width, in one row where they fit (Rafael, 2026-11-26: not across the
         # whole window). Short, as the window names the Knowledge Packs already; pointing at one says it in full.
         actions = Gtk.FlowBox()
@@ -820,9 +819,9 @@ class PackWindow(Gtk.Window):
                 choose.add(option)
         page, shown = self.page, self.add_to_page(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8))
 
-        def show(language):
+        def show(language, chosen=True):
             self.language = language
-            if self.language_pick:
+            if chosen and self.language_pick:           # only a language chosen here goes to the question
                 self.language_pick.set_active_id(language or "all")
             for child in shown.get_children():
                 child.destroy()
@@ -837,7 +836,7 @@ class PackWindow(Gtk.Window):
             finally:
                 self.page = page
             shown.show_all()
-        show(self.language)
+        show(self.language, False)
 
     def installed_row(self, entry, told):
         details = tr("{id}, version {version}, {documents} documents").format(

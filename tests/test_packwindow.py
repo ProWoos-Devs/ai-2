@@ -80,6 +80,20 @@ def test_find_in_titles_needs_no_search_model_and_opens_nothing_by_itself(tmp_pa
     assert seen["never"] == []
 
 
+def test_the_question_keeps_its_language_and_category_whatever_the_list_shows(tmp_path):
+    """Review of #282, 2026-12-31: the list of installed Knowledge Packs put its own language
+    back into the question box each time the first page was drawn."""
+    seen = drive("asked", tmp_path)
+    aid = seen["category"]
+    assert aid not in ("all", "other")
+    assert seen["fresh"] == ["", ["all", "all"], ["All languages"], ""]
+    assert seen["chosen"] == ["", ["en", aid], ["All languages"], ""]
+    assert seen["list on all languages"] == ["volcano", ["en", aid], ["All languages"], ""]
+    assert seen["list chosen"] == ["volcano", ["es", aid], ["Español"], "es"]
+    assert seen["list differs"] == ["", ["en", aid], ["Español"], "es"]
+    assert seen["list back to all"] == ["", ["all", aid], ["All languages"], ""]
+
+
 def test_titles_keep_the_choice_tell_twins_apart_and_never_show_a_changed_pack(tmp_path):
     """Review of the four pull requests together, 2026-12-31."""
     seen = drive("titles", tmp_path)

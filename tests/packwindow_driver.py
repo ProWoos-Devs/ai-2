@@ -135,7 +135,7 @@ if case == "contents":
     print("SEEN" + json.dumps(seen))
     sys.exit()
 
-if case in ("find", "labels", "titles"):
+if case in ("find", "labels", "titles", "asked"):
     from ai2 import cli, packsearch
 
     def find(kind, widget):
@@ -280,6 +280,50 @@ if case == "titles":
     click(raw("Same title")[0])
     seen["could not read"] = [window.status.get_text(), raw("Same title")]
     seen["never"] = never
+    print("SEEN" + json.dumps(seen))
+    sys.exit()
+
+if case == "asked":
+    # The language and the category of the question stay its own, whatever the list below shows
+    # (review of 2026-12-31): from a fresh window, with no search before the Knowledge Pack is opened.
+    cut = "Cuts and scrapes\n\nPress."
+    t.add_pack("first-aid", {"cuts.txt": [cut]}, "First Aid")
+    t.add_pack("notes", {"n.txt": ["A note\n\nText."]}, "Field Notes")
+    t.add_pack("ayuda", {"a.txt": ["Actualizar\n\nTexto."]}, "Ayuda", languages=["es"])
+    aid = webshare.category_of("first-aid", {})
+
+    def state():
+        return [find(Gtk.Entry, window.page)[0].get_text(),
+                [pick.get_active_id() for pick in find(Gtk.ComboBoxText, window.page)],
+                [b.get_label() for b in find(Gtk.RadioButton, window.page) if b.get_active()], window.language]
+
+    def through_a_pack():
+        click("Open First Aid")
+        find(Gtk.Entry, window.page)[0].set_text("volcano")
+        click("Find in titles")
+        click("Ask a question")
+        return state()
+    window.home()
+    turn(0.2)
+    seen["fresh"] = state()
+    language, category = find(Gtk.ComboBoxText, window.page)
+    assert language.set_active_id("en") and category.set_active_id(aid)
+    seen["category"] = aid
+    seen["chosen"] = state()
+    seen["list on all languages"] = through_a_pack()
+    # The list in another language than the question.
+    assert press("Español", window.page)
+    turn(0.2)
+    seen["list chosen"] = state()
+    language, category = find(Gtk.ComboBoxText, window.page)
+    assert language.set_active_id("en") and category.set_active_id(aid)
+    click("Open Ayuda")
+    click("Back")
+    seen["list differs"] = state()
+    # A language chosen for the list still goes to the question, as before.
+    assert press("All languages", window.page)
+    turn(0.2)
+    seen["list back to all"] = state()
     print("SEEN" + json.dumps(seen))
     sys.exit()
 
