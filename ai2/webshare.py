@@ -938,7 +938,10 @@ class Handler(BaseHTTPRequestHandler):
         question, choice = _asked(self.rfile.read(length).decode("utf-8", "replace"))
         results = self.server.results
         if scoped:              # in that Knowledge Pack whatever else the form says; no words is its list
-            where = "/titles/" + results.add("titles", question, Choice(), parts[1]) if question else _pack_url(parts[1])
+            # Only the name of a Knowledge Pack that is shared is kept: anything else in its place,
+            # however long, is kept as no name at all, which finds the missing page.
+            name = parts[1] if self.server.library.get(parts[1]) is not None else ""
+            where = "/titles/" + results.add("titles", question, Choice(), name) if question else _pack_url(parts[1])
         elif parts == ["find"]:
             language = f"?language={quote(choice.language, safe='')}" if choice.language else ""
             where = "/titles/" + results.add("titles", question, choice) if question else "/" + language

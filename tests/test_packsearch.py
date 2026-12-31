@@ -368,6 +368,20 @@ def test_a_pack_from_a_usb_stick_brings_its_own_labels(library, monkeypatch):
     assert found("drugi kliknięcie")[0] == []           # not words of two terms
 
 
+@pytest.mark.parametrize("interface", ["en_US.UTF-8", "es_ES.UTF-8", "de_DE.UTF-8"])
+def test_an_authors_labels_work_whatever_the_language_of_the_desktop(library, monkeypatch, interface):
+    """Both labels of one Knowledge Pack, with the desktop in English, Spanish and German."""
+    monkeypatch.setattr(packsearch.pack, "search_terms_records", lambda: [])
+    monkeypatch.setenv("LC_ALL", interface)
+    add_pack("pomoc", {"klik.txt": ["Jak kliknąć prawym przyciskiem myszy\n\nSłowa kluczowe: menu kontekstowe\n\nWskaż."],
+                       "mouse.txt": ["The mouse\n\nKeywords: second button, pointer\n\nPoint."],
+                       "kraj.txt": ["Polska\n\nStolica: Warszawa\n\nTekst."]},
+             "Pomoc", languages=["pl", "en"], search_terms_labels=["Słowa kluczowe", "Keywords"])
+    assert found("menu kontekstowe")[0] == [(2, "Pomoc", "Jak kliknąć prawym przyciskiem myszy", "menu kontekstowe")]
+    assert found("second button")[0] == [(2, "Pomoc", "The mouse", "second button")]
+    assert found("Warszawa")[0] == [] and found("Polska")[0][0][:3] == (0, "Pomoc", "Polska")
+
+
 def test_the_packs_own_labels_win_over_a_record_and_a_bad_declaration_leaves_titles(library):
     replace("first-aid", {"burn.txt": [BURN]}, "First Aid", revision=3, index={"sha256": DIGEST},
             search_terms_labels=["Keywords"])

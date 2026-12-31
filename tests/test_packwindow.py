@@ -71,12 +71,35 @@ def test_find_in_titles_needs_no_search_model_and_opens_nothing_by_itself(tmp_pa
     assert "Actualizar el sistema\nAyuda de AI-2  ·  Español" in seen["title"]
     assert "No matching titles or search terms." in seen["none"] and "Search" in seen["none"]
     assert seen["contents"][-3:] == ["Start here", "Burn or scald from heat", "Cuts and scrapes"]
-    assert "Cuts and scrapes\nSearch term: blood" in seen["in pack"]
+    assert "Cuts and scrapes\nFirst Aid  ·  English  ·  Search term: blood" in seen["in pack"]
     assert "Burn or scald from heat" not in seen["in pack"] and "Show all topics" in seen["in pack"]
     assert "Press." in seen["in pack topic"] and seen["in pack back"] == seen["in pack"]
     assert seen["all again"] == seen["contents"] == seen["cleared"]
     assert "No matching titles or search terms." in seen["in pack none"] and "Ask a question" in seen["in pack none"]
     assert seen["question"] == "volcano" and "Installed Knowledge Packs" in seen["home"]
+    assert seen["never"] == []
+
+
+def test_titles_keep_the_choice_tell_twins_apart_and_never_show_a_changed_pack(tmp_path):
+    """Review of the four pull requests together, 2026-12-31."""
+    seen = drive("titles", tmp_path)
+    language, category = seen["chosen"]
+    assert language == "en" and category not in ("all", "other")
+    assert "No matching titles or search terms." in seen["none"]
+    assert seen["back from none"] == ["volcano", [language, category]]
+    assert seen["asked from pack"] == ["volcano", [language, category]]
+    assert seen["same"] == ["Same title\nField Notes  ·  English  ·  notes-a",
+                            "Same title\nField Notes  ·  English  ·  notes-b"]
+    assert seen["twice"] == ["Twice told\nDup  ·  English  ·  dup  ·  a.txt",
+                             "Twice told\nDup  ·  English  ·  dup  ·  b.txt"]
+    assert seen["markup"] == ["<b>Bold</b> & brave\nMarks  ·  English  ·  Search term: <i>slanted</i>"]
+    assert seen["markup read as text"] == [True]
+    changed = seen["back to a changed pack"]
+    assert not any("Cuts and scrapes" in text or "Another Pack" in text for text in changed)
+    assert "No matching titles or search terms." in changed and "Find in titles" in changed
+    assert seen["opened a changed pack"] == ["This pack has changed. Open it again.",
+                                             ["Same title\nField Notes  ·  English"]]
+    assert seen["could not read"] == ["Could not read Field Notes.", ["Same title\nField Notes  ·  English"]]
     assert seen["never"] == []
 
 

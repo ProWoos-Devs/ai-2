@@ -107,6 +107,7 @@ class PackWindow(Gtk.Window):
         self.refused = set()                # search models done without (Read now, Search available packs)
         self.returning = None               # what waits to scroll a page back to its place
         self.language = ""                  # the list of Knowledge Packs shows this one only, "" is all
+        self.asked_of = webshare.Choice()   # the language and category last chosen for a question
         self.sharing = self.wifi = self.starting = None         # webshare.Sharing while the Knowledge Packs are shared
         if create:
             self.editor()
@@ -353,7 +354,9 @@ class PackWindow(Gtk.Window):
         self.clear(tr("Knowledge Packs"))
         sources = packsearch.Sources()
         if sources.packs():
-            question = self.search_box(sources.packs(), asked, webshare.Choice(self.language))
+            # The language of the list, and else what was last chosen for a question, with its category.
+            question = self.search_box(sources.packs(), asked, webshare.Choice(
+                self.language or self.asked_of.language, self.asked_of.category))
         # Buttons at their own width, in one row where they fit (Rafael, 2026-11-26: not across the
         # whole window). Short, as the window names the Knowledge Packs already; pointing at one says it in full.
         actions = Gtk.FlowBox()
@@ -443,6 +446,12 @@ class PackWindow(Gtk.Window):
         if picks:
             self.row(*picks.values())
         self.language_pick = picks.get("language")
+
+        def keep(*_):
+            self.asked_of = chosen()
+        for pick in picks.values():                     # kept for the way back to this box from a topic or a list
+            pick.connect("changed", keep)
+        keep()
         return question
 
     def search(self, question, choice, pull=False):
@@ -607,10 +616,13 @@ class PackWindow(Gtk.Window):
             return
         self.find_titles(question, choice, note, download)
 
-    def find_titles(self, query, choice, note="", download=False):
-        """Titles and the authors' search terms, with no search model."""
-        self.job(tr("Find in titles"), lambda: packsearch.find_titles(query, choice),
-                 lambda found: self.titles_found(query, choice, found, None, note, download))
+    def find_titles(self, query, choice, note="", download=False, focus=None, then=None):
+        """Titles and the authors' search terms, with no search model. `then` follows the list."""
+        def found(result):
+            self.titles_found(query, choice, result, focus, note, download)
+            if then:
+                then()
+        self.job(tr("Find in titles"), lambda: packsearch.find_titles(query, choice), found)
 
     def titles_found(self, query, choice, found, focus=None, note="", download=False):
         """`note` says why the titles stand where passages were asked for, and `download`
@@ -633,15 +645,24 @@ class PackWindow(Gtk.Window):
             self.row(button(tr("Download search model"), lambda: self.search(query, choice, True),
                             "folder-download-symbolic"))
         self.line(tr("Also searches terms supplied by the author."))
-        selected = self.matches(found, lambda: self.titles_found(query, choice, found, focus, note, download), True,
-                                lambda key: self.titles_found(query, choice, found, key, note, download), focus)
+        def shown(key=None, then=None):
+            """The list again. Never the rows of a Knowledge Pack that has changed since they
+            were read: then the titles are looked up again in what is installed now."""
+            if any(source.changed() for source in found.sources.values()):
+                return self.find_titles(query, choice, note, download, key, then)
+            self.titles_found(query, choice, found, key, note, download)
+            if then:
+                then()
+        selected = self.matches(found, lambda then: shown(focus, then), True, shown, focus)
         self.page.show_all()
         (selected or back).grab_focus()
 
     def matches(self, found, again, named, back, focus=None):
         """The topics found, each a button that opens it and nothing else: no excerpt, and
-        nothing opens by itself. `named` adds the Knowledge Pack to each. Returns the button
-        of `focus`, which is (Knowledge Pack, document)."""
+        nothing opens by itself, with its Knowledge Pack and language beside it. `named` is a
+        list from several Knowledge Packs, where two of the same title are told apart.
+        `again(then)` shows the list once more after a topic could not be read, and `then`
+        follows it. Returns the button of `focus`, which is (Knowledge Pack, document)."""
         if found.unread:
             self.line(tr("Not searched this time: {names}").format(names=", ".join(found.unread)))
         if not found.matches:
@@ -650,13 +671,11 @@ class PackWindow(Gtk.Window):
         selected = None
         for match in found.matches:
             row, source = match.row, found.sources[match.row.key]
-            about = []
-            if named:
-                about.append(row.pack)
-                if source.speaks:
-                    about.append(", ".join(webshare.language_name(code) for code in sorted(source.speaks)))
-                if shown.count((row.title, row.pack)) > 1:      # two topics that read the same
-                    about.append(source.collection)
+            about = [row.pack]
+            if source.speaks:
+                about.append(", ".join(webshare.language_name(code) for code in sorted(source.speaks)))
+            if named and shown.count((row.title, row.pack)) > 1:        # two topics that read the same
+                about.append(source.collection)
             if [(m.row.title, m.row.key) for m in found.matches].count((row.title, row.key)) > 1:
                 about.append(row.document)
             if match.term:
@@ -665,12 +684,11 @@ class PackWindow(Gtk.Window):
             def read(source=source, row=row):
                 def loaded(hit):
                     if hit is None:
-                        again()
-                        self.read_error(source.collection, source.title, source.stamp)
+                        again(lambda: self.read_error(source.collection, source.title, source.stamp))
                     else:
                         self.topic(hit, lambda: back((row.key, row.document)))
                 self.job(tr("Find in titles"), lambda: packsearch.topic(source, row.document), loaded)
-            item = button("\n".join([row.title, "  ·  ".join(about)] if about else [row.title]), read)
+            item = button("\n".join([row.title, "  ·  ".join(about)]), read)
             item.set_halign(Gtk.Align.FILL)
             label = item.get_child()
             label.set_xalign(0)
@@ -891,7 +909,7 @@ class PackWindow(Gtk.Window):
         line = self.row(wanted, button(tr("Find in titles"), find, "edit-find-symbolic"))
         line.set_child_packing(wanted, True, True, 0, Gtk.PackType.START)
         if found is not None:
-            selected = self.matches(found, lambda: self.contents(source, home, None, query, found), False,
+            selected = self.matches(found, lambda then: (self.contents(source, home, None, query, found), then()), False,
                                     lambda key: self.contents(source, home, key, query, found), focus)
             self.row(button(tr("Show all topics"), lambda: self.contents(source, home), "view-list-symbolic"),
                      button(tr("Ask a question"), lambda: self.home(asked=query), "system-search-symbolic"))

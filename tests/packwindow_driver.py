@@ -135,7 +135,7 @@ if case == "contents":
     print("SEEN" + json.dumps(seen))
     sys.exit()
 
-if case in ("find", "labels"):
+if case in ("find", "labels", "titles"):
     from ai2 import cli, packsearch
 
     def find(kind, widget):
@@ -190,7 +190,7 @@ if case == "find":
     turn(until=lambda: not window.busy)
     turn(0.2)
     seen["in pack"] = plain()
-    click("Cuts and scrapes\nSearch term: blood")
+    click("Cuts and scrapes\nFirst Aid  ·  English  ·  Search term: blood")
     seen["in pack topic"] = plain()
     click("Back")
     seen["in pack back"] = plain()
@@ -211,6 +211,74 @@ if case == "find":
     click("Ask a question")
     seen["question"] = find(Gtk.Entry, window.page)[0].get_text()
     seen["home"] = plain()
+    seen["never"] = never
+    print("SEEN" + json.dumps(seen))
+    sys.exit()
+
+if case == "titles":
+    # What the review of the four pull requests together found (2026-12-31).
+    cut = "Cuts and scrapes\n\nSearch terms: cut, blood\n\nPress."
+    t.add_pack("first-aid", {"cuts.txt": [cut]}, "First Aid", search_terms_labels=["Search terms"])
+    for name in ("notes-a", "notes-b"):
+        t.add_pack(name, {"same.txt": ["Same title\n\nText of " + name]}, "Field Notes")
+    t.add_pack("dup", {"a.txt": ["Twice told\n\nOne."], "b.txt": ["Twice told\n\nTwo."]}, "Dup")
+    t.add_pack("marks", {"m.txt": ["<b>Bold</b> & brave\n\nSearch terms: <i>slanted</i>\n\nText."]}, "Marks",
+               search_terms_labels=["Search terms"])
+    t.add_pack("ayuda", {"a.txt": ["Actualizar\n\nTexto."]}, "Ayuda", languages=["es"])
+    aid = webshare.category_of("first-aid", {})
+
+    def box():
+        return find(Gtk.Entry, window.page)[0]
+
+    def picks():
+        return [pick.get_active_id() for pick in find(Gtk.ComboBoxText, window.page)]
+
+    def titles(query):
+        box().set_text(query)
+        click("Find in titles")
+        return words(window.page)
+
+    def raw(label):
+        return [b.get_label() for b in find(Gtk.Button, window.page) if (b.get_label() or "").startswith(label)]
+    window.home()
+    turn(0.2)
+    language, category = find(Gtk.ComboBoxText, window.page)
+    assert language.set_active_id("en") and category.set_active_id(aid)
+    seen["chosen"] = picks()
+    # The language and the category go back to the question box with the text.
+    seen["none"] = titles("volcano")
+    click("Back")
+    seen["back from none"] = [box().get_text(), picks()]
+    click("Open First Aid")
+    box().set_text("volcano")
+    click("Find in titles")
+    click("Ask a question")
+    seen["asked from pack"] = [box().get_text(), picks()]
+    for pick in find(Gtk.ComboBoxText, window.page):
+        pick.set_active_id("all")
+    # Two of the same title: by the Knowledge Pack's name here, and by the document in one Knowledge Pack.
+    titles("Same title")
+    seen["same"] = raw("Same title")
+    titles("Twice told")
+    seen["twice"] = raw("Twice told")
+    titles("slanted")
+    seen["markup"] = raw("<b>")
+    seen["markup read as text"] = [not b.get_child().get_use_markup() for b in find(Gtk.Button, window.page)
+                                   if (b.get_label() or "").startswith("<b>") and isinstance(b.get_child(), Gtk.Label)]
+    # A Knowledge Pack replaced while its topic is read: Back looks the titles up again.
+    titles("blood")
+    click("Cuts and scrapes\nFirst Aid  ·  English  ·  Search term: blood")
+    t.replace("first-aid", {"new.txt": ["A topic of another pack"]}, "Another Pack")
+    click("Back")
+    seen["back to a changed pack"] = words(window.page)
+    # And one replaced before its topic is opened: said, and its rows are gone.
+    titles("Same title")
+    t.replace("notes-a", {"z.txt": ["Other"]}, "Changed")
+    click(seen["same"][0])
+    seen["opened a changed pack"] = [window.status.get_text(), raw("Same title")]
+    packsearch.topic = lambda *a: None
+    click(raw("Same title")[0])
+    seen["could not read"] = [window.status.get_text(), raw("Same title")]
     seen["never"] = never
     print("SEEN" + json.dumps(seen))
     sys.exit()

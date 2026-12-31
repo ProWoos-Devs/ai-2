@@ -493,6 +493,47 @@ def test_a_pack_replaced_while_titles_are_matched_gives_no_mixed_list(titled, mo
         assert status == 404 and titles(page) == [] and len(calls) == 1
 
 
+def test_only_the_name_of_a_shared_knowledge_pack_is_kept_and_forms_have_their_limits(titled, capfd):
+    """Review of the four pull requests together, 2026-12-31: the name in the
+    address of a form was kept as it came, however long."""
+    with Site() as site:
+        kept = site.server.results
+        long = "x" * 5000
+        address = site.send(f"/pack/{long}/find", q="water")
+        assert site.get(address)[0] == 404
+        assert kept.asked(address.rsplit("/", 1)[1]) == ("titles", "water", webshare.Choice(), "")
+        address = site.send("/pack/water/find", q="water")
+        assert kept.asked(address.rsplit("/", 1)[1])[3] == "water" and site.get(address)[0] == 200
+        # What is typed is cut, a choice too, and a form that is too large is refused.
+        address = site.send("/find", q="w" * 5000, language="e" * 500, category="9" * 500)
+        kind, question, choice, name = kept.asked(address.rsplit("/", 1)[1])
+        assert len(question) == webshare.MAX_QUESTION and name is None
+        assert len(choice.language) == len(choice.category) == webshare.MAX_CHOICE
+        for path in ("/find", "/search", "/question", "/pack/water/find"):
+            c = http.client.HTTPConnection(*site.server.server_address, timeout=20)
+            c.request("POST", path, body="q=" + "w" * webshare.MAX_FORM,
+                      headers={"Content-Type": "application/x-www-form-urlencoded"})
+            assert c.getresponse().status == 400, path
+            c.close()
+        site.get(site.send("/find", q="my private words"))
+        site.get("/pack/water/boiling.txt")
+    written = capfd.readouterr()
+    assert written.out == "" and written.err == ""          # nobody's questions or reading are written down
+
+
+def test_a_pack_replaced_while_a_topic_is_read_shows_none_of_it(titled, monkeypatch):
+    read = webshare.read_topic
+
+    def reading(shared, document):
+        paragraphs = read(shared, document)
+        replace("water", {"boiling.txt": ["Boiling water\n\nAnother text."]}, "Another Pack", **TERMS)
+        return paragraphs
+    monkeypatch.setattr(webshare, "read_topic", reading)
+    with Site() as site:
+        status, page = site.get("/pack/water/boiling.txt")
+    assert status == 404 and "bubbles" not in page and "Another" not in page
+
+
 def test_a_choice_narrows_the_titles_and_one_that_matches_nothing_says_so(titled):
     add_pack("agua", {"hervir.txt": ["Hervir el agua\n\nTérminos de búsqueda: water, agua segura"]}, "Agua",
              languages=["es"], search_terms_labels=["Términos de búsqueda"])
