@@ -1125,8 +1125,12 @@ def test_the_records_are_read_from_the_catalog_once(monkeypatch):
     for _ in range(20):
         assert pack.search_terms_records() == first
     assert len(reads) == 1 and len(first) == 14
+    # What a caller does to its list, to a record or to a record's labels reaches no later call.
+    kept = pack.search_terms_records()
+    first[0]["search_terms_labels"].append("changed")
+    first[0]["id"] = "changed"
     first.clear()
-    assert len(pack.search_terms_records()) == 14
+    assert pack.search_terms_records() == kept and len(kept) == 14 and len(reads) == 1
 
 
 def test_the_catalog_sync_keeps_the_records_also_when_a_pack_moves_on(home, monkeypatch, capsys):

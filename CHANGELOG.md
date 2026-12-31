@@ -2,7 +2,7 @@
 
 All notable changes to AI-2: the `ai-2` tool (semantic versions, matching the `ai-2` pacman package) and the AI-2 ISO (date snapshots, `artix-ai2-runit-YYYYMMDD-x86_64.iso`, each tagged `iso-YYYYMMDD` in git at the commit it was built from). Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [0.43.0] - 2026-12-31
+## [0.43.0] - 2027-01-01
 
 ### Added
 - **Open a Knowledge Pack and read it, with no search model.** In the Knowledge Packs window every installed Knowledge Pack has **Open**, which shows its **Contents**: Start here first, About this pack last, and every topic opens whole with its source, version, attribution and license. Back returns to the list where it was. Opening reads that Knowledge Pack only, starts no model and downloads nothing.

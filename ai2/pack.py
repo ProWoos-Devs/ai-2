@@ -27,6 +27,7 @@ table (Knowledge Packs review 2026-09-15, section 2.3).
 from __future__ import annotations
 
 import hashlib
+import copy
 import functools
 import importlib.resources
 import os
@@ -522,7 +523,7 @@ def search_terms_records() -> list[dict]:
     each, the label found in it. Not part of load_catalog(), which stays the
     list of Knowledge Packs to fetch."""
     text = importlib.resources.files("ai2").joinpath("data/packs.yml").read_text()
-    return list(_records_in(text))
+    return copy.deepcopy(list(_records_in(text)))       # the caller's own: nothing it does reaches the kept ones
 
 
 @functools.lru_cache(maxsize=1)
