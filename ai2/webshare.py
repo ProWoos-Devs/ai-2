@@ -16,7 +16,9 @@ What it costs. Reading a topic is cheap. A search turns the question into
 numbers with the search model, which on an old computer is seconds of its
 processor, so searches wait in one line of limited length (Searches) while
 everybody else goes on reading, and the same question asked twice is looked
-up once."""
+up once. Finding a topic by its title compares text and nothing else, so it
+does not wait in that line and works while the search model is busy, missing
+or broken."""
 
 from __future__ import annotations
 
@@ -40,7 +42,7 @@ import time
 from typing import NamedTuple
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from . import doc, i18n, knowledgesearch, pack, packbrowse
+from . import doc, i18n, knowledgesearch, pack, packbrowse, packcontents
 from .i18n import tr
 
 PORT = 7080                 # beside Gopher's 7071
@@ -61,6 +63,7 @@ RESULT_PAGES = 2000         # addresses of result pages remembered at a time
 RESULT_IDLE = 600.0         # seconds until one that nobody opens is forgotten
 LOOK_EVERY = 3.0            # seconds between looks at whether what is shared is still the same
 TITLE = 100                 # characters of a topic's title in a list
+TERM_PARTS = 8              # parts of a topic read at most for its search terms paragraph
 
 
 # ------------------------------------------------------------- the network
@@ -153,9 +156,23 @@ class Shared:
         self.languages = [str(lang) for lang in known] if isinstance(known, list) else []
         self.speaks = speaks(manifest)
         self.category = category_of(name, manifest)
+        self._rows: list[packcontents.Row] | None = None
+        self._reading = threading.Lock()
 
     def open(self) -> sqlite3.Connection:
         return doc.open_store_readonly(self.path)
+
+    def rows(self) -> list[packcontents.Row]:
+        """Its topics as Find in titles looks at them, read once for as long
+        as it is shared: only the topics of its list, and of each only what
+        the Knowledge Pack itself published."""
+        with self._reading:
+            if self._rows is None:
+                with closing(self.open()) as conn:
+                    found = title_rows(conn, pack.search_terms_labels(self.manifest), self.name, self.title,
+                                       self.titles, "WHERE docs.path = docs.name")
+                self._rows = [row for row in found if row.document in self.titles]
+            return self._rows
 
 
 class Entry(NamedTuple):
@@ -234,6 +251,38 @@ def categories_of(packs: list[Shared]) -> list[str]:
 def topic_order(topic: tuple[str, str]):
     stem = os.path.splitext(topic[0])[0]
     return {"start-here": 0, "about-this-pack": 2}.get(stem, 1), topic[1].casefold(), topic[0]
+
+
+def title_rows(conn: sqlite3.Connection, labels: list[str], key: str, title: str, titles: dict[str, str],
+               where: str = "") -> list[packcontents.Row]:
+    """The topics of one open index as Find in titles looks at them: the
+    title shown, the whole first line, and the search terms its author wrote
+    under one of `labels`. Text only: no vector is read. The terms paragraph
+    follows the title, so two parts hold it nearly always; a longer one is
+    read on, up to TERM_PARTS, and what is still unfinished then loses its
+    last term."""
+    rows = []
+    for doc_id, name, total in conn.execute(
+            "SELECT docs.id, docs.name, (SELECT COUNT(*) FROM chunks WHERE chunks.doc_id = docs.id) "
+            f"FROM docs {where}").fetchall():
+        def parts(first, last):
+            return [row[0] or "" for row in conn.execute(
+                "SELECT text FROM chunks WHERE doc_id = ? AND ord >= ? AND ord < ? ORDER BY ord",
+                (doc_id, first, last))]
+        read = parts(0, 2 if labels else 1)
+        first = next((" ".join(line.split()) for line in "".join(read[:1]).split("\n") if line.strip()), "")
+        terms = []
+        while labels and read:
+            paragraphs = doc.join_paragraphs(read)
+            finished = len(paragraphs) > 2 or len(read) >= total
+            terms = packcontents.terms(paragraphs, labels, finished)
+            labeled = len(paragraphs) < 2 or any(paragraphs[1].startswith(x + ":") for x in labels)
+            more = parts(len(read), len(read) + 1) if labeled and not finished and len(read) < TERM_PARTS else []
+            if not more:
+                break
+            read += more
+        rows.append(packcontents.Row(key, title, name, titles.get(name, name), first, tuple(terms)))
+    return rows
 
 
 def read_pack(name: str) -> Shared | str:
@@ -360,6 +409,41 @@ def read_topic(shared: Shared, document: str) -> list[str] | None:
     except sqlite3.Error:
         return None
     return doc.join_paragraphs([r[0] for r in rows]) or None
+
+
+class Titles(NamedTuple):
+    """What Find in titles found in what is shared."""
+    matches: list                       # packcontents.Match, best first
+    packs: dict                         # the Knowledge Pack of each, by its name
+    unread: list                        # titles of those that could not be read
+    scope: Shared | None                # the one Knowledge Pack that was looked in, None for the list
+
+
+def find_titles(library: Library, query: str, choice: Choice = Choice(), name: str | None = None) -> Titles | None:
+    """The topics that the typed words name, by title or by a search term of
+    their author: in the Knowledge Pack `name`, or in the shared ones of the
+    choice. No search model has a part in it and nothing waits in the line.
+    None when that Knowledge Pack is not shared: a name that is not there
+    never becomes all of them. Only topics of the lists the pages show are
+    looked at, and what stopped being shared meanwhile is looked up again."""
+    while True:
+        packs = library.packs()
+        state = tuple(p.name for p in packs)
+        scope = next((p for p in packs if p.name == name), None) if name is not None else None
+        if name is not None and scope is None:
+            return None
+        rows, usable, unread = [], {}, []
+        for p in [scope] if scope is not None else choice.of(packs):
+            try:
+                rows += p.rows()
+            except doc.DAMAGED:
+                unread.append(p.title)
+                continue
+            usable[p.name] = p
+        found = Titles(packcontents.find(query, rows), usable, unread, scope)
+        if library.state() == state:
+            return found
+        # What is shared only gets less, so this ends.
 
 
 # --------------------------------------------------------------- searching
@@ -513,14 +597,14 @@ class ResultPages:
         self._lock = threading.Lock()
         self._asked: collections.OrderedDict = collections.OrderedDict()
 
-    def add(self, question: str, choice: Choice = Choice()) -> str:
+    def add(self, question: str, choice: Choice = Choice(), *more) -> str:
         word = secrets.token_urlsafe(9)
         with self._lock:
             self._forget()
-            self._asked[word] = ((question, choice), time.monotonic())
+            self._asked[word] = ((question, choice, *more), time.monotonic())
         return word
 
-    def asked(self, word: str) -> tuple[str, Choice] | None:
+    def asked(self, word: str) -> tuple | None:
         with self._lock:
             self._forget()
             if word not in self._asked:
@@ -551,7 +635,8 @@ input{width:100%;margin:6px 0}
 .half{display:inline-block;width:48%;margin-right:1%;vertical-align:bottom}
 select{width:100%;margin:6px 0;background:#fff;color:inherit}
 .show a,.show strong{display:inline-block;padding:10px 12px 10px 0}
-button{background:#0b5c2e;color:#fff;border-color:#0b5c2e;min-width:8em}
+button{background:#0b5c2e;color:#fff;border-color:#0b5c2e;min-width:8em;margin:6px 6px 0 0}
+button.other{background:#fff;color:#0b5c2e}
 p,li,h1,h2,h3{overflow-wrap:break-word;word-wrap:break-word}
 .hit{border-left:4px solid #0b5c2e;padding:0 0 0 14px;margin:24px 0}
 .small{font-size:.85em;color:#4a534d}
@@ -604,6 +689,8 @@ def _select(name: str, label: str, everything: str, options: list[tuple[str, str
 
 
 def _search_form(packs: list[Shared], lang: str, choice: Choice = Choice(), question: str = "") -> str:
+    """The question box. Search comes first, so it is what Enter does; Find
+    in titles sends the same text and the same choice to the titles."""
     languages = [(code, language_name(code)) for code in languages_of(packs)]
     categories = [(code, category_name(code, lang)) for code in categories_of(packs)]
     return ('<form action="/search" method="post" autocomplete="off">\n'
@@ -611,7 +698,34 @@ def _search_form(packs: list[Shared], lang: str, choice: Choice = Choice(), ques
             f'<input id="q" name="q" type="search" maxlength="{MAX_QUESTION}" value="{escape(question)}">\n'
             + _select("language", tr("Language"), tr("All languages"), languages, choice.language)
             + _select("category", tr("Category"), tr("All categories"), categories, choice.category) +
-            f'<div><button type="submit">{escape(tr("Search"))}</button></div>\n</form>\n')
+            f'<div><button type="submit">{escape(tr("Search"))}</button>\n'
+            f'<button type="submit" class="other" formaction="/find">{escape(tr("Find in titles"))}</button></div>\n'
+            '</form>\n')
+
+
+def _find_url(name: str) -> str:
+    return _pack_url(name) + "/find"
+
+
+def _pack_form(shared: Shared, query: str = "", ask: bool = False) -> str:
+    """Find in titles within one Knowledge Pack, which is what Enter does
+    there. `ask` adds the way to the question box with the same text."""
+    question = (f'<button type="submit" class="other" formaction="/question">{escape(tr("Ask a question"))}</button>'
+                if ask else "")
+    return (f'<form action="{escape(_find_url(shared.name))}" method="post" autocomplete="off">\n'
+            f'<label for="q">{escape(tr("Find in titles"))}</label>\n'
+            f'<input id="q" name="q" type="search" maxlength="{MAX_QUESTION}" value="{escape(query)}">\n'
+            f'<div><button type="submit">{escape(tr("Find in titles"))}</button>\n{question}</div>\n</form>\n'
+            + _p(tr("Also searches terms supplied by the author."), "small"))
+
+
+def _read_now(question: str, choice: Choice) -> str:
+    """The same text and choice sent to the titles with one button, for a
+    page that has no box to type in."""
+    hidden = "".join(f'<input type="hidden" name="{name}" value="{escape(value)}">\n'
+                     for name, value in (("q", question), *zip(Choice._fields, choice)) if value)
+    return (f'<form action="/find" method="post">\n{hidden}'
+            f'<div><button type="submit" class="other">{escape(tr("Find in titles"))}</button></div>\n</form>\n')
 
 
 def _language_links(languages: list[str], chosen: str) -> str:
@@ -648,7 +762,8 @@ def home_page(library: Library, lang: str, language: str = "") -> str:
 
 
 def pack_page(shared: Shared, lang: str) -> str:
-    body = f'<h1{_lang(shared)}>{escape(shared.title)}</h1>\n<ul class="list"{_lang(shared)}>\n'
+    body = (f'<h1{_lang(shared)}>{escape(shared.title)}</h1>\n{_pack_form(shared)}'
+            f'<h2>{escape(tr("Contents"))}</h2>\n<ul class="list"{_lang(shared)}>\n')
     for document, title in shared.topics:
         body += f"<li>{_link(_topic_url(shared.name, document), title)}</li>\n"
     return page(shared.title, body + "</ul>\n" + terms(shared), lang)
@@ -709,11 +824,51 @@ def results_page(question: str, answer: Answer, lang: str, form: str) -> str:
     return page(tr("Closest passages"), body + "".join(terms(p) for p in used.values()), lang)
 
 
-def waiting_page(question: str, before: int, lang: str) -> str:
+def titles_page(query: str, found: Titles, lang: str, form: str) -> str:
+    """The topics found, each a link that opens it and nothing else: no
+    excerpt, and nothing opens by itself. The words that were typed are in
+    the box and nowhere else."""
+    body = f"<h1>{escape(tr('Find in titles'))}</h1>\n{form}"
+    scope = found.scope
+    if scope is None:
+        body += _p(tr("Also searches terms supplied by the author."), "small")
+    if found.unread:
+        body += _p(tr("Not searched this time: {names}").format(names=", ".join(found.unread)))
+    if not found.matches:
+        body += _p(tr("No matching titles or search terms."))
+    shown = [(m.row.title, m.row.pack) for m in found.matches]
+    same = [(m.row.title, m.row.key) for m in found.matches]
+    if found.matches:
+        body += '<ul class="list">\n'
+    for match in found.matches:
+        row, p = match.row, found.packs[match.row.key]
+        about = []
+        if scope is None:
+            about.append(row.pack)
+            if p.speaks:
+                about.append(", ".join(language_name(code) for code in sorted(p.speaks)))
+            if shown.count((row.title, row.pack)) > 1:      # two topics that read the same
+                about.append(p.name)
+        if same.count((row.title, row.key)) > 1:
+            about.append(row.document)
+        if match.term:
+            about.append(tr("Search term: {term}").format(term=match.term))
+        small = f'<br><span class="small">{escape(" · ".join(about))}</span>' if about else ""
+        body += (f'<li><a href="{escape(_topic_url(p.name, row.document))}">'
+                 f'<span{_lang(p)}>{escape(row.title)}</span>{small}</a></li>\n')
+    if found.matches:
+        body += "</ul>\n"
+    if scope is not None:           # its terms as under its list; a list of titles from many has the terms in each topic
+        body += f"<p>{_link(_pack_url(scope.name), tr('Show all topics'))}</p>\n" + terms(scope)
+    return page(tr("Find in titles"), body, lang)
+
+
+def waiting_page(question: str, before: int, lang: str, choice: Choice = Choice()) -> str:
     body = f"<h1>{escape(tr('Searching...'))}</h1>\n{_p(question)}"
     if before:
         body += _p(tr("Searches before yours: {count}").format(count=before))
     body += _p(tr("The result appears by itself. You can browse the Knowledge Packs meanwhile."))
+    body += _p(tr("Search is still running. You can read now.")) + _read_now(question, choice)
     return page(tr("Searching..."), body, lang, reload=RELOAD)
 
 
@@ -762,17 +917,34 @@ class Handler(BaseHTTPRequestHandler):
     do_HEAD = do_GET
 
     def do_POST(self):
-        """The search form. It leads on to the page of its result, so that
-        going back or reloading does not ask to send the form again."""
+        """A form: a search, Find in titles in everything or in one Knowledge
+        Pack, or the way back to the question box. Each leads on to a page
+        with an address of its own, so that going back or reloading does not
+        ask to send the form again, and what was typed is in no address."""
         try:
             length = int(self.headers.get("Content-Length", ""))
         except ValueError:
             length = -1
-        if urlsplit(self.path).path != "/search" or not 0 <= length <= MAX_FORM:
+        try:
+            parts = [unquote(part) for part in urlsplit(self.path).path.split("/")[1:]]
+        except ValueError:
+            parts = []
+        scoped = len(parts) == 3 and parts[0] == "pack" and parts[2] == "find"
+        if not (parts in (["search"], ["find"], ["question"]) or scoped) or not 0 <= length <= MAX_FORM:
             return self.send_error(400)
         question, choice = _asked(self.rfile.read(length).decode("utf-8", "replace"))
+        results = self.server.results
+        if scoped:              # in that Knowledge Pack whatever else the form says; no words is its list
+            where = "/titles/" + results.add(question, Choice(), parts[1]) if question else _pack_url(parts[1])
+        elif parts == ["find"]:
+            language = f"?language={quote(choice.language, safe='')}" if choice.language else ""
+            where = "/titles/" + results.add(question, choice, None) if question else "/" + language
+        elif parts == ["question"]:
+            where = "/asking/" + results.add(question, choice) if question else "/search"
+        else:
+            where = "/found/" + results.add(question, choice) if question else "/search"
         self.close_connection = True
-        self._send(303, "", "/found/" + self.server.results.add(question, choice) if question else "/search")
+        self._send(303, "", where)
 
     def _answer(self, lang: str) -> tuple[int, str]:
         library = self.server.library
@@ -790,12 +962,19 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/search":
             return 200, note_page(tr("Search"), tr("Type a question"), lang, _search_form(library.packs(), lang))
         parts = [unquote(part) for part in url.path.split("/")[1:]]
-        if parts[0] == "found" and len(parts) == 2:
+        if parts[0] in ("found", "titles", "asking") and len(parts) == 2:
             asked = self.server.results.asked(parts[1])
-            if asked is None:
+            # An address stands for one kind of page: a search, titles (with where), or the question box.
+            if asked is None or (len(asked) == 3) != (parts[0] == "titles"):
                 return 404, note_page(tr("Search"), tr("This result is no longer kept. Type the question again."),
                                       lang, _search_form(library.packs(), lang))
-            return self._found(*asked, lang)
+            if parts[0] == "found":
+                return self._found(*asked, lang)
+            if parts[0] == "asking":            # the text and the choice back in the box; nothing is searched yet
+                packs = library.packs()
+                return 200, note_page(tr("Search"), tr("Type a question"), lang,
+                                      _search_form(packs, lang, offered(asked[1], packs), asked[0]))
+            return self._titles(*asked, lang) or (missing[0], note_page(*missing[1:], lang))
         if parts[0] == "pack" and len(parts) in (2, 3):
             shared = library.get(parts[1])
             if shared is not None and len(parts) == 2:
@@ -804,6 +983,22 @@ class Handler(BaseHTTPRequestHandler):
             if paragraphs and library.get(parts[1]) is shared:      # still that one after reading
                 return 200, topic_page(shared, parts[2], paragraphs, lang)
         return missing[0], note_page(*missing[1:], lang)
+
+    def _titles(self, query: str, requested: Choice, name: str | None, lang: str) -> tuple[int, str] | None:
+        """Looked up again from what is shared now each time the page is
+        opened. None when its Knowledge Pack is not shared."""
+        library = self.server.library
+        found = find_titles(library, query, requested, name)
+        if found is None:
+            return None
+        if found.scope is not None:
+            return 200, titles_page(query, found, lang, _pack_form(found.scope, query, ask=True))
+        packs = library.packs()
+        form = _search_form(packs, lang, offered(requested, packs), query)
+        if packs and not requested.of(packs):
+            return 200, note_page(tr("Find in titles"), tr("No Knowledge Pack here is in that language and category. "
+                                                           "Choose others and search again."), lang, form)
+        return 200, titles_page(query, found, lang, form)
 
     def _found(self, question: str, requested: Choice, lang: str) -> tuple[int, str]:
         library, searches = self.server.library, self.server.searches
@@ -822,7 +1017,7 @@ class Handler(BaseHTTPRequestHandler):
                                       tr("Try again in a moment. You can still browse the Knowledge Packs."),
                                       lang, form)
             if not found.done.wait(max(0.0, until - time.monotonic())):
-                return 200, waiting_page(question, searches.before(found), lang)
+                return 200, waiting_page(question, searches.before(found), lang, choice)
             answer = found.answer
             if answer.state is None or answer.state == library.state():
                 return 200, results_page(question, answer, lang, form)

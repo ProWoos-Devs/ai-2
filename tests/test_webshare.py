@@ -14,7 +14,7 @@ from urllib.parse import quote, urlencode
 import pytest
 import yaml
 
-from ai2 import cli, doc, pack, webshare
+from ai2 import cli, doc, pack, packsearch, webshare
 
 
 def vec(text):
@@ -77,9 +77,13 @@ class Site:
         return self.get(self.found(question, **choice), lang)
 
     def found(self, question, **choice):
+        return self.send("/search", q=question, **choice)
+
+    def send(self, path, **form):
+        """A form sent, and the address it leads to."""
         c = http.client.HTTPConnection(*self.server.server_address, timeout=20)
         try:
-            c.request("POST", "/search", body=urlencode({"q": question, **choice}),
+            c.request("POST", path, body=urlencode(form),
                       headers={"Content-Type": "application/x-www-form-urlencoded"})
             r = c.getresponse()
             r.read()
@@ -87,6 +91,10 @@ class Site:
             return r.headers["Location"]
         finally:
             c.close()
+
+    def find(self, query, pack=None, lang="en", **choice):
+        """Find in titles, in everything or in one Knowledge Pack: (status, page)."""
+        return self.get(self.send(f"/pack/{quote(pack, safe='')}/find" if pack else "/find", q=query, **choice), lang)
 
     def ask(self, path, method="GET", lang="en"):
         c = http.client.HTTPConnection(*self.server.server_address, timeout=20)
@@ -321,6 +329,190 @@ def test_an_empty_question_asks_for_one(packs):
         assert "Type a question" in site.get(site.found(" "))[1] and site.asked == []
 
 
+# ---------------------------------------------------------- find in titles
+
+TERMS = {"search_terms_labels": ["Search terms"]}
+
+
+@pytest.fixture
+def titled(packs):
+    """Knowledge Packs whose topics have search terms of their authors."""
+    add_pack("first-aid", {"burns.txt": ["Burn or scald from heat\n\nSearch terms: hot oil, steam, boiling water\n\n"
+                                         "Cool the burn under running water."],
+                           "about-this-pack.txt": ["About this pack\n\nWho wrote it."]}, "First Aid", **TERMS)
+    add_pack("water", {"boiling.txt": ["Boiling water\n\nSearch terms: make water safe\n\nHeat it until it bubbles."],
+                       "note.txt": ["A note: hot oil is not water\n\nNothing else."]}, "Water and Sanitation", **TERMS)
+    return packs
+
+
+def titles(page):
+    """The topics a page of titles lists, as (Knowledge Pack, document)."""
+    return re.findall(r'<li><a href="/pack/([^/"]+)/([^"]+)">', page)
+
+
+def test_the_question_box_offers_the_titles_and_enter_still_searches(packs):
+    with Site() as site:
+        form = re.search(r"<form.*?</form>", site.get("/")[1], re.S)[0]
+    assert 'action="/search"' in form and form.count("<button") == 2
+    assert form.index(">Search</button>") < form.index('formaction="/find">Find in titles</button>')
+
+
+def test_titles_are_found_with_no_search_model_and_nothing_opens_by_itself(titled):
+    with Site() as site:
+        status, page = site.find("boiling water")
+        assert status == 200 and titles(page) == [("water", "boiling.txt"), ("first-aid", "burns.txt")]
+        assert "Search term: boiling water" in page and "Water and Sanitation" in page
+        assert "Heat it until" not in page and "Cool the burn" not in page and "http-equiv" not in page
+        assert site.get("/pack/first-aid/burns.txt")[0] == 200 and site.asked == []
+
+
+def test_a_term_of_the_author_finds_its_topic_and_says_which_term(titled):
+    with Site() as site:
+        page = site.find("hot oil")[1]
+        assert titles(page) == [("water", "note.txt"), ("first-aid", "burns.txt")]       # the title before the term
+        item = next(i for i in page.split("<li>") if "burns.txt" in i)
+        assert "Burn or scald from heat" in item and "First Aid · English · Search term: hot oil" in item
+        assert titles(site.find("steam oil")[1]) == []                 # never words from two terms
+        assert "No matching titles or search terms." in site.find("how do I cool a burn?")[1]
+
+
+def test_the_order_is_the_one_of_the_window(titled):
+    add_pack("twin", {"burns.txt": ["Burn or scald from heat\n\nSearch terms: hot oil"],
+                      "more.txt": ["Burn or scald from heat"]}, "First Aid", **TERMS)
+    with Site() as site:
+        for query in ("burn", "hot oil", "boiling water", "Burn or scald from heat", "water"):
+            window = packsearch.find_titles(query, webshare.Choice())
+            page = site.find(query)[1]
+            assert titles(page) == [(m.row.key, m.row.document) for m in window.matches] and window.matches, query
+        page = site.find("Burn or scald from heat")[1]
+        assert "First Aid · English · twin · burns.txt" in page and "First Aid · English · first-aid" in page
+
+
+def test_one_knowledge_pack_has_its_contents_and_finds_in_itself(titled):
+    with Site() as site:
+        status, page = site.get("/pack/first-aid")
+        assert status == 200 and 'action="/pack/first-aid/find"' in page and "<h2>Contents</h2>" in page
+        assert page.index(">Burn or scald from heat<") < page.index(">About this pack<")
+        status, page = site.find("hot oil", pack="first-aid", language="es", category="99")
+        assert status == 200 and titles(page) == [("first-aid", "burns.txt")] and "note.txt" not in page
+        assert 'href="/pack/first-aid">Show all topics</a>' in page and "Search term: hot oil" in page
+        assert 'value="hot oil"' in page and 'action="/pack/first-aid/find"' in page
+        nothing = site.find("capital", pack="first-aid")[1]
+        assert titles(nothing) == [] and "Show all topics" in nothing and "Spain" not in nothing
+
+
+def test_no_words_give_the_list_again(titled):
+    with Site() as site:
+        assert site.send("/pack/first-aid/find", q="  ") == "/pack/first-aid"
+        assert site.send("/find", q="", language="en") == "/?language=en" and site.send("/find", q="?!") != "/"
+        assert titles(site.find("?! …")[1]) == []                      # punctuation alone finds nothing, not everything
+
+
+def test_a_knowledge_pack_that_is_not_shared_is_never_everything(titled):
+    add_own("first-aid", "diary.txt", "Burn or scald: my secret diary.")           # an older AI-2 allowed it
+    with Site() as site:
+        for name in ("first-aid", "my-notes", "nothing", "..", ""):
+            address = site.send(f"/pack/{quote(name, safe='')}/find", q="water")
+            status, page = site.get(address)
+            assert status == 404 and titles(page) == [] and "Boiling" not in page, name
+        page = site.find("burn")[1] + site.find("secret")[1] + site.find("private.txt")[1] + site.find("diary")[1]
+        assert titles(page) == [] and "secret" not in page.replace('value="secret"', "")
+
+
+def test_what_was_typed_is_in_no_address_or_title(titled):
+    with Site() as site:
+        for address in (site.send("/find", q="my private words", language="en"),
+                        site.send("/pack/water/find", q="my private words"),
+                        site.send("/question", q="my private words")):
+            assert re.fullmatch(r"/(titles|asking)/[\w-]{12}", address)
+            page = site.get(address)[1]
+            assert "private" not in re.search("<title>(.*?)</title>", page)[1]
+            assert "private" not in " ".join(re.findall(r'(?:href|action)="([^"]*)"', page))
+            assert 'value="my private words"' in page and 'autocomplete="off"' in page
+
+
+def test_a_page_of_titles_is_looked_up_again_and_forgotten_after_a_while(titled, monkeypatch):
+    with Site() as site:
+        everything, one = site.send("/find", q="water"), site.send("/pack/water/find", q="water")
+        assert titles(site.get(everything)[1]) == [("water", "note.txt"), ("water", "boiling.txt"),
+                                                   ("first-aid", "burns.txt")]
+        replace("water", {"boiling.txt": ["Boiling water\n\nAnother text."], "new.txt": ["Water of another pack"]},
+                "Another Pack", **TERMS)
+        assert titles(site.get(everything)[1]) == [("first-aid", "burns.txt")]
+        assert site.get(one)[0] == 404 and site.get("/pack/water/boiling.txt")[0] == 404
+        assert "Another" not in site.get(everything)[1] + site.get(one)[1]
+        doc.remove_collection("first-aid")
+        assert titles(site.get(everything)[1]) == []
+        assert site.get(everything.replace("/titles/", "/found/"))[0] == 404          # one address, one kind of page
+        monkeypatch.setattr(webshare, "RESULT_IDLE", 0.0)
+        status, page = site.get(everything)
+        assert status == 404 and "Type the question again" in page and 'name="q"' in page
+        assert site.get("/titles/nothing-like-it")[0] == 404 and site.get("/titles")[0] == 404
+
+
+def test_a_choice_narrows_the_titles_and_one_that_matches_nothing_says_so(titled):
+    add_pack("agua", {"hervir.txt": ["Hervir el agua\n\nTérminos de búsqueda: water, agua segura"]}, "Agua",
+             languages=["es"], search_terms_labels=["Términos de búsqueda"])
+    with Site() as site:
+        assert ("agua", "hervir.txt") in titles(site.find("water")[1])
+        page = site.find("water", language="es")[1]
+        assert titles(page) == [("agua", "hervir.txt")] and '<option value="es" selected>' in page
+        assert titles(site.find("agua")[1]) == [("agua", "hervir.txt")]           # a whole word, never part of one
+        status, page = site.find("water", language="fr")
+        assert status == 200 and "is in that language and category" in page and titles(page) == []
+
+
+def test_the_label_is_the_one_the_knowledge_pack_declares_or_its_exact_record(packs, monkeypatch):
+    topic = {"a.txt": ["Right click\n\nSłowa kluczowe: menu kontekstowe, drugi przycisk\n\nText."],
+             "b.txt": ["Countries\n\nSpain: a country in Europe, with the euro\n\nText."]}
+    digest = {"index": {"sha256": "a" * 64}}
+    record = {"id": "old", "revision": 1, "index_sha256": "a" * 64, "search_terms_labels": ["Słowa kluczowe"]}
+    monkeypatch.setattr(pack, "search_terms_records", lambda: [record])
+    add_pack("usb", topic, "From a USB stick", search_terms_labels=["Słowa kluczowe"])     # in no catalog
+    add_pack("old", topic, "Published before", **digest)
+    add_pack("both", topic, "Declares another", search_terms_labels=["Keywords"], **digest)
+    add_pack("plain", topic, "No labels")
+    for name, change in (("other-id", {}), ("other-revision", {"revision": 2}),
+                         ("other-digest", {"index": {"sha256": "b" * 64}})):
+        add_pack(name, topic, name, **{**digest, "id": "old" if name != "other-id" else name, **change})
+    add_pack("broken", topic, "Broken", search_terms_labels=["Słowa kluczowe:"])
+    with Site() as site:
+        for lang in ("en", "es", "de"):
+            assert titles(site.find("menu kontekstowe", lang=lang)[1]) == [("usb", "a.txt"), ("old", "a.txt")]
+        assert titles(site.find("euro")[1]) == [] and titles(site.find("a country in Europe")[1]) == []
+        assert len(titles(site.find("right click")[1])) == 8                       # the title always finds it
+        assert "Słowa kluczowe: menu kontekstowe" in site.get("/pack/usb/a.txt")[1]  # and the topic keeps the paragraph
+
+
+def test_the_way_to_the_question_box_keeps_the_text_and_searches_nothing(titled):
+    with Site() as site:
+        page = site.find("hot oil", pack="first-aid")[1]
+        assert 'formaction="/question">Ask a question</button>' in page
+        status, page = site.get(site.send("/question", q="hot oil"))
+        assert status == 200 and 'action="/search"' in page and 'value="hot oil"' in page
+        assert "Type a question" in page and titles(page) == [] and site.asked == []
+        assert site.send("/question", q=" ") == "/search"
+        everything = site.find("hot oil", category="99" * 100)[1]             # the same box, with the titles under it
+        assert 'action="/search"' in everything and 'value="hot oil"' in everything
+
+
+def test_the_pages_of_titles_speak_the_language_of_the_browser(titled):
+    with Site() as site:
+        assert "Buscar en los títulos" in site.get("/", lang="es")[1]
+        page = site.find("hot oil", pack="first-aid", lang="de")[1]
+        assert "Suchbegriff: hot oil" in page and "Alle Themen anzeigen" in page and "Eine Frage stellen" in page
+        assert "No hay títulos ni términos de búsqueda que coincidan." in site.find("nada", lang="es")[1]
+        assert "<h2>Inhaltsverzeichnis</h2>" in site.get("/pack/water", lang="de")[1]
+
+
+def test_a_pack_that_cannot_be_read_any_more_is_named_and_the_others_are_found(titled, monkeypatch):
+    with Site() as site:
+        broken = site.server.library.get("water")
+        monkeypatch.setattr(broken, "rows", lambda: (_ for _ in ()).throw(sqlite3.DatabaseError("damaged")))
+        page = site.find("boiling water")[1]
+        assert titles(page) == [("first-aid", "burns.txt")] and "Not searched this time: Water and Sanitation" in page
+
+
 # --------------------------------------------------------------- privacy
 
 def test_documents_of_ones_own_are_never_reached(packs):
@@ -489,13 +681,24 @@ def test_text_from_a_pack_or_a_question_is_never_markup(packs):
     with Site() as site:
         pages = [site.get(p)[1] for p in ("/", "/pack/odd", "/pack/odd/" + quote('a"b<i>.txt'), )]
         pages += [site.search("burn")[1], site.search('"><script>x</script>')[1]]
+        pages += [site.find(bad)[1], site.find("<i>", pack="odd")[1], site.find('"><script>x</script>')[1],
+                  site.get(site.send("/question", q='"><script>x</script>'))[1]]
     assert all("<script" not in p and "<i>" not in p and "<b>" not in p for p in pages)
-    assert "&lt;script&gt;" in pages[2]
+    assert "&lt;script&gt;" in pages[2] and "/pack/odd/a%22b%3Ci%3E.txt" in pages[5]
+
+
+def test_a_term_of_an_author_is_never_markup(packs):
+    add_pack("odd", {"a.txt": ["Title\n\nSearch terms: <b>bold</b> term, <script>x</script>\n\nText."]}, **TERMS)
+    with Site() as site:
+        page = site.find("bold term")[1]
+    assert "Search term: &lt;b&gt;bold&lt;/b&gt; term" in page and "<b>" not in page and "<script" not in page
 
 
 def test_no_script_and_nothing_from_elsewhere(packs):
     with Site() as site:
-        for path in ("/", "/pack/everyday", "/pack/everyday/spain.txt", site.found("capital")):
+        for path in ("/", "/pack/everyday", "/pack/everyday/spain.txt", site.found("capital"),
+                     site.send("/find", q="spain"), site.send("/pack/everyday/find", q="spain"),
+                     site.send("/question", q="spain")):
             status, page, headers = site.ask(path)
             assert not re.search(r"<(script|img|link|iframe)|\son\w+=", page)
             assert all(u.startswith("/") for u in re.findall(r'(?:href|src|action)="([^"]*)"', page))
@@ -508,6 +711,8 @@ def test_only_reading_is_possible(packs):
         status, page, _ = site.ask("/", method="HEAD")
         assert status == 200 and page == ""
         assert site.ask("/", method="POST")[0] == 400 and site.ask("/search", method="POST")[0] in (303, 400)
+        for path in ("/pack/everyday", "/pack/everyday/spain.txt", "/pack/everyday/find/more", "/titles/x", "/found"):
+            assert site.ask(path, method="POST")[0] == 400
         for method in ("PUT", "DELETE"):
             assert site.ask("/", method=method)[0] == 501
 
@@ -539,6 +744,37 @@ def test_reading_goes_on_during_a_search_and_the_page_waits(packs, slow):
         slow.go.set()
         until(lambda: "Madrid" in site.search("capital")[1])
         assert "http-equiv" not in site.search("capital")[1]
+
+
+def test_titles_are_found_while_a_question_waits_and_the_page_that_waits_offers_them(titled, slow):
+    add_pack("agua", {"aceite.txt": ["Hot oil en la cocina"]}, "Agua", languages=["es"])      # so there is a choice
+    with Site(slow) as site:
+        waiting = site.search("hot oil", language="en")[1]
+        assert "http-equiv" in waiting and "You can read now" in waiting
+        form = re.search(r'<form action="/find".*?</form>', waiting, re.S)[0]
+        assert 'type="hidden" name="q" value="hot oil"' in form and 'name="language" value="en"' in form
+        assert ">Find in titles</button>" in form and 'type="search"' not in form
+        started = time.monotonic()
+        assert titles(site.find("hot oil", language="en")[1]) == [("water", "note.txt"), ("first-aid", "burns.txt")]
+        assert titles(site.find("hot oil", pack="first-aid")[1]) == [("first-aid", "burns.txt")]
+        assert time.monotonic() - started < 5 and site.asked == ["hot oil"]
+        slow.go.set()
+
+
+def test_a_full_line_and_a_search_that_fails_offer_the_titles_too(titled, slow, monkeypatch):
+    with Site(slow, limit=1, per_reader=9) as site:
+        site.search("one")
+        until(lambda: site.asked)
+        site.search("two")
+        status, page = site.search("boiling water")
+        assert status == 503 and 'formaction="/find"' in page and 'value="boiling water"' in page
+        assert titles(site.find("boiling water")[1])[0] == ("water", "boiling.txt")
+        slow.go.set()
+    monkeypatch.setattr(webshare, "KEPT_INCOMPLETE", 0.0)
+    with Site(lambda model_id, text: None) as site:
+        page = site.search("boiling water")[1]
+        assert "Search is not available right now" in page and 'formaction="/find"' in page
+        assert titles(site.find("boiling water")[1])[0] == ("water", "boiling.txt")
 
 
 def test_the_same_question_is_looked_up_once(packs, slow):
@@ -744,6 +980,32 @@ def test_stopping_during_a_search_and_starting_again_at_once(packs):
     finally:
         go_on.set()
         reader.close()
+        again.stop()
+
+
+def test_a_page_of_titles_ends_with_stop_and_is_not_kept_for_the_next_start(packs):
+    s = sharing()
+    address = s.server.server_address
+    word = s.server.results.add("burns", webshare.Choice(), None)
+    idle = socket.create_connection(address, timeout=5)         # connected before, asks afterwards
+    c = http.client.HTTPConnection(*address, timeout=5)
+    c.request("GET", "/titles/" + word)
+    assert c.getresponse().status == 200
+    c.close()
+    s.stop()
+    try:
+        idle.sendall(f"GET /titles/{word} HTTP/1.0\r\n\r\n".encode())
+    except OSError:
+        pass
+    assert got(idle) == b""
+    idle.close()
+    again = sharing(address[1])
+    try:
+        c = http.client.HTTPConnection(*address, timeout=5)
+        c.request("GET", "/titles/" + word)
+        assert c.getresponse().status == 404
+        c.close()
+    finally:
         again.stop()
 
 

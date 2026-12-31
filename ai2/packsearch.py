@@ -17,7 +17,6 @@ OWN = "own"                 # the category of what does not come from a Knowledg
 MODELS = 180                # seconds a search model gets to start
 TRIES = 3                   # searches when a Knowledge Pack is replaced during one
 PUBLISHED, ADDED = "IS", "IS NOT"       # how the path of a document compares with its name
-TERM_PARTS = 8              # parts of a topic read at most for its search terms paragraph
 
 
 class Source:
@@ -67,33 +66,10 @@ class Source:
         labels this Knowledge Pack declares (pack.search_terms_labels). Text
         only: no vector is read. The terms paragraph follows the title, so two
         parts hold it nearly always; a longer one is read on, up to
-        TERM_PARTS, and what is still unfinished then loses its last term."""
-        labels = pack.search_terms_labels(self.manifest)
-        rows = []
+        webshare.TERM_PARTS, and what is still unfinished then loses its last term."""
         with closing(self.open()) as conn:
-            for doc_id, name, total in conn.execute(
-                    "SELECT docs.id, docs.name, (SELECT COUNT(*) FROM chunks WHERE chunks.doc_id = docs.id) "
-                    "FROM docs").fetchall():
-                def parts(first, last):
-                    return [row[0] or "" for row in conn.execute(
-                        "SELECT text FROM chunks WHERE doc_id = ? AND ord >= ? AND ord < ? ORDER BY ord",
-                        (doc_id, first, last))]
-                read = parts(0, 2 if labels else 1)
-                first = next((" ".join(line.split()) for line in "".join(read[:1]).split("\n") if line.strip()), "")
-                terms = []
-                while labels and read:
-                    paragraphs = doc.join_paragraphs(read)
-                    finished = len(paragraphs) > 2 or len(read) >= total
-                    terms = packcontents.terms(paragraphs, labels, finished)
-                    labeled = len(paragraphs) < 2 or any(paragraphs[1].startswith(x + ":") for x in labels)
-                    more = parts(len(read), len(read) + 1) if labeled and not finished and len(read) < TERM_PARTS \
-                        else []
-                    if not more:
-                        break
-                    read += more
-                rows.append(packcontents.Row(self.name, self.title, name, self.titles.get(name, name), first,
-                                             tuple(terms)))
-        return rows
+            return webshare.title_rows(conn, pack.search_terms_labels(self.manifest), self.name, self.title,
+                                       self.titles)
 
     def read(self, document: str) -> list[str]:
         """The paragraphs of a document, without the title it begins with."""

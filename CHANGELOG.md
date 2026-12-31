@@ -2,6 +2,18 @@
 
 All notable changes to AI-2: the `ai-2` tool (semantic versions, matching the `ai-2` pacman package) and the AI-2 ISO (date snapshots, `artix-ai2-runit-YYYYMMDD-x86_64.iso`, each tagged `iso-YYYYMMDD` in git at the commit it was built from). Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+- **Open a Knowledge Pack and read it, with no search model.** In the Knowledge Packs window every installed Knowledge Pack has **Open**, which shows its **Contents**: Start here first, About this pack last, and every topic opens whole with its source, version, attribution and license. Back returns to the list where it was. Opening reads that Knowledge Pack only, starts no model and downloads nothing.
+- **Find in titles.** In the contents of a Knowledge Pack, and beside **Search** in the window for the Knowledge Packs of the chosen language and category, a few typed words find the topics whose title has them as whole words, and the topics whose author listed them as search terms. The exact title comes first, then titles with every word, then search terms. It compares text and uses no search model. A match on a term shows the term, nothing opens by itself, there is no excerpt, and a choice that leaves no Knowledge Pack is never widened. Enter in the question box still searches.
+- **Search term labels travel with the Knowledge Pack.** A manifest can declare `search_terms_labels`, the headings that open a paragraph of search terms right after a topic's title, in any language; AI-2 keeps no list of labels or languages. **Create a Knowledge Pack** has the field **Search term labels (optional)**, and both saved files carry it. For the 14 Knowledge Pack files published before this, the catalog copy records the label found in each exact file (id, revision and index checksum), so their terms are found without rebuilding them. A declaration always comes before a record, and a Knowledge Pack with neither is found by its titles.
+- **Read now, when the search model is missing, busy or failed.** A question that needs a search model that is not on the computer asks with named answers: **Read now** (the titles, with the same words and the same language and category), **Download search model**, **Search available packs** and **Cancel**. Cancel, Escape and closing the question decide nothing, so the next search asks again; the other two answers that do without the model are remembered for that window. **Read now** stays usable while a search runs, on partial and failed results and after a failed download, and a search that finishes late never replaces the page being read.
+- **The same finder on the shared browser pages.** The pages of `ai-2 share` and of **Share** offer **Find in titles** beside **Search**, the page of a Knowledge Pack has its **Contents** and a finder that stays in it, and the list is the one the window gives. A title lookup does not wait in the line of searches, and the waiting page and the pages for a full line or a failed search offer it. The words typed are in no address or page title, a result page is looked up again from what is shared when it is reopened, and a Knowledge Pack that is not shared is never widened to all of them. Still plain HTML with no JavaScript.
+
+### Changed
+- Gopher and the Gopher chat are unchanged: declaring a label changes no topic text, passage or stored vector.
+
 ## [0.42.3] - 2026-12-28
 
 ### Added
