@@ -12,6 +12,14 @@ before every ai-2 release, read the diff, and commit it.
   python3 tools/sync-pack-catalog.py PATH/community.yml   from a working copy
   python3 tools/sync-pack-catalog.py --check         say whether the copy is
                                                      current, write nothing
+  python3 tools/sync-pack-catalog.py --drop-records  also when records of search
+                                                     terms would be lost
+
+The copy's records of search terms describe Knowledge Pack files that are
+already on people's computers: without its record such a file has no search
+terms in Find in titles. So a catalog that no longer has a record of the copy
+is refused, with the records named, and nothing is written. `--drop-records`
+is the way to take them out on purpose.
 
 `--check` is what the package build runs: a release whose copy is behind the
 catalog ships packs nobody can install by name yet, and that is invisible
@@ -101,7 +109,7 @@ def main() -> int:
             print(f"could not read the catalog ({exc}); not checked")
             return 2
         raise
-    rc = max(rc, packs_step(text, check))
+    rc = max(rc, packs_step(text, check, "--drop-records" in sys.argv[1:]))
     if check or rc:
         return rc
     return signatures(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(args[0]))), "packs") if args else None)
@@ -114,7 +122,12 @@ def signatures(packs_dir: str | None) -> int:
     return subprocess.run(command + ([packs_dir] if packs_dir else [])).returncode
 
 
-def packs_step(text: str, check: bool) -> int:
+def record_key(record: dict) -> tuple:
+    """The Knowledge Pack file that a record is about."""
+    return record.get("id"), record.get("revision"), record.get("index_sha256")
+
+
+def packs_step(text: str, check: bool, drop: bool = False) -> int:
     data = yaml.safe_load(text) or {}
     packs = data.get("packs") or []
     if data.get("version") != 1 or not packs:
@@ -150,7 +163,22 @@ def packs_step(text: str, check: bool) -> int:
                       f"in the catalog {theirs[pid].get('revision')})")
         print(f"{TARGET} is not the catalog as it stands; run: python3 tools/sync-pack-catalog.py")
         return 1
+    kept = []
+    if os.path.isfile(TARGET):
+        kept = (yaml.safe_load(open(TARGET, encoding="utf-8").read()) or {}).get(RECORDS) or []
+    lost = [r for r in kept if isinstance(r, dict) and record_key(r) not in {record_key(n) for n in records or []}]
+    if lost and not drop:
+        print(f"error: that catalog no longer has {len(lost)} of the {len(kept)} record(s) of search terms in this copy:")
+        for r in lost:
+            print(f"  {r.get('id')} revision {r.get('revision')}, index {str(r.get('index_sha256'))[:12]}")
+        print("Each record gives the search terms of a Knowledge Pack file that is already on people's computers. "
+              "Without it, Find in titles finds none of them in that file.")
+        print(f"Nothing was written. Put the records back in the catalog, or run again with --drop-records "
+              f"to take them out of {TARGET} on purpose.")
+        return 1
     open(TARGET, "w", encoding="utf-8").write(HEADER + body)
+    if lost:
+        print(f"{TARGET}: {len(lost)} record(s) of search terms taken out, as asked")
     print(f"{TARGET}: {len(packs)} pack(s): " + ", ".join(p["id"] for p in packs))
     print(f"{TARGET}: {len(records or [])} record(s) of search terms in published files")
     return 0

@@ -733,25 +733,39 @@ def _read_now(question: str, choice: Choice) -> str:
             f'<div><button type="submit" class="other">{escape(tr("Find in titles"))}</button></div>\n</form>\n')
 
 
-def _language_links(languages: list[str], chosen: str) -> str:
-    """One link per language, the chosen one in bold."""
-    if len(languages) < 2:
-        return ""
-    out = f"<strong>{escape(tr('All languages'))}</strong>\n" if not chosen else _link("/", tr("All languages")) + "\n"
-    for code in languages:
-        name = f'<span lang="{escape(code)}">{escape(language_name(code))}</span>'
-        out += (f"<strong>{name}</strong>\n" if code == chosen else
-                f'<a href="/?language={escape(quote(code, safe=""))}">{name}</a>\n')
-    return f'<p class="show">{out}</p>\n'
+def _list_url(choice: Choice) -> str:
+    """The list of Knowledge Packs narrowed to a choice."""
+    chosen = [f"{part}={quote(value, safe='')}" for part, value in zip(choice._fields, choice) if value]
+    return "/" + ("?" + "&".join(chosen) if chosen else "")
 
 
-def home_page(library: Library, lang: str, language: str = "") -> str:
-    """The Knowledge Packs under their categories, all of them or the ones in one language."""
+def _language_links(languages: list[str], choice: Choice, lang: str = "en") -> str:
+    """One link per language, the chosen one in bold. A category that the
+    list is narrowed to stays with them, and is named with the way out of it."""
+    out = ""
+    if len(languages) > 1:
+        out = (f"<strong>{escape(tr('All languages'))}</strong>\n" if not choice.language else
+               _link(_list_url(choice._replace(language="")), tr("All languages")) + "\n")
+        for code in languages:
+            name = f'<span lang="{escape(code)}">{escape(language_name(code))}</span>'
+            out += (f"<strong>{name}</strong>\n" if code == choice.language else
+                    f'<a href="{escape(_list_url(choice._replace(language=code)))}">{name}</a>\n')
+        out = f'<p class="show">{out}</p>\n'
+    if choice.category:
+        out += (f'<p class="show"><strong>{escape(category_name(choice.category, lang))}</strong>\n'
+                + _link(_list_url(choice._replace(category="")), tr("All categories")) + "\n</p>\n")
+    return out
+
+
+def home_page(library: Library, lang: str, language: str = "", category: str = "") -> str:
+    """The Knowledge Packs under their categories: all of them, or the ones in
+    one language, in one category, or both."""
     packs = library.packs()
     languages = languages_of(packs)
-    choice = offered(Choice(language if language in languages else ""), packs)
+    choice = offered(Choice(language if language in languages else "",
+                            category if category in categories_of(packs) else ""), packs)
     body = (f"<h1>{escape(tr('Knowledge Packs'))}</h1>\n{_search_form(packs, lang, choice)}"
-            f"<h2>{escape(tr('Browse Knowledge Packs'))}</h2>\n{_language_links(languages, choice.language)}")
+            f"<h2>{escape(tr('Browse Knowledge Packs'))}</h2>\n{_language_links(languages, choice, lang)}")
     if packs:
         listed = choice.of(packs)
         for code in categories_of(listed):
@@ -942,13 +956,13 @@ class Handler(BaseHTTPRequestHandler):
             # however long, is kept as no name at all, which finds the missing page.
             name = parts[1] if self.server.library.get(parts[1]) is not None else ""
             where = "/titles/" + results.add("titles", question, Choice(), name) if question else _pack_url(parts[1])
-        elif parts == ["find"]:
-            language = f"?language={quote(choice.language, safe='')}" if choice.language else ""
-            where = "/titles/" + results.add("titles", question, choice) if question else "/" + language
-        elif parts == ["question"]:
-            where = "/asking/" + results.add("asking", question, choice) if question else "/search"
-        else:
-            where = "/found/" + results.add("found", question, choice) if question else "/search"
+        elif parts == ["find"]:     # no words is the list, in the language and the category of the form
+            where = "/titles/" + results.add("titles", question, choice) if question else _list_url(choice)
+        elif question:
+            where = ("/asking/" if parts == ["question"] else "/found/") + results.add(
+                "asking" if parts == ["question"] else "found", question, choice)
+        else:                       # no words is the question box, with the same language and category
+            where = "/asking/" + results.add("asking", "", choice) if any(choice) else "/search"
         self.close_connection = True
         self._send(303, "", where)
 
@@ -961,10 +975,10 @@ class Handler(BaseHTTPRequestHandler):
             return missing[0], note_page(*missing[1:], lang)
         if url.path == "/":
             try:
-                chosen = parse_qs(url.query, max_num_fields=5).get("language", [""])[0]
+                asked = parse_qs(url.query, max_num_fields=5)
             except ValueError:
-                chosen = ""
-            return 200, home_page(library, lang, chosen)
+                asked = {}
+            return 200, home_page(library, lang, *(asked.get(part, [""])[0][:MAX_CHOICE] for part in Choice._fields))
         if url.path == "/search":
             return 200, note_page(tr("Search"), tr("Type a question"), lang, _search_form(library.packs(), lang))
         parts = [unquote(part) for part in url.path.split("/")[1:]]

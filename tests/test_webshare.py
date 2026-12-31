@@ -409,6 +409,35 @@ def test_no_words_give_the_list_again(titled):
         assert titles(site.find("?! …")[1]) == []                      # punctuation alone finds nothing, not everything
 
 
+def test_no_words_keep_the_language_and_the_category(more):
+    """Review of the four pull requests together, 2026-12-31: Find in titles with no words gave
+    the list in the language of the form and forgot its category."""
+    def listed(page):
+        return set(re.findall(r'<li><a href="/pack/([^/"]+)"', page))
+    both = ('<option value="en" selected>', '<option value="13" selected>Medicine and health<')
+    with Site() as site:
+        everything = listed(site.get("/")[1])
+        assert site.send("/find", q=" ", language="en", category="13") == "/?language=en&category=13"
+        assert site.send("/find", q="", category="13") == "/?category=13" and site.send("/find", q="") == "/"
+        page = site.get("/?language=en&category=13")[1]
+        assert listed(page) == {"first-aid"} and all(option in page for option in both)
+        # The category is named with the way out of it, and the languages keep it.
+        assert '<strong>Medicine and health</strong>' in page and '<a href="/?language=en">All categories</a>' in page
+        assert '<a href="/?category=13">All languages</a>' in page and 'href="/?language=es&amp;category=13"' in page
+        assert "first-aid" in listed(site.get("/?category=13")[1]) < everything
+        # What is not a category here narrows nothing and is in no link.
+        for wrong in ("/?category=99", "/?category=%3Cscript%3E", "/?language=en&category=" + "9" * 500):
+            page = site.get(wrong)[1]
+            assert "category=" not in page and "<script>" not in page and " selected>Medicine" not in page
+        assert listed(site.get("/?category=99")[1]) == everything
+        # Search and Ask a question with no words: the question box, with both.
+        for path in ("/search", "/question"):
+            address = site.send(path, q="  ", language="en", category="13")
+            assert re.fullmatch(r"/asking/[\w-]{12}", address) and all(option in site.get(address)[1] for option in both)
+            assert site.send(path, q="") == "/search"
+        assert site.asked == []                                         # none of this searched anything
+
+
 def test_a_knowledge_pack_that_is_not_shared_is_never_everything(titled):
     add_own("first-aid", "diary.txt", "Burn or scald: my secret diary.")           # an older AI-2 allowed it
     with Site() as site:

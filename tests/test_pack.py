@@ -1114,7 +1114,7 @@ def test_the_packaged_catalog_carries_the_records_beside_the_packs():
     assert without.isdisjoint(r["id"] for r in records)
 
 
-def test_the_catalog_sync_keeps_the_records_also_when_a_pack_moves_on(home, monkeypatch):
+def test_the_catalog_sync_keeps_the_records_also_when_a_pack_moves_on(home, monkeypatch, capsys):
     sync = _tool("sync-pack-catalog")
     source = home / "ai2-knowledge" / "catalog"
     source.mkdir(parents=True)
@@ -1141,5 +1141,20 @@ def test_the_catalog_sync_keeps_the_records_also_when_a_pack_moves_on(home, monk
     assert yaml.safe_load((home / "packs.yml").read_text()) == moved
     assert run(dict(moved, search_terms_records=[]), "--check") == 1               # a record gone is a difference
     assert run(dict(moved, search_terms_records="x")) == 1
-    plain = {"version": 1, "packs": [{"id": "tiny", "revision": 2}]}                # a catalog with none, as before
-    assert run(plain) == 0 and "search_terms_records" not in (home / "packs.yml").read_text()
+    # A catalog that lost a record is refused: the files it describes are on people's computers.
+    plain = {"version": 1, "packs": [{"id": "tiny", "revision": 2}]}
+    other = dict(record, id="other")
+    for without in (plain, dict(moved, search_terms_records=[other])):
+        capsys.readouterr()
+        assert run(without) == 1 and yaml.safe_load((home / "packs.yml").read_text()) == moved
+        said = capsys.readouterr().out
+        assert "no longer has 1 of the 1 record(s)" in said and "tiny revision 1, index abababababab" in said
+        assert "Nothing was written." in said and "--drop-records" in said
+    # More records, and a record whose labels changed, are no loss.
+    relabeled = dict(record, search_terms_labels=["Keywords"])
+    more = dict(moved, search_terms_records=[relabeled, other])
+    assert run(more) == 0 and yaml.safe_load((home / "packs.yml").read_text()) == more
+    # Taking them out is asked for by name.
+    assert run(plain, "--drop-records") == 0 and "search_terms_records" not in (home / "packs.yml").read_text()
+    assert "2 record(s) of search terms taken out, as asked" in capsys.readouterr().out
+    assert run(plain) == 0                                                          # a catalog with none, as before
