@@ -510,5 +510,8 @@
   "You can read the topics without the search model.": "Du kannst die Themen ohne Suchmodell lesen.",
   "Search is still running. You can read now.": "Die Suche läuft noch. Du kannst jetzt schon lesen.",
   "Search is unavailable right now.": "Die Suche ist gerade nicht verfügbar.",
-  "The download failed. You can still read the topics.": "Der Download ist fehlgeschlagen. Du kannst die Themen trotzdem lesen."
+  "The download failed. You can still read the topics.": "Der Download ist fehlgeschlagen. Du kannst die Themen trotzdem lesen.",
+  "Cancel download": "Download abbrechen",
+  "The search model is downloaded.": "Das Suchmodell ist heruntergeladen.",
+  "The download failed.": "Der Download ist fehlgeschlagen."
 }

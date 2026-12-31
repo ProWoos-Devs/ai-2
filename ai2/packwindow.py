@@ -59,6 +59,18 @@ def picture(png):
     return Gtk.Image.new_from_pixbuf(pixbuf) if pixbuf else None
 
 
+RUNNING, DONE, FAILED, CANCELED = "running", "done", "failed", "canceled"
+PROGRESS = re.compile(r"^\d+ MB\s+\d+%")      # a line of `ai-2 model pull` that says how far it is
+
+
+class Download:
+    """Search models on their way to this computer, one after the other."""
+    def __init__(self, models, waiters):
+        self.models, self.waiters = list(models), waiters
+        self.taken = 0                      # how many of them the worker has taken up
+        self.process, self.cancelled, self.state = None, False, RUNNING
+
+
 def scroll(widget, height):
     pane = Gtk.ScrolledWindow()
     pane.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
@@ -92,6 +104,20 @@ class PackWindow(Gtk.Window):
         self.cancel_button = button(tr("Cancel"), self.cancel)
         outer.pack_start(self.cancel_button, False, False, 0)
         self.cancel_button.set_no_show_all(True)
+        # A search model that is being downloaded, on every page: reading goes on above it.
+        self.download = None
+        self.download_row = Gtk.Box(spacing=8)
+        self.download_line = Gtk.Label(xalign=0, wrap=True)
+        self.download_line.set_max_width_chars(40)
+        self.download_retry = button(tr("Try again"), self.retry_download, "view-refresh-symbolic")
+        self.download_cancel = button(tr("Cancel download"), self.cancel_download, "process-stop-symbolic")
+        self.download_row.pack_start(self.download_line, True, True, 0)
+        for widget in (self.download_retry, self.download_cancel):
+            self.download_row.pack_start(widget, False, False, 0)
+            widget.set_no_show_all(True)
+        self.download_line.show()
+        self.download_row.set_no_show_all(True)
+        outer.pack_start(self.download_row, False, False, 0)
         self.stop_button = button(tr("Stop sharing"), self.stop_sharing,    # always in sight while sharing
                                   "media-playback-stop-symbolic")
         self.stop_button.set_no_show_all(True)
@@ -118,6 +144,8 @@ class PackWindow(Gtk.Window):
     def clear(self, heading, shown=False):
         if self.waiting:
             self.end_wait()                 # another page: the search may end, it no longer shows anything
+        if self.download and self.download.state == DONE:
+            self.download_row.hide()        # said once, on the page where it ended
         if self.returning:
             self.page.disconnect(self.returning)
             self.returning = None
@@ -217,11 +245,113 @@ class PackWindow(Gtk.Window):
             self.wifi.cancel()
         if self.wifi and not self.busy:
             self.job(tr("Ending the Wi-Fi network…"), self.wifi.stop, lambda _: None)
-        if self.busy or self.lookups:
+        if self.at_work():
             self.close_after = True
             if self.busy and self.cancel_button.get_visible():
                 self.cancel()
-        return self.busy or bool(self.lookups)
+            self.cancel_download()          # nothing is downloaded for a window that is closed
+        return self.at_work()
+
+    def at_work(self):
+        """Something that the window waits for before it goes."""
+        return self.busy or bool(self.lookups) or self.downloading() is not None
+
+    def downloading(self):
+        """The download of search models that is under way, or None."""
+        return self.download if self.download and self.download.state == RUNNING else None
+
+    def download_models(self, models, then=None):
+        """Downloads search models one after the other, whatever page is shown meanwhile, with
+        a line that says so and a button that stops it. One download at a time: models asked
+        for while it runs follow it. `then(error)` is called when it ends, with None, the
+        error's text or CANCELED, and returns True when its page has said so itself."""
+        download = self.downloading()
+        if download:
+            download.models += [m for m in models if m["id"] not in {q["id"] for q in download.models}]
+            if then:
+                download.waiters.append(then)
+            return
+        download = self.download = Download(models, [then] if then else [])
+        self.download_line.set_text(tr("Downloading the search model…"))
+        self.download_retry.hide()
+        self.download_cancel.set_sensitive(True)
+        self.download_cancel.show()
+        self.download_row.show()
+        self.download_work(download)
+
+    def download_work(self, download):
+        def report(line):
+            def show():
+                if self.download is download and download.state == RUNNING and not download.cancelled:
+                    self.download_line.set_text(tr("Downloading the search model…") + "  " + line[:60])
+                return False
+            if PROGRESS.match(line):
+                GLib.idle_add(show)
+
+        def started(process):
+            download.process = process
+            if download.cancelled:          # canceled while this one was starting
+                process.terminate()
+
+        def worker():
+            error = None
+            try:
+                while download.taken < len(download.models) and not download.cancelled:
+                    model = download.models[download.taken]
+                    download.taken += 1
+                    if runtime.find_model_file(model["file"]) is None:
+                        packcreator.run_cli(["model", "pull", model["id"]], report=report, started=started)
+            except Exception as exc:
+                details = exc.stderr if isinstance(exc, subprocess.CalledProcessError) else str(exc)
+                error = details or str(exc) or type(exc).__name__
+            GLib.idle_add(self.download_ended, download, error)
+        threading.Thread(target=worker, daemon=True).start()
+
+    def download_ended(self, download, error):
+        download.process = None
+        if not error and not download.cancelled and download.taken < len(download.models) and not self.close_after:
+            self.download_work(download)    # asked for while the last one ended
+            return False
+        waiters, download.waiters = download.waiters, []
+        download.state = CANCELED if download.cancelled else FAILED if error else DONE
+        if self.close_after:
+            if not self.at_work():
+                self.destroy()
+            return False
+        told = [then for then in waiters if then(CANCELED if download.cancelled else error)]
+        if self.download is not download:   # a page that heard of it has started another
+            return False
+        self.download_cancel.hide()
+        if download.cancelled or told:
+            self.download_row.hide()        # its page says the rest
+        elif error:
+            self.download_line.set_text(tr("The download failed."))
+            self.download_retry.show()
+        else:
+            self.download_line.set_text(tr("The search model is downloaded."))
+        return False
+
+    def cancel_download(self):
+        """Stops the transfer under way and the ones that would follow it. What was received
+        stays in its unfinished file, which a later download goes on from."""
+        download = self.downloading()
+        if not download or download.cancelled:
+            return
+        download.cancelled = True
+        self.download_cancel.set_sensitive(False)
+        process = download.process
+        if process and process.poll() is None:
+            process.terminate()
+
+            def kill():
+                if process.poll() is None:
+                    process.kill()
+                return False
+            GLib.timeout_add_seconds(3, kill)
+
+    def retry_download(self):
+        if self.download and self.download.state == FAILED:
+            self.download_models(self.download.models)
 
     def job(self, status, work, finished, cancellable=False, bar=False, closed=None):
         """`closed` gets the result instead of `finished` when the window was closed meanwhile.
@@ -246,7 +376,7 @@ class PackWindow(Gtk.Window):
             self.pulsing = False
             self.bar.hide()
             if self.close_after:
-                if not (closed and not error and closed(result)) and not self.lookups:
+                if not (closed and not error and closed(result)) and not self.at_work():
                     self.destroy()          # a search still at work closes the window when it ends
             elif error:
                 self.status.set_text(tr("Canceled.") if self.cancelled else tr("Please check the details and try again."))
@@ -467,6 +597,9 @@ class PackWindow(Gtk.Window):
         self.pulsing = True
         GLib.timeout_add(150, self.pulse)
         self.read_action = lambda: self.read_now(question, choice)
+        # Reading is there from the start, before anything is looked at. Documents of one's own
+        # alone have no topics to read by their titles.
+        self.read_button.set_visible(bool(choice.of(webshare.installed())))
         without = tr("You can read the topics without the search model.")
 
         def unavailable(missing, error="", note="", retry=None):
@@ -478,8 +611,11 @@ class PackWindow(Gtk.Window):
                 return unavailable([], error)
             self.read_button.set_visible(ready.readable)
             wanted = [m for m in ready.missing if m["id"] not in self.refused]
+            coming = {m["id"] for m in self.downloading().models} if self.downloading() else set()
             if pull and ready.missing:
                 return fetch(ready, ready.missing)
+            if wanted and all(m["id"] in coming for m in wanted):   # on its way already: not asked again
+                return fetch(ready, wanted)
             if wanted:
                 answer = self.model_choice(sum(m["file_mb"] for m in wanted), ready.readable, ready.searchable)
                 if self.waiting != op:
@@ -498,23 +634,22 @@ class PackWindow(Gtk.Window):
             return find(ready.missing)
 
         def fetch(ready, models):
-            self.status.set_text(tr("Downloading the search model…"))
+            """The download belongs to the window, not to this page: Read now leaves it running,
+            with its line and its Cancel under whatever is read."""
+            self.status.set_text("")
 
-            def report(line):
-                GLib.idle_add(lambda: self.waiting == op and self.status.set_text(line[:260]))
-
-            def work():
-                with self.one_search:
-                    for model in models if self.waiting == op else ():
-                        if runtime.find_model_file(model["file"]) is None:
-                            packcreator.run_cli(["model", "pull", model["id"]], report=report)
-
-            def done(_, error):
-                if error:
-                    return unavailable(ready.missing, error, tr("The download failed. You can still read the topics.")
-                                       if ready.readable else "", lambda: self.search(question, choice, True))
-                return find([m for m in ready.missing if runtime.find_model_file(m["file"]) is None])
-            self.lookup_work(op, work, done)
+            def ended(error):
+                if self.waiting != op:
+                    return False
+                if error is CANCELED:                   # the page as it was, like the question dismissed
+                    self.end_wait()
+                elif error:
+                    unavailable(ready.missing, error, tr("The download failed. You can still read the topics.")
+                                if ready.readable else "", lambda: self.search(question, choice, True))
+                else:
+                    find([m for m in ready.missing if runtime.find_model_file(m["file"]) is None])
+                return True
+            self.download_models(models, ended)
 
         def find(missing):
             self.status.set_text(tr("Searching…"))
@@ -545,7 +680,7 @@ class PackWindow(Gtk.Window):
         def complete(result, error):
             self.lookups -= 1
             if self.close_after:
-                if not self.busy and not self.lookups:
+                if not self.at_work():
                     self.destroy()
             elif self.waiting == op:
                 done(result, error)

@@ -246,6 +246,42 @@ def test_a_question_can_be_read_now_whatever_the_search_model_does(tmp_path):
     assert seen["closing"] == [] and seen["closed"] == [1]
 
 
+def test_a_search_model_on_its_way_is_seen_and_can_be_stopped_on_every_page(tmp_path):
+    """Review of the four pull requests together, 2026-12-31: after Read now a download went on
+    unseen, could not be stopped, started the next search model and held the window open."""
+    seen = drive("download", tmp_path)
+    found = "Actualizar el sistema\nAyuda de AI-2  ·  Español"
+    coming = ["Downloading the search model…  12 MB    3%", True, False]
+    nothing = [False, False, False]
+    # Read now before anything is looked at, and not where there is nothing to read by title.
+    assert seen["at once"] == [True, True, 0] and seen["at once, own"] == [False, True]
+    # While it comes: the line and its Cancel, Read now beside it, and reading leaves both.
+    assert seen["waiting"] == [True, False, "", coming]
+    assert found in seen["reading"] and seen["reading, row"] == [coming, True]
+    page, row, running = seen["other search"]               # a search that needs another search model
+    assert "The capital of Spain is Madrid." in page and row == coming and running
+    assert seen["asked again"] == [0, ["nomic-embed-text-v2-moe"], True, coming]
+    # Canceled on the waiting page: the page as it was, and nothing left as a search model.
+    page, left, row, ended, here, status = seen["canceled waiting"]
+    assert "The capital of Spain is Madrid." in page and left == ["Actualizar el sistema", ["es", "all"]]
+    assert row == nothing and ended and here == ["nomic-embed-text-v1.5"] and status == ""
+    # Canceled while reading: the first transfer is ended and the second search model never starts.
+    assert seen["waiting, two"][3] == coming
+    assert seen["canceled reading"] == [True, nothing, True, ["nomic-embed-text-v1.5"], []]
+    pulled, here, row, page, left = seen["canceled between"]
+    assert pulled == ["nomic-embed-text-v1.5"] and here == ["nomic-embed-text-v1.5"] and row == nothing
+    assert found in page and left[0] == "Actualizar el sistema"         # the page it was asked from
+    # Ended or failed while reading: said under the page, which stays.
+    both = ["nomic-embed-text-v1.5", "nomic-embed-text-v2-moe"]
+    assert seen["done reading"] == [True, ["The search model is downloaded.", False, False], both, ""]
+    assert seen["done, next page"] == [True, nothing]
+    failed = ["The download failed.", False, True]
+    assert seen["failed reading"] == [True, failed, ""] and seen["failed, next page"] == failed
+    assert seen["retried"] == [["The search model is downloaded.", False, False], both]
+    # Closed: the transfer is ended first, no process is left and no search model was kept.
+    assert seen["closed"] == [[1], True, [], True]
+
+
 def test_nothing_is_wider_than_the_window(tmp_path):
     seen = drive("width", tmp_path)
     assert len(seen) == 1 + 3 * 3 + 7 * 3 + 4 * 3 and not {k: v for k, v in seen.items() if v}

@@ -488,7 +488,7 @@ if case == "search":
     seen["broken"] = ask("capital of Madrid")
     print("SEEN" + json.dumps(seen))
     sys.exit()
-if case == "read-now":
+if case in ("read-now", "download"):
     import threading
     from ai2 import cli, pack, packsearch
     t.add_pack("everyday", {"spain.txt": ["Spain\n\nThe capital of Spain is Madrid."]}, "Everyday Reference")
@@ -566,6 +566,143 @@ if case == "read-now":
     def click(label):
         assert press(label, window.page), (label, words(window.page))
         return page()
+
+    if case == "download":
+        # A search model on its way belongs to the window: it is seen and can be stopped on every page.
+        import subprocess
+        import time
+        finish, procs = threading.Event(), []
+        between = []
+
+        def transfer(args, report=None, started=None):
+            """Stands in for `ai-2 model pull`: a real process that only ends when it is ended."""
+            pulled.append(args[-1])
+            process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+            procs.append(process)
+            started(process)
+            report("12 MB    3%")
+            while process.poll() is None and not finish.is_set():
+                time.sleep(0.02)
+            if process.poll() is not None:
+                raise ValueError("ended from outside")
+            process.kill()
+            process.wait()
+            if fails["pull"]:
+                raise ValueError("no network")
+            here.add(args[-1])
+            if between:                                 # Cancel lands between two search models
+                done = threading.Event()
+                GLib.idle_add(lambda: (window.cancel_download(), done.set()) and False)
+                done.wait(10)
+        packwindow.packcreator.run_cli = transfer
+
+        def row():
+            return [window.download_row.get_visible() and window.download_line.get_text(),
+                    window.download_cancel.get_visible(), window.download_retry.get_visible()]
+
+        def state(to):
+            turn(until=lambda: window.download.state == to)
+            turn(0.2)
+
+        def reading(question, language="all"):
+            """Asks, and reads now once the download has begun."""
+            count = len(pulled)
+            ask(question, wait=False, language=language)
+            turn(until=lambda: pulled[count:] and procs[-1].poll() is None)
+            turn(0.1)
+            before = [window.read_button.get_visible(), window.page.get_sensitive(), window.status.get_text(), row()]
+            window.read_button.clicked()
+            return before, page()
+
+        # Read now is there before anything is looked at, and not for documents of one's own alone.
+        looked, real_before = threading.Event(), packsearch.before_search
+        packsearch.before_search = lambda choice: (looked.wait(20), real_before(choice))[1]
+        window.home()
+        ask("Actualizar el sistema", wait=False)
+        turn(0.3)
+        seen["at once"] = [window.read_button.get_visible(), window.waiting is not None, len(asked)]
+        window.read_button.clicked()
+        page()
+        window.home()
+        ask("secret", category="own", wait=False)
+        turn(0.3)
+        seen["at once, own"] = [window.read_button.get_visible(), window.waiting is not None]
+        looked.set()
+        page()
+        packsearch.before_search = real_before
+
+        # One search model is here. Reading goes on while the other comes, and so does another search.
+        here.add("nomic-embed-text-v1.5")
+        says[0] = "download"
+        window.home()
+        seen["waiting"], seen["reading"] = reading("Actualizar el sistema", "es")
+        seen["reading, row"] = [row(), procs[-1].poll() is None]
+        click("Back")
+        seen["other search"] = [ask("capital of Madrid", language="en"), row(), window.downloading() is not None]
+        # Asked for again while it comes: not asked twice, and no second transfer.
+        count = len(asked)
+        ask("Actualizar el sistema", wait=False, language="es")
+        turn(0.5)
+        seen["asked again"] = [len(asked) - count, list(pulled), window.waiting is not None, row()]
+        # Cancel there: the page as it was, the process ended, nothing kept as a search model.
+        assert press("Cancel download", window.download_row)
+        state("canceled")
+        seen["canceled waiting"] = [page(), left(), row(), procs[-1].poll() is not None, sorted(here), window.status.get_text()]
+
+        # Cancel while reading: the reading page stays.
+        here.clear()
+        count = len(pulled)
+        seen["waiting, two"], before = reading("Actualizar el sistema")
+        assert press("Cancel download", window.download_row)
+        state("canceled")
+        seen["canceled reading"] = [page() == before, row(), procs[-1].poll() is not None, list(pulled[count:]), sorted(here)]
+
+        # Cancel between two search models: the second one never starts.
+        between.append(1)
+        finish.set()
+        count = len(pulled)
+        ask("Actualizar el sistema", wait=False)
+        state("canceled")
+        between.clear()
+        seen["canceled between"] = [list(pulled[count:]), sorted(here), row(), page(), left()]
+
+        # It ends while something is read: said, and the page stays.
+        here.clear()
+        finish.clear()
+        _, before = reading("Actualizar el sistema")
+        count = len(pulled)
+        finish.set()
+        state("done")
+        seen["done reading"] = [page() == before, row(), sorted(here), window.status.get_text()]
+        seen["done, next page"] = [bool(click("Back")), row()]
+
+        # It fails while something is read: said, with a way to try again, and the page stays.
+        here.clear()
+        finish.clear()
+        _, before = reading("Actualizar el sistema")
+        fails["pull"] = True
+        finish.set()
+        state("failed")
+        seen["failed reading"] = [page() == before, row(), window.status.get_text()]
+        click("Back")
+        seen["failed, next page"] = row()
+        fails["pull"] = False
+        assert press("Try again", window.download_row)
+        state("done")
+        seen["retried"] = [row(), sorted(here)]
+
+        # The window is closed while a search model comes: the transfer ends and then the window goes.
+        here.clear()
+        finish.clear()
+        reading("Actualizar el sistema")
+        gone = []
+        window.connect("destroy", lambda *_: gone.append(1))
+        Gtk.main_quit = lambda: None
+        window.close()
+        turn(until=lambda: gone)
+        seen["closed"] = [list(gone), procs[-1].poll() is not None, sorted(here), all(p.poll() is not None for p in procs)]
+        print("SEEN" + json.dumps(seen))
+        sys.exit()
 
     # The question itself, in a window that is never run: what it offers and where Enter lands.
     for name, offer in (("dialog", (345, True, True)), ("dialog, own", (85, False, False))):
