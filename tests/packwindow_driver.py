@@ -662,6 +662,7 @@ if case in ("read-now", "download"):
         finish.set()
         count = len(pulled)
         ask("Actualizar el sistema", wait=False)
+        turn(until=lambda: pulled[count:])              # the new download, not the one canceled before it
         state("canceled")
         between.clear()
         seen["canceled between"] = [list(pulled[count:]), sorted(here), row(), page(), left()]

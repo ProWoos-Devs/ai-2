@@ -14,6 +14,7 @@ All notable changes to AI-2: the `ai-2` tool (semantic versions, matching the `a
 
 ### Changed
 - `tools/sync-pack-catalog.py` refuses a catalog that no longer has a record of search terms that the copy in the package has, names the records and writes nothing: each record gives the search terms of a Knowledge Pack file that is already on people's computers. `--drop-records` takes them out on purpose.
+- The records of search terms are read from the catalog copy once, not once for every Knowledge Pack. On the 2011 reference laptop with 21 Knowledge Packs that was most of the time **Find in titles** took across all of them.
 - Gopher and the Gopher chat are unchanged: declaring a label changes no topic text, passage or stored vector.
 
 ## [0.42.3] - 2026-12-28

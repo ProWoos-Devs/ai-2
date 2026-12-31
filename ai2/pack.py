@@ -27,6 +27,7 @@ table (Knowledge Packs review 2026-09-15, section 2.3).
 from __future__ import annotations
 
 import hashlib
+import functools
 import importlib.resources
 import os
 import shutil
@@ -521,8 +522,16 @@ def search_terms_records() -> list[dict]:
     each, the label found in it. Not part of load_catalog(), which stays the
     list of Knowledge Packs to fetch."""
     text = importlib.resources.files("ai2").joinpath("data/packs.yml").read_text()
+    return list(_records_in(text))
+
+
+@functools.lru_cache(maxsize=1)
+def _records_in(text: str) -> tuple:
+    """The records of one catalog text, read once: every Knowledge Pack that is opened or
+    looked through asks for them, and reading the whole catalog each time was most of what
+    Find in titles took across many Knowledge Packs (0.43 of 0.48 s with 21 on a 2011 laptop)."""
     records = (_load_yaml(text) or {}).get("search_terms_records")
-    return [r for r in records if isinstance(r, dict)] if isinstance(records, list) else []
+    return tuple(r for r in records if isinstance(r, dict)) if isinstance(records, list) else ()
 
 
 def search_terms_labels(manifest: dict | None, records: list[dict] | None = None) -> list[str]:

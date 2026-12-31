@@ -1114,6 +1114,21 @@ def test_the_packaged_catalog_carries_the_records_beside_the_packs():
     assert without.isdisjoint(r["id"] for r in records)
 
 
+def test_the_records_are_read_from_the_catalog_once(monkeypatch):
+    """Hardware gate of 0.43.0: with 21 Knowledge Packs, Find in titles read the whole catalog
+    21 times. The same records still come back, as a list of the caller's own."""
+    pack._records_in.cache_clear()
+    reads = []
+    real = pack._load_yaml
+    monkeypatch.setattr(pack, "_load_yaml", lambda text: (reads.append(1), real(text))[1])
+    first = pack.search_terms_records()
+    for _ in range(20):
+        assert pack.search_terms_records() == first
+    assert len(reads) == 1 and len(first) == 14
+    first.clear()
+    assert len(pack.search_terms_records()) == 14
+
+
 def test_the_catalog_sync_keeps_the_records_also_when_a_pack_moves_on(home, monkeypatch, capsys):
     sync = _tool("sync-pack-catalog")
     source = home / "ai2-knowledge" / "catalog"
