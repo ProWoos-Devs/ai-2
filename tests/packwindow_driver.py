@@ -691,6 +691,48 @@ if case in ("read-now", "download"):
         state("done")
         seen["retried"] = [row(), sorted(here)]
 
+        # Declined first, then asked for by name: the download counts, for the search model it brings.
+        here.clear()
+        finish.clear()
+        window.refused.clear()
+        says[0] = "read"
+        window.home()
+        ask("capital of Madrid", language="en")
+        ask("Actualizar el sistema", language="es")
+        seen["declined both"] = sorted(window.refused)
+        questions, count = len(asked), len(pulled)
+        assert press("Download search model", window.page)
+        turn(until=lambda: pulled[count:] and procs[-1].poll() is None)
+        window.read_button.clicked()
+        page()
+        ask("Actualizar el sistema", wait=False, language="es")
+        turn(0.5)
+        seen["declined, then asked for"] = [window.waiting is not None, row(), len(asked) - questions,
+                                            list(pulled[count:]), sorted(window.refused)]
+        window.read_button.clicked()
+        page()
+        # The other search model is still declined: its question goes to the titles, unasked.
+        seen["the other one"] = ["Find in titles" in ask("capital of Madrid", language="en"), window.waiting is None,
+                                 len(asked) - questions, list(pulled[count:])]
+        # Installing or creating with the search model that is coming would fetch it twice.
+        said = []
+        window.message = lambda text, confirm=False: (said.append(text), True)[1]
+        models = {m["id"]: m for m in pack.embedding_models()}
+        seen["same search model"] = [window.confirm_model(models["nomic-embed-text-v2-moe"], "Install?", True), said[-1]]
+        seen["another search model"] = [window.confirm_model(models["nomic-embed-text-v1.5"], "Install?", True),
+                                        said[-1], window.page.get_sensitive(), procs[-1].poll() is None]
+        # Canceled: what was declined before stands again.
+        assert press("Cancel download", window.download_row)
+        state("canceled")
+        seen["canceled, declined again"] = ["Find in titles" in ask("Actualizar el sistema", language="es"),
+                                            window.waiting is None, len(asked) - questions, list(pulled[count:]),
+                                            sorted(window.refused), row()]
+        seen["same search model, later"] = [window.confirm_model(models["nomic-embed-text-v2-moe"], "Install?", True),
+                                            said[-1]]
+        del window.message
+        window.refused.clear()
+        says[0] = "download"
+
         # The window is closed while a search model comes: the transfer ends and then the window goes.
         here.clear()
         finish.clear()

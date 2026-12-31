@@ -278,6 +278,21 @@ def test_a_search_model_on_its_way_is_seen_and_can_be_stopped_on_every_page(tmp_
     failed = ["The download failed.", False, True]
     assert seen["failed reading"] == [True, failed, ""] and seen["failed, next page"] == failed
     assert seen["retried"] == [["The search model is downloaded.", False, False], both]
+    # Declined in the question and then asked for by its button: the download counts, and the same
+    # question waits for it unasked. The other search model stays declined. (Review of PR 283.)
+    assert seen["declined both"] == both
+    moe = ["nomic-embed-text-v2-moe"]
+    assert seen["declined, then asked for"] == [True, coming, 0, moe, both]
+    assert seen["the other one"] == [True, True, 0, moe]
+    # Install from a file and Create do not fetch the search model that is coming a second time.
+    busy = "The search model that this needs is being downloaded. Try again when the download has ended."
+    assert seen["same search model"] == [False, busy]
+    answer, text, usable, running = seen["another search model"]
+    assert answer and "one-time download of 85 MB" in text and usable and running
+    # Canceled: the earlier answer stands again, and nothing is fetched.
+    assert seen["canceled, declined again"] == [True, True, 0, moe, both, nothing]
+    answer, text = seen["same search model, later"]
+    assert answer and "one-time download of 345 MB" in text
     # Closed: the transfer is ended first, no process is left and no search model was kept.
     assert seen["closed"] == [[1], True, [], True]
 

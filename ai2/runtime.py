@@ -248,21 +248,64 @@ def download_model(model: dict, dest_dir: str | None = None,
     return download_url(url, final, (model.get("sha256") or "").lower() or None, progress)
 
 
+def _only_download(part: str, waiting=None) -> int:
+    """Holds the unfinished file for this process alone and returns the
+    descriptor that does, to be closed when the download is over. Two
+    downloads of one file (the Knowledge Packs window and a terminal, say)
+    would both append to it and spoil it. A second one waits here for the
+    first, and `waiting()` is called once when it has to."""
+    import fcntl
+
+    while True:
+        fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            if waiting:
+                waiting()
+                waiting = None
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            # The first download may have renamed or removed the file that was waited on.
+            if os.fstat(fd).st_ino == os.stat(part).st_ino:
+                return fd
+        except FileNotFoundError:
+            pass
+        os.close(fd)
+
+
 def download_url(url: str, final: str, expected_sha: str | None = None, progress=None) -> str:
     """Download url to the path final, through final + ".part" (resumed with
     a Range request after an interruption), checking the byte count and, when
     given, the sha256 of the whole file. A mismatch removes the file and
     raises. An existing final file is left alone. The same rule as every
     download: a redirect may not leave HTTPS (safefetch). Models and map
-    regions both come through here."""
+    regions both come through here. One download of a file at a time: a
+    second one, from any program, waits for the first and then takes what it
+    left, the whole file or the part to go on from."""
+    if os.path.isfile(final):
+        return final
+    part = final + ".part"
+    name = os.path.basename(final)
+    held = _only_download(part, lambda: print(f"Another download of {name} is under way. Waiting for it ...",
+                                              flush=True))
+    try:
+        if os.path.isfile(final):               # the download that was waited for brought it
+            if os.path.isfile(part) and not os.path.getsize(part):
+                os.remove(part)                 # the empty file made here only to wait on
+            return final
+        return _download_url(url, final, expected_sha, progress)
+    finally:
+        os.close(held)
+
+
+def _download_url(url: str, final: str, expected_sha: str | None, progress) -> str:
     import hashlib
     import urllib.error
     import urllib.request
 
     from .safefetch import opener
 
-    if os.path.isfile(final):
-        return final
     part = final + ".part"
     name = os.path.basename(final)
 

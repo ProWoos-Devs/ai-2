@@ -513,5 +513,6 @@
   "The download failed. You can still read the topics.": "La descarga ha fallado. Puedes seguir leyendo los temas.",
   "Cancel download": "Cancelar la descarga",
   "The search model is downloaded.": "El modelo de búsqueda está descargado.",
-  "The download failed.": "La descarga ha fallado."
+  "The download failed.": "La descarga ha fallado.",
+  "The search model that this needs is being downloaded. Try again when the download has ended.": "El modelo de búsqueda que esto necesita se está descargando. Vuelve a intentarlo cuando la descarga haya terminado."
 }

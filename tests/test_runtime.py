@@ -178,6 +178,47 @@ def test_download_resumes_partial_file(tmp_path, range_server, monkeypatch):
 
 
 @pytest.mark.real_download
+def test_a_second_download_of_one_file_waits_for_the_first(tmp_path, range_server, monkeypatch, capsys):
+    """Review of workspace PR 283, 2026-12-31: the Knowledge Packs window and a command in a
+    terminal could both write to one unfinished file."""
+    import fcntl
+    url, payload, sha, handler = range_server
+    asked = []
+    real_get = handler.do_GET
+    handler.do_GET = lambda self: (asked.append(self.headers.get("Range")), real_get(self))[1]
+    final = tmp_path / "m.gguf"
+    part = tmp_path / "m.gguf.part"
+    part.write_bytes(payload[:30000])
+    first = os.open(part, os.O_WRONLY | os.O_APPEND)        # a download under way in another program
+    fcntl.flock(first, fcntl.LOCK_EX)
+    got = []
+    second = threading.Thread(target=lambda: got.append(runtime.download_url(url, str(final), sha)))
+    second.start()
+    second.join(1.0)
+    assert second.is_alive() and asked == [] and part.read_bytes() == payload[:30000]   # nothing fetched or written
+    os.write(first, payload[30000:60000])                   # the first one gets further, and is then stopped
+    os.close(first)
+    second.join(20)
+    assert got == [str(final)] and final.read_bytes() == payload and not part.exists()
+    assert asked == ["bytes=60000-"]                        # it went on from what the first one left
+    assert "Another download of m.gguf is under way" in capsys.readouterr().out
+
+    # The first one brings the whole file: the second fetches nothing and leaves no unfinished file.
+    asked.clear()
+    final2, part2 = tmp_path / "n.gguf", tmp_path / "n.gguf.part"
+    part2.write_bytes(payload[:10])
+    first = os.open(part2, os.O_WRONLY | os.O_APPEND)
+    fcntl.flock(first, fcntl.LOCK_EX)
+    second = threading.Thread(target=lambda: got.append(runtime.download_url(url, str(final2), sha)))
+    second.start()
+    second.join(0.5)
+    os.replace(part2, final2)                               # as a finished download does
+    os.close(first)
+    second.join(20)
+    assert got[-1] == str(final2) and asked == [] and final2.read_bytes() == payload[:10] and not part2.exists()
+
+
+@pytest.mark.real_download
 def test_download_restarts_when_server_ignores_range(tmp_path, range_server, monkeypatch):
     url, payload, sha, handler = range_server
     handler.ignore_range = True

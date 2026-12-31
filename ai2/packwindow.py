@@ -260,6 +260,11 @@ class PackWindow(Gtk.Window):
         """The download of search models that is under way, or None."""
         return self.download if self.download and self.download.state == RUNNING else None
 
+    def coming(self):
+        """The ids of the search models that the download under way brings."""
+        download = self.downloading()
+        return {m["id"] for m in download.models} if download and not download.cancelled else set()
+
     def download_models(self, models, then=None):
         """Downloads search models one after the other, whatever page is shown meanwhile, with
         a line that says so and a button that stops it. One download at a time: models asked
@@ -610,23 +615,25 @@ class PackWindow(Gtk.Window):
             if error:
                 return unavailable([], error)
             self.read_button.set_visible(ready.readable)
-            wanted = [m for m in ready.missing if m["id"] not in self.refused]
-            coming = {m["id"] for m in self.downloading().models} if self.downloading() else set()
+            # A search model on its way was asked for by name, after whatever was declined before:
+            # it is waited for and not asked about again. Canceling it leaves what was declined.
+            awaited = [m for m in ready.missing if m["id"] in self.coming()]
+            wanted = [m for m in ready.missing if m["id"] not in self.refused and m not in awaited]
             if pull and ready.missing:
                 return fetch(ready, ready.missing)
-            if wanted and all(m["id"] in coming for m in wanted):   # on its way already: not asked again
-                return fetch(ready, wanted)
             if wanted:
                 answer = self.model_choice(sum(m["file_mb"] for m in wanted), ready.readable, ready.searchable)
                 if self.waiting != op:
                     return None
                 if answer == DOWNLOAD:
-                    return fetch(ready, wanted)
+                    return fetch(ready, wanted + awaited)
                 if answer not in (READ, AVAILABLE):                 # dismissed: the page as it was, with the question
                     return self.end_wait()                          # and its lists, and the next search asks again
                 self.refused.update(m["id"] for m in wanted)        # an answer that does without it, once per window
                 if answer == READ:
                     return self.read_now(question, choice, without, True)
+            if awaited and not wanted:                  # nothing else to ask about: this question waits for it
+                return fetch(ready, awaited)
             if ready.missing and not ready.searchable:              # declined earlier, and nothing else to search
                 if not ready.readable:
                     return unavailable(ready.missing)
@@ -1382,6 +1389,11 @@ class PackWindow(Gtk.Window):
                      report=self.progress), lambda _: (self.home(), self.status.set_text(tr("Knowledge Pack installed."))))
 
     def confirm_model(self, model, prompt, always=False):
+        if model["id"] in self.coming():
+            # Installing or creating would download the same search model a second time.
+            self.message(tr("The search model that this needs is being downloaded. "
+                            "Try again when the download has ended."))
+            return False
         if runtime.find_model_file(model["file"]) is None:
             prompt += "\n" + tr("The search model needs a one-time download of {size} MB.").format(size=model["file_mb"])
             return self.message(prompt, confirm=True)

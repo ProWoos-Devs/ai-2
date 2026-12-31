@@ -513,5 +513,6 @@
   "The download failed. You can still read the topics.": "Der Download ist fehlgeschlagen. Du kannst die Themen trotzdem lesen.",
   "Cancel download": "Download abbrechen",
   "The search model is downloaded.": "Das Suchmodell ist heruntergeladen.",
-  "The download failed.": "Der Download ist fehlgeschlagen."
+  "The download failed.": "Der Download ist fehlgeschlagen.",
+  "The search model that this needs is being downloaded. Try again when the download has ended.": "Das Suchmodell, das hierfür gebraucht wird, wird gerade heruntergeladen. Versuche es erneut, wenn der Download beendet ist."
 }
