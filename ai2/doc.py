@@ -1123,10 +1123,23 @@ def begin_sentence(conn: sqlite3.Connection, hit: dict) -> str:
             break
     if at is None or before[at][1]:         # nothing shared, or the part begins a paragraph
         return ""
+    # Track punctuation inside brackets even if the closing bracket is in the hit.
+    bracketed = set()
+    depth = 0
+    for i, (token, begins) in enumerate(before[:at]):
+        if begins:
+            depth = 0
+        for char in token:
+            if char == "[":
+                depth += 1
+            elif char == "]":
+                depth = max(0, depth - 1)
+            elif depth and char in ".!?…":
+                bracketed.add(i)
     added: list[str] = []
     while at > 0:
         word, begins = before[at - 1]
-        if _ENDS_STATEMENT.search(word) and not _closes_brackets([word, *added] if "[" not in word else added):
+        if _ENDS_STATEMENT.search(word) and at - 1 not in bracketed:
             if begins and _LIST_NUMBER.match(word):     # "3." opens the list line the sentence is in
                 return " ".join([word, *added])
             return " ".join(added)
@@ -1138,18 +1151,6 @@ def begin_sentence(conn: sqlite3.Connection, hit: dict) -> str:
             return " ".join(added)
     # the first word of the part before: only that of the first part is known to begin anything
     return " ".join(added) if hit["ord"] == 1 else ""
-
-
-def _closes_brackets(words: list[str]) -> bool:
-    """Do these words close square brackets that they do not open? Then they
-    begin inside the brackets, and a full stop there ("[Max. 3 a day. Adults
-    only.] Take one") ends no sentence."""
-    for word in words:
-        if "[" in word:
-            return False
-        if "]" in word:
-            return True
-    return False
 
 
 def whole_sentences(conn: sqlite3.Connection, hit: dict) -> str:

@@ -1193,6 +1193,9 @@ def test_the_number_of_a_list_line_comes_with_its_line(tmp_path):
     ("Earlier. [Max. 3] tablets in one", "in one day.", "[Max. 3] tablets in one day.", "Title of it."),
     ("Earlier. [Max. 3 a day. Adults only.] Take one with", "one with water.",
      "[Max. 3 a day. Adults only.] Take one with water.", "Title of it."),
+    ("Earlier. [Max. 3] tablets", "3] tablets in one day.", "[Max. 3] tablets in one day.", "Title of it."),
+    ("Earlier. [Max. 3 a day. Adults only.] Take", "Adults only.] Take one with water.",
+     "[Max. 3 a day. Adults only.] Take one with water.", "Title of it."),
     # a source note cannot be told from those, so it is shown too, however often the topic uses it
     ("Keep it at 4 °C or colder. [USDA, CDC] Small thin packages", "thin packages warm first.",
      "[USDA, CDC] Small thin packages warm first.", "Title. Freeze it. [USDA, CDC] Chill it. [USDA, CDC]"),
