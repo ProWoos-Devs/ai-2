@@ -1176,34 +1176,34 @@ def test_the_number_of_a_list_line_comes_with_its_line(tmp_path):
         == "Then wait for the power."
 
 
-def test_a_source_note_stays_with_the_sentence_it_closes(tmp_path):
-    # the topic uses the note more than once, and it has the shape of names
-    first = "Title. Freeze it. [USDA, CDC] Chill it. [USDA]"
-    assert _begun(tmp_path, "Keep it at 4 °C or colder. [USDA, CDC] Small thin packages", "thin packages warm first.",
-                  ord_=2, first=first) == "Small thin packages warm first."
-    assert _begun(tmp_path, "It is cold. [USDA] The", "The food keeps.", ord_=2, first=first) == "The food keeps."
-    assert _begun(tmp_path, "It is so. [S1] The", "The rest follows.", ord_=2, first="Title. Yes. [S1]") \
-        == "The rest follows."
-    # a part that begins inside the note is shown with the note whole
-    assert _begun(tmp_path, "Keep it cold. [USDA, CDC] Small", "CDC] Small packages warm first.", ord_=2, first=first) \
-        == "[USDA, CDC] Small packages warm first."
-
-
 @pytest.mark.parametrize("before, text, shown, first", [
-    # words in brackets may be what limits the sentence, however often they are used
+    # words in brackets may be what limits the sentence
     ("Earlier. [For adults only] Use the blue", "the blue form.", "[For adults only] Use the blue form.",
-     "Title. Sign it. [For adults only]"),
-    ("Earlier. [Warning] Do not mix the", "mix the two.", "[Warning] Do not mix the two.", "Title. Hot. [Warning]"),
-    ("Earlier. [Not] for children under", "children under two.", "[Not] for children under two.", "Title. [Not] so."),
-    ("Earlier. [Sí, pero] solo con agua", "con agua hervida.", "[Sí, pero] solo con agua hervida.", "Sí. [Sí, pero] no."),
-    # a note with the shape of names that the topic uses once cannot be told apart, and is kept
-    ("Earlier. [USDA, CDC] Small thin packages", "thin packages warm first.",
-     "[USDA, CDC] Small thin packages warm first.", "Title of it. [USDA]"),
-    ("Earlier. [STOP] Turn off the", "off the gas.", "[STOP] Turn off the gas.", "Title of it."),
-    # and a bracket inside a sentence is part of it
+     "Title of it."),
+    ("Earlier. [Not] for children under", "children under two.", "[Not] for children under two.", "Title of it."),
+    # a warning the topic repeats is still a warning
+    ("Earlier. [WARNING] Do not mix the", "mix the two.", "[WARNING] Do not mix the two.",
+     "Title. It is hot. [WARNING] Keep away. [WARNING]"),
+    ("Earlier. [STOP] Turn off the", "off the gas.", "[STOP] Turn off the gas.", "Title. [STOP] Leave. [STOP] Wait."),
+    # a limit in numbers, which has the look of a reference
+    ("Earlier. [2 hours] is the longest it", "the longest it may stand.", "[2 hours] is the longest it may stand.",
+     "Title. [2 hours] and no more. [2 hours]"),
+    ("Earlier. [4 °C] or colder keeps", "colder keeps it safe.", "[4 °C] or colder keeps it safe.", "Title. [4 °C]"),
+    ("Earlier. [60] drops for each", "for each liter.", "[60] drops for each liter.", "Title. [60] then. [60]"),
+    ("Earlier. [Max. 3] tablets in one", "in one day.", "[Max. 3] tablets in one day.", "Title of it."),
+    ("Earlier. [Max. 3 a day. Adults only.] Take one with", "one with water.",
+     "[Max. 3 a day. Adults only.] Take one with water.", "Title of it."),
+    # a source note cannot be told from those, so it is shown too, however often the topic uses it
+    ("Keep it at 4 °C or colder. [USDA, CDC] Small thin packages", "thin packages warm first.",
+     "[USDA, CDC] Small thin packages warm first.", "Title. Freeze it. [USDA, CDC] Chill it. [USDA, CDC]"),
+    ("It is so. [S1] The", "The rest follows.", "[S1] The rest follows.", "Title. Yes. [S1] No. [S1]"),
+    # a part that begins inside the brackets is shown with them whole
+    ("Keep it cold. [USDA, CDC] Small", "CDC] Small packages warm first.",
+     "[USDA, CDC] Small packages warm first.", "Title of it."),
+    # and brackets inside a sentence are part of it
     ("It is cold. Food [all of it] must", "must go.", "Food [all of it] must go.", "Title of it."),
 ])
-def test_other_words_in_brackets_are_kept(tmp_path, before, text, shown, first):
+def test_words_in_brackets_are_never_left_out(tmp_path, before, text, shown, first):
     assert _begun(tmp_path, before, text, ord_=2, first=first) == shown
 
 

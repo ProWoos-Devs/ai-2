@@ -937,14 +937,6 @@ BEGIN_WORDS = 60
 _LIST_NUMBER = re.compile(r"\(?\d{1,3}[.)]$")
 
 
-def _source_name(item: str) -> bool:
-    """One name in a source note: a single word with a digit, a dot inside it
-    or two capitals (S1, USDA, FoodSafety.gov), which a word of a sentence
-    does not have."""
-    return (bool(item) and not any(c.isspace() for c in item)
-            and (any(c.isdigit() for c in item) or "." in item[1:-1] or sum(c.isupper() for c in item) >= 2))
-
-
 # The heading a topic of a Knowledge Pack may put over its short answer. All
 # of them are tried on every Knowledge Pack, whatever its language, because
 # one may hold topics in more than one.
@@ -1108,10 +1100,14 @@ def begin_sentence(conn: sqlite3.Connection, hit: dict) -> str:
     the pack, as in finish_sentence(). They never cross a paragraph, so a
     heading or another list line is never pulled in, and a colon does not
     begin a sentence: "Throw out: a, b, c" is shown from "Throw out". A number
-    that opens a list line ("3.") comes with its line, and a source note that
-    closes the sentence before is left with it (_after_source_note). A sentence
-    that began more than BEGIN_WORDS before, or a part that shares no words with the one
-    before it, stays as stored."""
+    that opens a list line ("3.") comes with its line. Words in square
+    brackets are never left out: after a full stop they may be the source of
+    the sentence before ("... or colder. [USDA] Small packages") or what limits
+    the next one ("[For adults only] Use the blue form."), nothing here can
+    tell which, and a source shown one sentence late does less harm than a
+    limit that is gone. A full stop inside them ends no sentence. A sentence
+    that began more than BEGIN_WORDS before, or a part that shares no words
+    with the one before it, stays as stored."""
     words = hit["text"].split()
     if not words or hit["ord"] <= 0:
         return ""
@@ -1130,10 +1126,10 @@ def begin_sentence(conn: sqlite3.Connection, hit: dict) -> str:
     added: list[str] = []
     while at > 0:
         word, begins = before[at - 1]
-        if _ENDS_STATEMENT.search(word):
+        if _ENDS_STATEMENT.search(word) and not _closes_brackets([word, *added] if "[" not in word else added):
             if begins and _LIST_NUMBER.match(word):     # "3." opens the list line the sentence is in
                 return " ".join([word, *added])
-            return " ".join(_after_source_note(conn, hit["doc"], added))
+            return " ".join(added)
         if len(added) >= BEGIN_WORDS:
             return ""
         added.insert(0, word)
@@ -1144,31 +1140,16 @@ def begin_sentence(conn: sqlite3.Connection, hit: dict) -> str:
     return " ".join(added) if hit["ord"] == 1 else ""
 
 
-def _after_source_note(conn: sqlite3.Connection, doc_name: str, words: list[str]) -> list[str]:
-    """The words without a source note that opens them. After a full stop
-    ("... or colder. [USDA, CDC] Small packages") such a note names the source
-    of the sentence it follows, and before the next one it would name the
-    wrong one. Anything else in square brackets is kept, because it may be
-    what limits the sentence ("[For adults only] Use the blue form."), and
-    so is a note that cannot be told apart. A source note is taken to be one
-    that has the shape of names and not of words (every item between commas
-    is one word with a digit, a dot inside it or two capitals: S1, USDA,
-    FoodSafety.gov) and that the topic uses more than once, as written. A
-    note that is not closed within these words runs into the stored part,
-    which is then shown with its note whole."""
-    if not words or not words[0].startswith("["):
-        return words
-    end = next((i for i, word in enumerate(words) if "]" in word), None)
-    if end is None:
-        return words
-    note = " ".join(words[:end + 1])
-    items = [item.strip() for item in note[1:-1].split(",")]
-    if not note.endswith("]") or not all(_source_name(item) for item in items):
-        return words
-    rows = conn.execute("SELECT chunks.text FROM chunks JOIN docs ON docs.id = chunks.doc_id "
-                        "WHERE docs.name = ? ORDER BY chunks.ord", (doc_name,)).fetchall()
-    topic = " ".join(join_paragraphs([r[0] for r in rows]))
-    return words[end + 1:] if topic.count(note) > 1 else words
+def _closes_brackets(words: list[str]) -> bool:
+    """Do these words close square brackets that they do not open? Then they
+    begin inside the brackets, and a full stop there ("[Max. 3 a day. Adults
+    only.] Take one") ends no sentence."""
+    for word in words:
+        if "[" in word:
+            return False
+        if "]" in word:
+            return True
+    return False
 
 
 def whole_sentences(conn: sqlite3.Connection, hit: dict) -> str:
