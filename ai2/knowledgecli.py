@@ -720,13 +720,13 @@ def _pack_terms(hits: list[dict]) -> list[str]:
 
 
 def _finished_text(hit: dict) -> str:
-    """The excerpt ending at the end of its sentence, see doc.finish_sentence."""
+    """The excerpt in whole sentences, see doc.whole_sentences."""
     from . import doc as docmod
     if not hit.get("collection"):
         return hit["text"]
     conn = docmod.open_store(docmod.read_index_path(hit["collection"]))
     try:
-        return docmod.finish_sentence(conn, hit)
+        return docmod.whole_sentences(conn, hit)
     finally:
         conn.close()
 

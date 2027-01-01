@@ -1115,6 +1115,96 @@ def test_a_sentence_that_runs_on_is_left_alone(tmp_path):
     assert doc.finish_sentence(conn, {"text": "Start of it", "doc": "d.txt", "ord": 0}) == "Start of it"
 
 
+def _begun(tmp_path, before, text, ord_=1, first="Title of it."):
+    """What is shown of `text`, the part after `before`, which is part `ord_`."""
+    chunks = [first] * (ord_ - 1) + [before, text]
+    conn = _parts(tmp_path, chunks)
+    return doc.whole_sentences(conn, {"text": text, "doc": "d.txt", "ord": ord_})
+
+
+@pytest.mark.parametrize("before, text, shown", [
+    # the word that says which food
+    ("Keep the door closed. Soft cheeses, shredded cheeses", "cheeses, shredded cheeses must be thrown out.",
+     "Soft cheeses, shredded cheeses must be thrown out."),
+    ("Ice keeps it cold. Whole fresh fruit and vegetables", "fresh fruit and vegetables need no refrigerator.",
+     "Whole fresh fruit and vegetables need no refrigerator."),
+    # a negation
+    ("Call for help. Do not give the person", "give the person anything to drink.",
+     "Do not give the person anything to drink."),
+    ("It is cold. Never taste food to decide", "taste food to decide if it is safe.",
+     "Never taste food to decide if it is safe."),
+    # a temperature, a quantity and a time limit
+    ("Check it. Food that stayed at 4 °C (40 °F) or below", "4 °C (40 °F) or below can be refrozen.",
+     "Food that stayed at 4 °C (40 °F) or below can be refrozen."),
+    ("Mix it well. Add 8 drops of bleach to each", "drops of bleach to each liter of clear water.",
+     "Add 8 drops of bleach to each liter of clear water."),
+    ("It holds. After more than 4 hours without", "4 hours without power, throw out the meat.",
+     "After more than 4 hours without power, throw out the meat."),
+    # a colon introduces the list, it does not begin a sentence
+    ("Look at each food. Throw out: cheesecake; cakes with custard", "cakes with custard or cheese filling.",
+     "Throw out: cheesecake; cakes with custard or cheese filling."),
+    # a question and an exclamation end a sentence as a full stop does
+    ("Is it safe? The answer depends on the hours", "depends on the hours without power.",
+     "The answer depends on the hours without power."),
+])
+def test_a_result_begins_where_its_first_sentence_begins(tmp_path, before, text, shown):
+    assert _begun(tmp_path, before, text) == shown
+    assert _begun(tmp_path, before, text, ord_=3) == shown, "the same further down the topic"
+
+
+def test_a_result_that_begins_a_sentence_or_a_paragraph_stays_as_stored(tmp_path):
+    assert _begun(tmp_path, "One thing. Another thing here.", "Another thing here. And more.") == "Another thing here. And more."
+    assert _begun(tmp_path, "A HEADING\n\nHard cheeses keep", "Hard cheeses keep well.") == "Hard cheeses keep well."
+    conn = _parts(tmp_path, ["cheeses must be thrown out.", "out. Next."])
+    assert doc.whole_sentences(conn, {"text": "cheeses must be thrown out.", "doc": "d.txt", "ord": 0}) \
+        == "cheeses must be thrown out.", "the first part has nothing before it"
+
+
+def test_the_beginning_never_crosses_a_paragraph(tmp_path):
+    # a heading over the paragraph is not pulled in, and neither is the list line before
+    assert _begun(tmp_path, "Text.\n\nWHAT TO THROW OUT\n\nSoft cheeses and cut fruit", "cheeses and cut fruit go.") \
+        == "Soft cheeses and cut fruit go."
+    assert _begun(tmp_path, "- Milk must go\n\n- Soft cheeses and cut fruit", "cheeses and cut fruit go.") \
+        == "- Soft cheeses and cut fruit go."
+
+
+def test_the_number_of_a_list_line_comes_with_its_line(tmp_path):
+    assert _begun(tmp_path, "Text.\n\n3. Keep the door of the freezer", "the door of the freezer closed.") \
+        == "3. Keep the door of the freezer closed."
+    # a sentence inside the line begins at its own first word
+    assert _begun(tmp_path, "Text.\n\n3. Keep it closed. Then wait for the", "wait for the power.") \
+        == "Then wait for the power."
+
+
+def test_a_source_note_stays_with_the_sentence_it_closes(tmp_path):
+    assert _begun(tmp_path, "Keep it at 4 °C or colder. [USDA, CDC] Small thin packages", "thin packages warm first.") \
+        == "Small thin packages warm first."
+    assert _begun(tmp_path, "It is cold. [USDA] The", "The food keeps.") == "The food keeps."
+    # a part that begins inside the note is shown with the note whole
+    assert _begun(tmp_path, "Keep it cold. [USDA, CDC] Small", "CDC] Small packages warm first.") \
+        == "[USDA, CDC] Small packages warm first."
+    # and a bracket inside a sentence is part of it
+    assert _begun(tmp_path, "It is cold. Food [all of it] must", "must go.") == "Food [all of it] must go."
+
+
+def test_a_beginning_that_cannot_be_found_is_left_alone(tmp_path):
+    run_on = "It ends. Soft " + "word " * doc.BEGIN_WORDS + "cheeses go"
+    assert _begun(tmp_path, run_on, "cheeses go out.") == "cheeses go out.", "began too far back"
+    assert _begun(tmp_path, "Nothing in common", "cheeses go out.") == "cheeses go out.", "no shared words"
+    # the part before begins mid-sentence itself: only the first part is known to begin one
+    assert _begun(tmp_path, "soft or shredded cheeses go", "cheeses go out.", ord_=2) == "cheeses go out."
+    assert _begun(tmp_path, "Soft or shredded cheeses go", "cheeses go out.", ord_=1) == "Soft or shredded cheeses go out."
+
+
+def test_a_result_is_whole_at_both_ends_and_the_stored_part_is_untouched(tmp_path):
+    chunks = ["Title. Do not refreeze thawed", "refreeze thawed meat that was above", "that was above 4 °C. Cook it."]
+    conn = _parts(tmp_path, chunks)
+    hit = {"text": chunks[1], "doc": "d.txt", "ord": 1}
+    assert doc.whole_sentences(conn, hit) == "Do not refreeze thawed meat that was above 4 °C."
+    assert hit["text"] == chunks[1]
+    assert [r[0] for r in conn.execute("SELECT text FROM chunks ORDER BY ord")] == chunks
+
+
 # ------------------------------------------------- a topic's short answer
 
 TOPIC = "Title?\n\nSearch terms: a, b.\n\nSHORT ANSWER\n\nYes, it was. [S1]\n\nTHE FACTS\n\n1. One."

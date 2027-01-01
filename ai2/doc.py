@@ -931,6 +931,9 @@ def _tokens(text: str) -> list[list]:
 
 _ENDS_SENTENCE = re.compile(r"[.!?…:][\"'”’»)\]]*$")
 FINISH_WORDS = 60
+# Where a sentence begins, looking back: a colon introduces what follows it, so it is not one.
+_ENDS_STATEMENT = re.compile(r"[.!?…][\"'”’»)\]]*$")
+BEGIN_WORDS = 60
 # The heading a topic of a Knowledge Pack may put over its short answer. All
 # of them are tried on every Knowledge Pack, whatever its language, because
 # one may hold topics in more than one.
@@ -1083,6 +1086,73 @@ def finish_sentence(conn: sqlite3.Connection, hit: dict) -> str:
         if _ENDS_SENTENCE.search(word):
             return " ".join([text, *added])
     return text
+
+
+def begin_sentence(conn: sqlite3.Connection, hit: dict) -> str:
+    """The words to put before a result's text so that it begins where its
+    first sentence begins, or "". Parts are cut by word count, so one can begin
+    at "cheeses must be thrown out" with "Soft" left in the part before it,
+    and the word that went missing is the one that says which food, how long
+    or whether at all. The words come from the part before, here and not in
+    the pack, as in finish_sentence(). They never cross a paragraph, so a
+    heading or another list line is never pulled in, and a colon does not
+    begin a sentence: "Throw out: a, b, c" is shown from "Throw out". A number
+    that opens a list line ("3.") comes with its line, and a note in square
+    brackets that closes the sentence before is left with it. A sentence that began
+    more than BEGIN_WORDS before, or a part that shares no words with the one
+    before it, stays as stored."""
+    words = hit["text"].split()
+    if not words or hit["ord"] <= 0:
+        return ""
+    row = conn.execute("SELECT chunks.text FROM chunks JOIN docs ON docs.id = chunks.doc_id "
+                       "WHERE docs.name = ? AND chunks.ord = ?", (hit["doc"], hit["ord"] - 1)).fetchone()
+    if row is None:
+        return ""
+    before = _tokens(row[0])
+    at = None
+    for n in range(min(40, len(words), len(before)), 0, -1):    # the overlap, see join_paragraphs
+        if [t[0] for t in before[-n:]] == words[:n]:
+            at = len(before) - n
+            break
+    if at is None or before[at][1]:         # nothing shared, or the part begins a paragraph
+        return ""
+    added: list[str] = []
+    while at > 0:
+        word, begins = before[at - 1]
+        if _ENDS_STATEMENT.search(word):
+            if begins:                      # one word that is a paragraph's start and a full stop: "3."
+                return " ".join([word, *added])
+            return " ".join(_after_note(added))
+        added.insert(0, word)
+        at -= 1
+        if begins:
+            return " ".join(added)
+        if len(added) >= BEGIN_WORDS:
+            return ""
+    # the first word of the part before: only that of the first part is known to begin anything
+    return " ".join(added) if hit["ord"] == 1 else ""
+
+
+def _after_note(words: list[str]) -> list[str]:
+    """The words without a note in square brackets that opens them. Such a
+    note after a full stop ("... or warmer. [USDA, CDC] Small packages")
+    names the source of the sentence it follows, and put before the next one
+    it would name the wrong one. A note that is not closed within these words
+    runs into the stored part, which is then shown with its note whole."""
+    if words and words[0].startswith("["):
+        for i, word in enumerate(words):
+            if "]" in word:
+                return words[i + 1:]
+    return words
+
+
+def whole_sentences(conn: sqlite3.Connection, hit: dict) -> str:
+    """A result's text for a person: from where its first sentence begins
+    (begin_sentence) to where its last one ends (finish_sentence). What is
+    stored, embedded and given to a model stays as it is."""
+    text = finish_sentence(conn, hit)
+    first = begin_sentence(conn, hit)
+    return f"{first} {text}" if first else text
 
 
 def choose_embedder(ram_mib: int, catalog: list[dict] | None = None) -> dict | None:

@@ -83,7 +83,8 @@ def topic_title(first_part: str | None, doc_name: str, limit: int = TOPIC_TITLE)
 
 
 def excerpt(conn, manifest: dict | None, hit: dict) -> tuple[str, str, str | None]:
-    """What a result shows of its topic: the matched passage to the end of its
-    sentence, where it stands ("burns.txt, part 2 of 5"), and the topic's own
-    source address when the manifest names one."""
-    return doc.finish_sentence(conn, hit), doc.cite(hit), pack.source_url(manifest, hit["doc"])
+    """What a result shows of its topic: the matched passage from the start of
+    its first sentence to the end of its last, where it stands ("burns.txt,
+    part 2 of 5"), and the topic's own source address when the manifest names
+    one."""
+    return doc.whole_sentences(conn, hit), doc.cite(hit), pack.source_url(manifest, hit["doc"])
