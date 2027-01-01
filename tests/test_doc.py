@@ -1177,14 +1177,57 @@ def test_the_number_of_a_list_line_comes_with_its_line(tmp_path):
 
 
 def test_a_source_note_stays_with_the_sentence_it_closes(tmp_path):
-    assert _begun(tmp_path, "Keep it at 4 °C or colder. [USDA, CDC] Small thin packages", "thin packages warm first.") \
-        == "Small thin packages warm first."
-    assert _begun(tmp_path, "It is cold. [USDA] The", "The food keeps.") == "The food keeps."
+    # the topic uses the note more than once, and it has the shape of names
+    first = "Title. Freeze it. [USDA, CDC] Chill it. [USDA]"
+    assert _begun(tmp_path, "Keep it at 4 °C or colder. [USDA, CDC] Small thin packages", "thin packages warm first.",
+                  ord_=2, first=first) == "Small thin packages warm first."
+    assert _begun(tmp_path, "It is cold. [USDA] The", "The food keeps.", ord_=2, first=first) == "The food keeps."
+    assert _begun(tmp_path, "It is so. [S1] The", "The rest follows.", ord_=2, first="Title. Yes. [S1]") \
+        == "The rest follows."
     # a part that begins inside the note is shown with the note whole
-    assert _begun(tmp_path, "Keep it cold. [USDA, CDC] Small", "CDC] Small packages warm first.") \
+    assert _begun(tmp_path, "Keep it cold. [USDA, CDC] Small", "CDC] Small packages warm first.", ord_=2, first=first) \
         == "[USDA, CDC] Small packages warm first."
+
+
+@pytest.mark.parametrize("before, text, shown, first", [
+    # words in brackets may be what limits the sentence, however often they are used
+    ("Earlier. [For adults only] Use the blue", "the blue form.", "[For adults only] Use the blue form.",
+     "Title. Sign it. [For adults only]"),
+    ("Earlier. [Warning] Do not mix the", "mix the two.", "[Warning] Do not mix the two.", "Title. Hot. [Warning]"),
+    ("Earlier. [Not] for children under", "children under two.", "[Not] for children under two.", "Title. [Not] so."),
+    ("Earlier. [Sí, pero] solo con agua", "con agua hervida.", "[Sí, pero] solo con agua hervida.", "Sí. [Sí, pero] no."),
+    # a note with the shape of names that the topic uses once cannot be told apart, and is kept
+    ("Earlier. [USDA, CDC] Small thin packages", "thin packages warm first.",
+     "[USDA, CDC] Small thin packages warm first.", "Title of it. [USDA]"),
+    ("Earlier. [STOP] Turn off the", "off the gas.", "[STOP] Turn off the gas.", "Title of it."),
     # and a bracket inside a sentence is part of it
-    assert _begun(tmp_path, "It is cold. Food [all of it] must", "must go.") == "Food [all of it] must go."
+    ("It is cold. Food [all of it] must", "must go.", "Food [all of it] must go.", "Title of it."),
+])
+def test_other_words_in_brackets_are_kept(tmp_path, before, text, shown, first):
+    assert _begun(tmp_path, before, text, ord_=2, first=first) == shown
+
+
+@pytest.mark.parametrize("word", ["No.", "Stop!", "Sí.", "Yes.", "1588."])
+def test_a_one_word_sentence_is_not_the_number_of_a_list_line(tmp_path, word):
+    assert _begun(tmp_path, f"Text.\n\n{word} The wound must be", "wound must be washed.") == "The wound must be washed."
+
+
+@pytest.mark.parametrize("number", ["3.", "12.", "4)", "(5)"])
+def test_the_numbers_a_list_line_can_open_with(tmp_path, number):
+    assert _begun(tmp_path, f"Text.\n\n{number} Keep the door of", "the door of it closed.") \
+        == f"{number} Keep the door of it closed."
+
+
+@pytest.mark.parametrize("back, found", [(59, True), (60, True), (61, False)])
+def test_a_sentence_is_begun_up_to_sixty_words_back(tmp_path, back, found):
+    assert doc.BEGIN_WORDS == 60
+    sentence = "Never " + "word " * (back - 1)            # "Never" lies `back` words before the stored part
+    stored = "leave it running indoors."
+    shown = sentence + stored if found else stored
+    # after another sentence in its paragraph, at the start of one, and at the start of the topic
+    assert _begun(tmp_path, "It ends. " + sentence + "leave it", stored) == shown
+    assert _begun(tmp_path, "A HEADING\n\n" + sentence + "leave it", stored) == shown
+    assert _begun(tmp_path, sentence + "leave it", stored, ord_=1) == shown
 
 
 def test_a_beginning_that_cannot_be_found_is_left_alone(tmp_path):

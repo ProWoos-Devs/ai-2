@@ -934,6 +934,17 @@ FINISH_WORDS = 60
 # Where a sentence begins, looking back: a colon introduces what follows it, so it is not one.
 _ENDS_STATEMENT = re.compile(r"[.!?…][\"'”’»)\]]*$")
 BEGIN_WORDS = 60
+_LIST_NUMBER = re.compile(r"\(?\d{1,3}[.)]$")
+
+
+def _source_name(item: str) -> bool:
+    """One name in a source note: a single word with a digit, a dot inside it
+    or two capitals (S1, USDA, FoodSafety.gov), which a word of a sentence
+    does not have."""
+    return (bool(item) and not any(c.isspace() for c in item)
+            and (any(c.isdigit() for c in item) or "." in item[1:-1] or sum(c.isupper() for c in item) >= 2))
+
+
 # The heading a topic of a Knowledge Pack may put over its short answer. All
 # of them are tried on every Knowledge Pack, whatever its language, because
 # one may hold topics in more than one.
@@ -1097,9 +1108,9 @@ def begin_sentence(conn: sqlite3.Connection, hit: dict) -> str:
     the pack, as in finish_sentence(). They never cross a paragraph, so a
     heading or another list line is never pulled in, and a colon does not
     begin a sentence: "Throw out: a, b, c" is shown from "Throw out". A number
-    that opens a list line ("3.") comes with its line, and a note in square
-    brackets that closes the sentence before is left with it. A sentence that began
-    more than BEGIN_WORDS before, or a part that shares no words with the one
+    that opens a list line ("3.") comes with its line, and a source note that
+    closes the sentence before is left with it (_after_source_note). A sentence
+    that began more than BEGIN_WORDS before, or a part that shares no words with the one
     before it, stays as stored."""
     words = hit["text"].split()
     if not words or hit["ord"] <= 0:
@@ -1120,30 +1131,44 @@ def begin_sentence(conn: sqlite3.Connection, hit: dict) -> str:
     while at > 0:
         word, begins = before[at - 1]
         if _ENDS_STATEMENT.search(word):
-            if begins:                      # one word that is a paragraph's start and a full stop: "3."
+            if begins and _LIST_NUMBER.match(word):     # "3." opens the list line the sentence is in
                 return " ".join([word, *added])
-            return " ".join(_after_note(added))
+            return " ".join(_after_source_note(conn, hit["doc"], added))
+        if len(added) >= BEGIN_WORDS:
+            return ""
         added.insert(0, word)
         at -= 1
         if begins:
             return " ".join(added)
-        if len(added) >= BEGIN_WORDS:
-            return ""
     # the first word of the part before: only that of the first part is known to begin anything
     return " ".join(added) if hit["ord"] == 1 else ""
 
 
-def _after_note(words: list[str]) -> list[str]:
-    """The words without a note in square brackets that opens them. Such a
-    note after a full stop ("... or warmer. [USDA, CDC] Small packages")
-    names the source of the sentence it follows, and put before the next one
-    it would name the wrong one. A note that is not closed within these words
-    runs into the stored part, which is then shown with its note whole."""
-    if words and words[0].startswith("["):
-        for i, word in enumerate(words):
-            if "]" in word:
-                return words[i + 1:]
-    return words
+def _after_source_note(conn: sqlite3.Connection, doc_name: str, words: list[str]) -> list[str]:
+    """The words without a source note that opens them. After a full stop
+    ("... or colder. [USDA, CDC] Small packages") such a note names the source
+    of the sentence it follows, and before the next one it would name the
+    wrong one. Anything else in square brackets is kept, because it may be
+    what limits the sentence ("[For adults only] Use the blue form."), and
+    so is a note that cannot be told apart. A source note is taken to be one
+    that has the shape of names and not of words (every item between commas
+    is one word with a digit, a dot inside it or two capitals: S1, USDA,
+    FoodSafety.gov) and that the topic uses more than once, as written. A
+    note that is not closed within these words runs into the stored part,
+    which is then shown with its note whole."""
+    if not words or not words[0].startswith("["):
+        return words
+    end = next((i for i, word in enumerate(words) if "]" in word), None)
+    if end is None:
+        return words
+    note = " ".join(words[:end + 1])
+    items = [item.strip() for item in note[1:-1].split(",")]
+    if not note.endswith("]") or not all(_source_name(item) for item in items):
+        return words
+    rows = conn.execute("SELECT chunks.text FROM chunks JOIN docs ON docs.id = chunks.doc_id "
+                        "WHERE docs.name = ? ORDER BY chunks.ord", (doc_name,)).fetchall()
+    topic = " ".join(join_paragraphs([r[0] for r in rows]))
+    return words[end + 1:] if topic.count(note) > 1 else words
 
 
 def whole_sentences(conn: sqlite3.Connection, hit: dict) -> str:
